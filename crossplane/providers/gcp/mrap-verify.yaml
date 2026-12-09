@@ -1,0 +1,9 @@
+# Activation for crossplane/providers/gcp/verify.yaml, applied and removed
+# with it.
+apiVersion: apiextensions.crossplane.io/v1alpha1
+kind: ManagedResourceActivationPolicy
+metadata:
+  name: gcp-verify
+spec:
+  activate:
+    - buckets.storage.gcp.m.upbound.io

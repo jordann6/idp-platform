@@ -6,6 +6,12 @@
     k3s_default_issuer: https://kubernetes.default.svc.cluster.local
     kubeconfig_path: "{{ lookup('env', 'HOME') }}/.kube/idp-k3s.yaml"
     kube_context: idp-k3s
+    # ADR-0027, EC2 only: etcd snapshots to S3 and the K3s identity backup.
+    k3s_snapshot_cron: "0 */2 * * *"
+    k3s_snapshot_retention: 12
+    k3s_server_dir: /var/lib/rancher/k3s/server
+    identity_object: identity/k3s-identity.tar.gz
+    identity_marker: /var/lib/rancher/k3s/server/.identity-backup.sha256
 
   pre_tasks:
     - name: Require the CloudFront issuer URL from bootstrap/aws/oidc-issuer
@@ -14,6 +20,24 @@
           - issuer_url is defined
           - issuer_url is match('^https://[a-z0-9]+\.cloudfront\.net$')
         fail_msg: "Pass -e issuer_url=<terraform output issuer_url>. Apply bootstrap/aws/oidc-issuer first."
+
+    - name: Require the control plane outputs on EC2
+      ansible.builtin.assert:
+        that:
+          - cp_instance_id is defined and cp_instance_id is match('^i-[0-9a-f]+$')
+          - k3s_backup_bucket | length > 0
+          - cp_kms_key_arn is defined and cp_kms_key_arn | length > 0
+        fail_msg: "Run through make k3s, which passes the bootstrap/aws/control-plane outputs."
+      when: k3s_etcd_s3 | default(false)
+
+    # The Ubuntu boto3 package is older than amazon.aws supports, so S3 work on
+    # the instance goes through the AWS CLI, which reads the instance role.
+    - name: Install the AWS CLI on the control plane
+      community.general.snap:
+        name: aws-cli
+        classic: true
+        channel: v2/stable
+      when: k3s_etcd_s3 | default(false)
 
   handlers:
     - name: Restart k3s
@@ -76,6 +100,57 @@
       ansible.builtin.command: /usr/local/bin/k3s kubectl wait --for=condition=Ready node --all --timeout=180s
       changed_when: false
       check_mode: false
+
+    # ADR-0027: the server token, the service account signing key, the CA, and
+    # the secrets encryption config, so a restore keeps the issuer's JWKS and
+    # can read an etcd snapshot. Uploaded only when the archive changes, under
+    # the control plane's KMS key, and never written to the Mac or to Git.
+    - name: Archive the K3s identity
+      ansible.builtin.shell: |
+        set -euo pipefail
+        umask 077
+        tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner \
+          -C {{ k3s_server_dir }} -cf - token tls cred | gzip -n > /root/k3s-identity.tar.gz
+        sha256sum /root/k3s-identity.tar.gz | cut -d' ' -f1
+      args:
+        executable: /bin/bash
+      register: identity_archive
+      changed_when: false
+      when: k3s_etcd_s3 | default(false)
+
+    - name: Read the checksum of the last uploaded identity archive
+      ansible.builtin.command: cat {{ identity_marker }}
+      register: identity_uploaded
+      changed_when: false
+      failed_when: false
+      when: k3s_etcd_s3 | default(false)
+
+    - name: Upload the identity archive to the backup bucket
+      ansible.builtin.command: >-
+        /snap/bin/aws s3 cp /root/k3s-identity.tar.gz s3://{{ k3s_backup_bucket }}/{{ identity_object }}
+        --sse aws:kms --sse-kms-key-id {{ cp_kms_key_arn }} --only-show-errors
+      changed_when: true
+      when:
+        - k3s_etcd_s3 | default(false)
+        - identity_uploaded.stdout | default('') != identity_archive.stdout
+
+    - name: Record the uploaded checksum
+      ansible.builtin.copy:
+        content: "{{ identity_archive.stdout }}"
+        dest: "{{ identity_marker }}"
+        owner: root
+        group: root
+        mode: "0600"
+      when:
+        - k3s_etcd_s3 | default(false)
+        - identity_uploaded.stdout | default('') != identity_archive.stdout
+
+    - name: Remove the local identity archive
+      ansible.builtin.file:
+        path: /root/k3s-identity.tar.gz
+        state: absent
+      changed_when: false
+      when: k3s_etcd_s3 | default(false)
 
     - name: Read the cluster kubeconfig
       ansible.builtin.slurp:

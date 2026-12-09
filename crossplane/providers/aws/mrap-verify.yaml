@@ -1,0 +1,9 @@
+# Activation for crossplane/providers/aws/verify.yaml, applied and removed
+# with it.
+apiVersion: apiextensions.crossplane.io/v1alpha1
+kind: ManagedResourceActivationPolicy
+metadata:
+  name: aws-verify
+spec:
+  activate:
+    - buckets.s3.aws.m.upbound.io

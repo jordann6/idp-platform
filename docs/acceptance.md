@@ -69,6 +69,7 @@ Commands assume KUBECONFIG points at the control plane and that NS and NAME name
 | Capability added by the v2 plan | Scenario |
 |---|---|
 | Hosted control plane reachable only through SSM | P1 |
+| Session TTL check on the instance and the NAT gateway | P4 |
 | Identity-preserving restore onto a new VM | P5 |
 | Database binding (databaseRef) on WebService | B1 |
 | Binding limited to authorized Databases in the same namespace | B5 |

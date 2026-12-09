@@ -2,6 +2,20 @@ all:
   children:
     k3s:
       hosts:
+        # ADR-0010 Lima VM, kept until P5 passes on EC2 (ADR-0027).
         idp-k3s:
           ansible_host: lima-idp-k3s
           ansible_ssh_common_args: "-F {{ lookup('env', 'HOME') }}/.lima/idp-k3s/ssh.config"
+        # ADR-0027 EC2 control plane, reached only through SSM. The cp_* values
+        # come from bootstrap/aws/control-plane outputs, passed by make k3s.
+        idp-control-plane:
+          ansible_connection: community.aws.aws_ssm
+          ansible_aws_ssm_region: us-east-1
+          ansible_aws_ssm_instance_id: "{{ cp_instance_id }}"
+          ansible_aws_ssm_bucket_name: "{{ cp_transfer_bucket }}"
+          ansible_aws_ssm_bucket_sse_mode: aws:kms
+          ansible_aws_ssm_bucket_sse_kms_key_id: "{{ cp_kms_key_arn }}"
+          ansible_aws_ssm_plugin: "{{ lookup('ansible.builtin.pipe', 'command -v session-manager-plugin') }}"
+          ansible_python_interpreter: /usr/bin/python3
+          k3s_etcd_s3: true
+          k3s_backup_bucket: "{{ cp_backup_bucket }}"

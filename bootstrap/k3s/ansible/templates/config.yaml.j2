@@ -10,3 +10,15 @@ kube-apiserver-arg:
   - service-account-issuer={{ issuer_url }}
   - service-account-issuer={{ k3s_default_issuer }}
   - service-account-jwks-uri={{ issuer_url }}/openid/v1/jwks
+{% if k3s_etcd_s3 | default(false) %}
+# ADR-0027: embedded etcd so snapshots can go to S3 for the restore path. The
+# server reaches S3 with the instance role through IMDS; pods cannot (hop
+# limit 1). The bucket encrypts with the control plane's KMS key.
+cluster-init: true
+etcd-snapshot-schedule-cron: "{{ k3s_snapshot_cron }}"
+etcd-snapshot-retention: {{ k3s_snapshot_retention }}
+etcd-s3: true
+etcd-s3-bucket: {{ k3s_backup_bucket }}
+etcd-s3-region: us-east-1
+etcd-s3-folder: etcd
+{% endif %}
