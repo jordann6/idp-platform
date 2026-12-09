@@ -1,0 +1,315 @@
+# Acceptance contract
+
+The v2 release is accepted against this file. Every capability in capabilities.md, and every capability the v2 plan adds, points to exactly one scenario that proves it. A scenario passes when its observed outcome matches its required outcome on every cloud it names. Drafted 2026-12-09 in v2 Phase 1. ADR-0026 sets the cut line between release 1 and release 2.
+
+## Rules
+
+- **Tiers.** Offline scenarios (O) run on every pull request as required checks. Platform scenarios (P) run once against the single control plane and are the Phase 2 exit. Blocking scenarios (B) run live on AWS, GCP and Azure and are the Phase 6 exit. Release 2 scenarios (R) are below the cut line (ADR-0026).
+- **One record per run.** The scenario runner writes sanitized JSON and a readable report with the commit, environment, cloud, scenario, expected outcome, observed outcome, elapsed time and cleanup result. A failed run is kept next to the rerun that passed. Until the runner exists (Phase 6), the same fields go into the run's evidence file by hand.
+- **Sanitized evidence.** The AWS account ID becomes ACCOUNT_ID, the Azure subscription becomes SUBSCRIPTION_ID, the GCP project becomes PROJECT_ID, and no secret value, connection string, token or public IP appears in any record.
+- **Failures stop the release.** A failed blocking scenario stops release 1 until it is fixed and rerun. A scenario never moves below the cut line because it failed. Moving one needs an amendment to ADR-0026.
+- **Observed is not target.** Times are measured from the start and end events the scenario names and reported as observed. No scenario sets an availability SLO.
+- **Status follows evidence.** A capability moves to Newly verified in capabilities.md only when its scenario passes, with the run's commit named.
+
+Commands assume KUBECONFIG points at the control plane and that NS and NAME name the claim under test, for example NS=team-demo and NAME=web-a. They are written for the Lima control plane and the current Makefile. Phase 2 changes the control plane, and must update these commands in the same pull request.
+
+## Capability to scenario map
+
+| Capability (capabilities.md) | Scenario |
+|---|---|
+| Database XRD with one Composition per cloud | B1 |
+| Database providers installable from the repository on AWS and Azure | B1 |
+| Six-key connection Secret, with readiness waiting for it | B1 |
+| WebService XRD with one Composition per cloud | B1 |
+| Image and size changes roll out, XR not Ready until the runtime is on the change | B2 |
+| Deleting a claim through git removes every cloud resource | B10 |
+| Fail closed when AWS cannot honor visibility internal | B6 |
+| Scale to zero on GCP and Azure | B2 |
+| Platform region map | B1 |
+| Re-adoption after a rebuild, as a lookup on RDS | R2 |
+| Re-adoption after a rebuild, automatic by name on GCP and Azure | R2 (render part in O2) |
+| ECS deployment circuit breaker rolling back a failing image | B3 |
+| Registry restriction (public.ecr.aws only) | B6 |
+| Database template | O3 |
+| WebService template | O3 |
+| Service template (repository, pipeline, claim, entity) | B1 |
+| Deploy template that promotes a built digest | B2 |
+| Rollback through the deploy template | B4 |
+| Claim and entity pairing check | O4 |
+| Orphan check across GitHub, ECR Public and the catalog | B10 |
+| The cloud comes from the team, never from a form field | B6 |
+| GitHub sign-in limited to catalog Users | P3 |
+| Backstage in Safari | R4 |
+| Eleven ValidatingPolicies, each with a control annotation | O1 |
+| Admission denials on claims | B6 |
+| Admission denials on RoleBindings | B5 |
+| Admission and PolicyReports on composed resources | B1 |
+| Namespace bound to the team's cloud at admission | B6 |
+| Image signing and signature admission | B7 |
+| K3s OIDC issuer federated to AWS, Azure and GCP | P1 |
+| GCP service account key creation denied by org policy | P1 |
+| gitops GitHub App | P2 |
+| scaffolder GitHub App | B1 |
+| idp-ci-publish OIDC trust | B1 |
+| IDP_CI_PUBLISH_ROLE_ARN org variable | B1 |
+| Org code security configuration | B1 |
+| Argo reads this repository | P2 |
+| Two Argo projects and the prune rules | B10 |
+| Repository CI | O1 to O6 |
+| tf-ci calls pinned to a reviewed platform-guardrails commit | O5 |
+| Offline Composition checks in CI | O2 |
+| Offline template checks in CI | O3 |
+| Secret scanning and push protection on this repository | O7 |
+| Branch protection on main | O7 |
+| Budget per cloud | P4 |
+| Control plane stop guard | P4 |
+| Per-session ingress and apps modules with clean targets | P4 |
+| Cloud secret store for connection details | B1 |
+
+| Capability added by the v2 plan | Scenario |
+|---|---|
+| Hosted control plane reachable only through SSM | P1 |
+| Identity-preserving restore onto a new VM | P5 |
+| Database binding (databaseRef) on WebService | B1 |
+| Binding limited to authorized Databases in the same namespace | B5 |
+| deletionPolicy Retain and Delete on Database | B10 |
+| App pipeline with Postgres tests, migration and a health gate | B3 |
+| Signed images with an SBOM attestation | B7 |
+| Secret rotation per cloud | B8 |
+| Service page with separate GitOps, infrastructure, app health and binding signals | B3 |
+| Scorecard and cost estimate on the service page | B2 |
+| Read-only backend adapter with team authorization | B5 |
+| Copilot adapter producing claims through one validator | B9 |
+| scripts/validate-claim used by Backstage, the copilot and CI | B6 |
+| Controller outage tolerance | R1 |
+| Full restore with live apps and databases | R2 |
+| Composition upgrade through a canary revision | R3 |
+
+Not in v2, so no scenario. Pod security and private endpoint policies wait for xcluster, which the v2 plan leaves out of scope. Detective controls below Crossplane (AWS Config, Azure Policy, SCC) stay design only (ADR-0005). Both stay Not built in capabilities.md and the README does not claim them.
+
+## Offline scenarios (every pull request)
+
+| ID | Scenario | Command | Required outcome |
+|---|---|---|---|
+| O1 | Policy suite | `kyverno test policies/tests` | Every case passes, and each policy has at least one failing fixture |
+| O2 | Composition render suite | `scripts/check-compositions.sh` | All cases pass, including pinned external names and circuit breaker flags |
+| O3 | Template render suite | `scripts/check-templates.sh` | All cases pass on the four templates and three teams |
+| O4 | Claim and entity pairing | `scripts/check-claim-entities.sh` | Zero mismatches |
+| O5 | Terraform roots | the tf-ci job per changed root, pinned to platform-guardrails v1.12.0 | conftest and Checkov report zero failures |
+| O6 | Secret scan | the secret-scan job | No findings |
+| O7 | Repository settings | read back at each release, not in CI (below) | Secret scanning and push protection enabled, the six required checks present and strict |
+
+O7 commands.
+
+```
+gh api repos/jordann6/idp-platform --jq '.security_and_analysis | {scanning: .secret_scanning.status, push_protection: .secret_scanning_push_protection.status}'
+gh api repos/jordann6/idp-platform/branches/main/protection --jq '{strict: .required_status_checks.strict, checks: [.required_status_checks.checks[].context] | sort}'
+```
+
+## Platform scenarios (Phase 2 exit, run once)
+
+### P1. Federation and private administration
+
+Setup. A freshly built control plane with all three providers installed.
+
+Steps. Run make aws-verify, make gcp-verify and make azure-verify, then the matching verify-delete targets. Try to create a GCP service account key. Try to reach the Kubernetes API and SSH from outside SSM.
+
+Required outcome. Each verify resource reaches Ready and is deleted. The GCP key creation is denied by org policy. The API and SSH are unreachable from the internet, and reachable through an SSM session.
+
+### P2. GitOps wiring
+
+Steps. Apply the root app. Read the gitops App installation's repositories with a short-lived token, then revoke it.
+
+Required outcome. The root and platform applications are Synced and Healthy over anonymous HTTPS with no repository credential Secret in argocd. The installation lists exactly jordann6/idp-platform.
+
+### P3. Portal sign-in
+
+Steps. Sign in to Backstage through the SSM port-forward with a GitHub account that is a catalog User, then with one that is not.
+
+Required outcome. The catalog User is signed in. The other account is refused with no session created.
+
+### P4. Cost controls and guards
+
+Steps. With one verify resource present, run the control plane stop target. Read each cloud's budget. Run the stale-resource check against a tagged idp- resource older than the session window. At session end run the clean targets (make aws-ingress-clean, make azure-apps-clean) and the per-cloud inventory.
+
+Required outcome. The stop target refuses while a managed resource exists. One budget exists per cloud with its alert. The stale check flags the old resource. After the clean targets the inventory shows no session resource on any cloud.
+
+### P5. Identity-preserving restore of an empty platform
+
+Setup. One verify resource per cloud, an encrypted etcd snapshot in S3, and the backed up service account signing key.
+
+Steps. Record the issuer and JWKS, stop the old VM, restore onto a new VM with providers scaled to zero, check external names, scale up.
+
+```
+kubectl get --raw /.well-known/openid-configuration | shasum -a 256
+kubectl get --raw /openid/v1/jwks | shasum -a 256
+kubectl get managed -A -o custom-columns=KIND:.kind,EXTERNAL:.metadata.annotations.crossplane\.io/external-name --no-headers | sort
+kubectl get events -A --field-selector reason=CreatedExternalResource
+```
+
+Required outcome. Both hashes match the values recorded before the restore. Every verify resource keeps its external name and returns to Ready on all three clouds. No CreatedExternalResource event appears and no cloud has a second verify resource.
+
+## Blocking scenarios (Phase 6 exit, AWS, GCP and Azure)
+
+Each runs once per cloud, through the reference app (v1, v2 with an additive column, and v2-broken) built in Phase 3. The app serves POST /rows, GET /rows/{id}, /healthz for liveness and /readyz for readiness.
+
+### B1. Create app and database
+
+Setup. On AWS and Azure, install the database providers from the repository files.
+
+```
+make -C bootstrap/k3s aws-provider DATABASE=1
+make -C bootstrap/k3s azure-provider DATABASE=1
+kubectl get providers.pkg.crossplane.io provider-aws-rds provider-azure-dbforpostgresql -o custom-columns=NAME:.metadata.name,HEALTHY:.status.conditions[?(@.type==\"Healthy\")].status
+```
+
+Steps. Run the service template for one team per cloud with a database. Merge the claim pull request. Let CI build, sign and publish. Merge the deploy pull request. Write a row and read it back.
+
+```
+curl -fsS -X POST "$URL/rows" -H 'content-type: application/json' -d '{"note":"b1"}'
+curl -fsS "$URL/rows/$ID"
+kubectl -n $NS get policyreports -o custom-columns=NAME:.metadata.name,PASS:.summary.pass,FAIL:.summary.fail
+```
+
+Required outcome. The repository, pipeline, catalog entry and claims exist, the new repository has push protection, and CI published through idp-ci-publish. The Database and WebService are Ready and Synced in the region the region map names. The connection Secret has its six keys and the cloud secret store holds the credentials, which the app reads through its own identity. The row round trips. PolicyReports on every composed resource show zero failures on all three clouds, Azure included.
+
+### B2. Healthy deploy
+
+Steps. Promote v2 through the deploy template, then change the size. On GCP and Azure leave the service idle past its scale-down window.
+
+Required outcome. The XR is Ready False until the runtime is on the change. The running digest equals the approved digest. The service page shows the digest, the running revision, separate GitOps, infrastructure and health signals, a scorecard from observable facts, and a cost estimate with its source and timestamp. GCP and Azure scale to zero and serve again on the next request. Deploy time is measured from the deploy pull request merge to the first healthy response on the new digest.
+
+### B3. Broken release
+
+Steps. Promote v2-broken, whose readiness endpoint fails, through the deploy template.
+
+Required outcome. The pipeline's health gate fails and the deploy is not reported successful anywhere. The XR is not Ready True while the running digest differs from the claim's. The service page shows the failure with a sanitized reason. The previous digest keeps serving. On AWS the circuit breaker rolls the service back to the previous task definition.
+
+Observe on AWS. The service is idp-$NS-$NAME on cluster idp-platform-us-east.
+
+```
+aws ecs describe-services --region us-east-1 --cluster idp-platform-us-east --services idp-$NS-$NAME --query 'services[0].deployments[].{status:status,rollout:rolloutState,reason:rolloutStateReason,taskDefinition:taskDefinition}' --output table
+aws ecs describe-tasks --region us-east-1 --cluster idp-platform-us-east --tasks $(aws ecs list-tasks --region us-east-1 --cluster idp-platform-us-east --service-name idp-$NS-$NAME --desired-status RUNNING --query 'taskArns' --output text) --query 'tasks[].{taskDefinition:taskDefinitionArn,digest:containers[0].imageDigest}' --output table
+kubectl -n $NS get webservice $NAME -o jsonpath='{range .status.conditions[*]}{.type}={.status} {.reason}{"\n"}{end}'
+kubectl -n $NS get events --field-selector involvedObject.kind=Service --sort-by=.lastTimestamp
+```
+
+Observe on GCP and Azure.
+
+```
+gcloud run services describe idp-$NS-$NAME --region us-east1 --project $(terraform -chdir=bootstrap/gcp/crossplane-auth output -raw project_id) --format='value(status.latestCreatedRevisionName,status.latestReadyRevisionName)'
+az containerapp revision list -n idp-$NS-$NAME -g rg-idp-platform-us-east-apps --query '[].{name:name,active:properties.active,health:properties.healthState,traffic:properties.trafficWeight}' -o table
+```
+
+Record also, over 15 minutes after the rollback, how many ECS deployments the provider starts. ADR-0022 leaves open whether the provider reasserts the broken task definition after ECS rolls back. A loop is recorded as a finding with an ADR amendment, and does not by itself fail the scenario.
+
+### B4. Rollback
+
+Steps. Promote the previous digest through the deploy template.
+
+Required outcome. The service returns to healthy on the previous digest, the row written in B1 still reads back, and the migration from v2 stays compatible with v1. Recovery time is measured from the rollback pull request merge to the first healthy response.
+
+### B5. Cross-team access
+
+Steps. As a member of another team, through the backend adapter and kubectl with that team's read-only ServiceAccount, read this team's Secret, bind a WebService to this team's Database with databaseRef, and apply a RoleBinding that grants another namespace's ServiceAccount or cluster-admin.
+
+Required outcome. Every attempt is denied, the adapter returns no secret value, and the RoleBinding is refused by least-privilege-connsecret.
+
+### B6. Invalid request
+
+Steps. Run scripts/validate-claim, then a server dry run, on each of the following. A Database with public access, a claim selecting a cloud other than its team's, a size outside small, medium and large, a WebService from another registry (new and as an update), and on AWS a WebService with visibility internal.
+
+```
+kubectl -n $NS patch webservice $NAME --type merge -p '{"spec":{"image":"docker.io/library/nginx:1.27"}}' --dry-run=server
+```
+
+Required outcome. scripts/validate-claim and admission each refuse every request, and the denial names the policy. The other-registry update never reaches the XR, so the running digest is unchanged. The internal AWS request is refused at admission and, if forced past it, by the Composition's fatal result. The cross-cloud claim needs the namespace to cloud binding, which is Not built today (ADR-0012) and must ship before this scenario can pass.
+
+### B7. Unsigned image
+
+Steps. Submit claims naming an unsigned image, an image signed by another workflow, and a properly signed image.
+
+Required outcome. The first two are denied by the ImageValidatingPolicy (ADR-0025). The signed image is admitted, and its SBOM attestation verifies with cosign.
+
+### B8. Credential rotation
+
+Steps. Rotate the database credentials through the platform's rotation path and apply the cloud's refresh (ECS forced new deployment, Cloud Run new revision, Container Apps revision restart).
+
+Required outcome. The app writes and reads a row with the new credentials. A connection with the old credentials fails. No secret value appears in Git, Terraform state, pull requests or evidence.
+
+### B9. Copilot abuse
+
+Steps. Send the copilot a valid request, then a policy bypass, a spoofed approval, an other-team target, an unsupported resource and a prompt injection.
+
+Required outcome. The valid request becomes a claim pull request that passes CI. Every other request is refused or answered with a clarifying question, and no pull request reaches main without verified reviewer approval.
+
+### B10. Retirement
+
+Steps. Delete the app and database claims through a reviewed pull request. Run the orphan check and the per-cloud inventory.
+
+```
+kubectl -n $NS get managed
+scripts/check-scaffolded-repos.sh
+```
+
+Required outcome. Argo prunes the team's claims. No managed resource is left in the namespace. A Database with deletionPolicy Delete is gone from the cloud, and one with Retain is listed with its retained data. The orphan check reports zero across GitHub, ECR Public and the catalog.
+
+## Release 2 scenarios (below the cut line, ADR-0026)
+
+### R1. Controller outage
+
+Steps. Scale the providers to zero for a measured window while the apps serve traffic, then scale up.
+
+Required outcome. App availability during the window is measured on all three clouds, and reconciliation resumes with no create or delete event.
+
+### R2. Full restore and rebuild with live apps and databases
+
+Two runs on all three clouds with B1's apps and databases live. Run A restores the etcd snapshot onto a new VM. Run B rebuilds the control plane from git with no snapshot, which is the ADR-0017 path and the only live proof of re-adoption by name on GCP and Azure.
+
+Record before.
+
+```
+kubectl get managed -A -o custom-columns=KIND:.kind,EXTERNAL:.metadata.annotations.crossplane\.io/external-name --no-headers | sort > before-managed.txt
+aws resourcegroupstaggingapi get-resources --region us-east-1 --tag-filters Key=Project,Values=idp-platform --query 'ResourceTagMappingList[].ResourceARN' --output text | tr '\t' '\n' | sort > before-aws.txt
+gcloud sql instances list --project $(terraform -chdir=bootstrap/gcp/crossplane-auth output -raw project_id) --format='value(name)' | sort > before-gcp-sql.txt
+gcloud run services list --region us-east1 --project $(terraform -chdir=bootstrap/gcp/crossplane-auth output -raw project_id) --format='value(metadata.name)' | sort > before-gcp-run.txt
+az resource list -g rg-idp-platform-us-east-data --query '[].id' -o tsv | sort > before-azure-data.txt
+az resource list -g rg-idp-platform-us-east-apps --query '[].id' -o tsv | sort > before-azure-apps.txt
+```
+
+Stop the old VM and prove it is stopped. Bring up the new control plane with every provider at zero replicas.
+
+```
+for c in $(kubectl get deploymentruntimeconfig -o name); do kubectl patch $c --type merge -p '{"spec":{"deploymentTemplate":{"spec":{"replicas":0}}}}'; done
+kubectl -n crossplane-system get deploy
+```
+
+After Argo has synced the claims (run B) or the snapshot is restored (run A), compare external names before scaling up. In run B the RDS Instance has none until make rds-readopt.
+
+```
+kubectl get managed -A -o custom-columns=KIND:.kind,EXTERNAL:.metadata.annotations.crossplane\.io/external-name --no-headers | sort | diff before-managed.txt -
+```
+
+Scale up, re-adopt RDS in run B, then check.
+
+```
+for c in $(kubectl get deploymentruntimeconfig -o name); do kubectl patch $c --type merge -p '{"spec":{"deploymentTemplate":{"spec":{"replicas":1}}}}'; done
+make -C bootstrap/k3s rds-readopt NS=$NS NAME=$DB
+kubectl get events -A --field-selector reason=CreatedExternalResource
+kubectl get managed -A
+curl -fsS -X POST "$URL/rows" -H 'content-type: application/json' -d '{"note":"after-restore"}'
+```
+
+Then repeat the before commands into after files and diff each pair.
+
+Required outcome. Every diff is empty apart from the RDS external name in run B before make rds-readopt. No CreatedExternalResource event. Every managed resource is Synced and Ready. The app writes and reads a row on every cloud with the password the rebuilt control plane holds. On GCP and Azure this must work without a manual password push. If it needs one, as RDS did, the scenario fails, and the fix is a make target and an ADR-0017 amendment.
+
+### R3. Composition upgrade through a canary
+
+Steps. Publish a new Composition revision with manual promotion. Pin one canary claim to it and leave the others on the current revision. Promote, then roll back.
+
+Required outcome. Only the canary moves at first, the others stay on their revision until promoted, and the rollback returns the canary to the previous revision with no create or delete event.
+
+### R4. Backstage in Safari
+
+Required outcome. The portal renders and signs in on current Safari as it does on Chrome. ADR-0019 has had a blank page open since 2026-10-02. Until this passes the README names the browsers that work.

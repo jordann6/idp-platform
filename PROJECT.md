@@ -41,7 +41,7 @@ policies/         Kyverno ValidatingPolicies (ADR-0023), tests/ per policy
 claims/<team>/    claims written by the scaffolder, synced by Argo
 scripts/          claim and entity pairing check, offline Composition and template checks, scaffolded repository orphan check, CI root filter
 tests/            offline check cases: render/ (XRs, observed state, expectations) and templates/ (scaffolder form values)
-docs/             diagrams, capability inventory (capabilities.md)
+docs/             diagrams, capability inventory (capabilities.md), acceptance contract (acceptance.md)
 ```
 
 API group: platform.jordandesigns.io. Claims select a Composition through compositionSelector.matchLabels on the cloud label.
