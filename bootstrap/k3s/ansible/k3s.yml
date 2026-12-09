@@ -1,17 +1,8 @@
 - name: Install K3s as the idp-platform control plane
   hosts: k3s
   become: true
-  vars:
-    k3s_version: v1.36.4+k3s1
-    k3s_default_issuer: https://kubernetes.default.svc.cluster.local
-    kubeconfig_path: "{{ lookup('env', 'HOME') }}/.kube/idp-k3s.yaml"
-    kube_context: idp-k3s
-    # ADR-0027, EC2 only: etcd snapshots to S3 and the K3s identity backup.
-    k3s_snapshot_cron: "0 */2 * * *"
-    k3s_snapshot_retention: 12
-    k3s_server_dir: /var/lib/rancher/k3s/server
-    identity_object: identity/k3s-identity.tar.gz
-    identity_marker: /var/lib/rancher/k3s/server/.identity-backup.sha256
+  vars_files:
+    - vars/k3s.yml
 
   pre_tasks:
     - name: Require the CloudFront issuer URL from bootstrap/aws/oidc-issuer
@@ -152,23 +143,5 @@
       changed_when: false
       when: k3s_etcd_s3 | default(false)
 
-    - name: Read the cluster kubeconfig
-      ansible.builtin.slurp:
-        src: /etc/rancher/k3s/k3s.yaml
-      register: k3s_kubeconfig
-
-    - name: Ensure ~/.kube exists on the Mac
-      ansible.builtin.file:
-        path: "{{ kubeconfig_path | dirname }}"
-        state: directory
-        mode: "0700"
-      delegate_to: localhost
-      become: false
-
-    - name: Write kubeconfig on the Mac with a named context
-      ansible.builtin.copy:
-        content: "{{ k3s_kubeconfig.content | b64decode | regex_replace('(?m)^(\\s*-?\\s*(name|cluster|user|current-context):\\s*)default$', '\\g<1>' ~ kube_context) }}"
-        dest: "{{ kubeconfig_path }}"
-        mode: "0600"
-      delegate_to: localhost
-      become: false
+    - name: Copy the kubeconfig to the Mac
+      ansible.builtin.include_tasks: tasks/kubeconfig.yml

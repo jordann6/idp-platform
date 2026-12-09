@@ -331,7 +331,13 @@ resource "aws_vpc_security_group_egress_rule" "http" {
 
 # --- the instance --------------------------------------------------------------
 
+# One instance per generation (ADR-0028). Normally one generation exists. A
+# restore adds the next one next to the stopped old instance, restores onto it,
+# and moves active_generation. The old generation is removed only after P5
+# passes, so until then it is the way back.
 resource "aws_instance" "control_plane" {
+  for_each = var.instance_generations
+
   #checkov:skip=CKV_AWS_126:Detailed monitoring adds a standing charge; memory is measured from inside the node (ADR-0027 sizing rule).
   ami                         = data.aws_ami.ubuntu.id
   instance_type               = var.instance_type
@@ -360,13 +366,20 @@ resource "aws_instance" "control_plane" {
   }
 
   tags = {
-    Name = local.name
-    Role = "idp-control-plane"
+    Name       = "${local.name}-${each.key}"
+    Role       = "idp-control-plane"
+    Generation = each.key
   }
 
   lifecycle {
     ignore_changes = [ami]
   }
+}
+
+# The single instance from ADR-0027 becomes generation a, with no replacement.
+moved {
+  from = aws_instance.control_plane
+  to   = aws_instance.control_plane["a"]
 }
 
 # --- session TTL check: read-only, this repository's main branch only ----------

@@ -6,6 +6,13 @@ tls-san:
 disable:
   - traefik
   - servicelb
+{% if restore_hold | default(false) %}
+# ADR-0028 restore hold: the new node registers with this taint, so no pod
+# runs until the providers are scaled to zero. restore.yml removes the taint
+# with kubectl and then rewrites this file without it.
+node-taint:
+  - "idp.platform/restore=hold:NoExecute"
+{% endif %}
 kube-apiserver-arg:
   - service-account-issuer={{ issuer_url }}
   - service-account-issuer={{ k3s_default_issuer }}

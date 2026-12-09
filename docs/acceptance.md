@@ -139,14 +139,17 @@ Required outcome. The stop target refuses while a managed resource exists. One b
 
 Setup. One verify resource per cloud, an encrypted etcd snapshot in S3, and the backed up service account signing key.
 
-Steps. Record the issuer and JWKS, stop the old VM, restore onto a new VM with providers scaled to zero, check external names, scale up.
+Steps. Record the issuer and JWKS, stop the old VM, restore onto a new VM with providers scaled to zero, check external names, scale up (ADR-0028).
 
 ```
-kubectl get --raw /.well-known/openid-configuration | shasum -a 256
-kubectl get --raw /openid/v1/jwks | shasum -a 256
-kubectl get managed -A -o custom-columns=KIND:.kind,EXTERNAL:.metadata.annotations.crossplane\.io/external-name --no-headers | sort
-kubectl get events -A --field-selector reason=CreatedExternalResource
+make -C bootstrap/k3s cp-restore-record
+make -C bootstrap/k3s cp-handover CONFIRM=handover
+make -C bootstrap/k3s cp-restore
+make -C bootstrap/k3s cp-restore-check
+make -C bootstrap/k3s cp-restore-release
 ```
+
+cp-restore-check hashes /.well-known/openid-configuration and /openid/v1/jwks, compares kind, namespace, name and external name of every managed resource with the record, and counts only CreatedExternalResource events newer than the new node, because the snapshot brings back the old instance's events from the last hour. cp-restore-release runs the check again once the providers are up, then restore-cloud-inventory.
 
 Required outcome. Both hashes match the values recorded before the restore. Every verify resource keeps its external name and returns to Ready on all three clouds. No CreatedExternalResource event appears and no cloud has a second verify resource.
 

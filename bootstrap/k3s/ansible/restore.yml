@@ -1,0 +1,308 @@
+# ADR-0028: restore the control plane onto a NEW instance from the K3s token
+# backup and an etcd snapshot in S3, keeping the service account signing key so
+# the issuer's JWKS does not change. Crossplane and every provider are held at
+# zero replicas when the playbook ends. make cp-restore-check compares the
+# issuer hashes and external names, then make cp-restore-release scales them up.
+#
+# Run through make cp-restore, which refuses while any other control plane
+# instance is running. Two control planes with the same identity and the same
+# managed resources would both reconcile the same cloud resources.
+- name: Restore the idp-platform control plane onto a new instance
+  hosts: idp-control-plane
+  become: true
+  vars_files:
+    - vars/k3s.yml
+  vars:
+    restore_staging: /root/k3s-restore
+    hold_taint_key: idp.platform/restore
+    # CA material and keys that a restore must carry over unchanged. Serving
+    # certificates are not listed; they name the node's IP and are reissued.
+    identity_files:
+      - tls/service.key
+      - tls/server-ca.crt
+      - tls/server-ca.key
+      - tls/client-ca.crt
+      - tls/client-ca.key
+      - tls/request-header-ca.crt
+      - tls/request-header-ca.key
+      - tls/etcd/server-ca.crt
+      - tls/etcd/peer-ca.crt
+      - cred/encryption-config.json
+
+  pre_tasks:
+    - name: Require the issuer URL and the control plane outputs
+      ansible.builtin.assert:
+        that:
+          - issuer_url is defined
+          - issuer_url is match('^https://[a-z0-9]+\.cloudfront\.net$')
+          - cp_instance_id is defined and cp_instance_id is match('^i-[0-9a-f]+$')
+          - k3s_etcd_s3 | default(false)
+          - k3s_backup_bucket | length > 0
+          - cp_kms_key_arn is defined and cp_kms_key_arn | length > 0
+        fail_msg: "Run through make cp-restore, which passes the issuer URL and the bootstrap/aws/control-plane outputs."
+
+    - name: Look for an existing K3s datastore
+      ansible.builtin.stat:
+        path: "{{ k3s_server_dir }}/db"
+      register: existing_db
+
+    # A restore resets etcd membership and replaces the datastore. On an
+    # instance that already runs the platform that would throw away its state.
+    - name: Refuse to restore over an existing control plane
+      ansible.builtin.assert:
+        that: not existing_db.stat.exists
+        fail_msg: "Refusing: {{ cp_instance_id }} already has a K3s datastore. A restore runs only on a new generation (ADR-0028)."
+
+    - name: Install the AWS CLI on the control plane
+      community.general.snap:
+        name: aws-cli
+        classic: true
+        channel: v2/stable
+
+  tasks:
+    # --- choose the snapshot ---------------------------------------------------
+
+    - name: List etcd snapshots in the backup bucket
+      ansible.builtin.command: >-
+        /snap/bin/aws s3api list-objects-v2 --bucket {{ k3s_backup_bucket }} --prefix etcd/
+        --query 'sort_by(Contents, &LastModified)[].[Key, LastModified, Size]' --output json
+      register: snapshot_list
+      changed_when: false
+      when: restore_snapshot is not defined
+
+    # K3s also writes metadata objects under etcd/.metadata/, which are not
+    # snapshots. The newest real snapshot is normally the one make cp-handover
+    # just took.
+    - name: Pick the newest snapshot unless one was named
+      ansible.builtin.set_fact:
+        snapshot_name: >-
+          {{ restore_snapshot if restore_snapshot is defined else
+             (snapshot_list.stdout | from_json | selectattr('0', 'match', '^etcd/[^./][^/]*$') | list | last)[0] | basename }}
+
+    - name: Show the snapshot being restored
+      ansible.builtin.debug:
+        msg: "Restoring etcd snapshot {{ snapshot_name }} from s3://{{ k3s_backup_bucket }}/etcd/"
+
+    # --- identity --------------------------------------------------------------
+
+    - name: Create the restore staging directory
+      ansible.builtin.file:
+        path: "{{ restore_staging }}/identity"
+        state: directory
+        owner: root
+        group: root
+        mode: "0700"
+
+    - name: Download the K3s identity backup
+      ansible.builtin.command: >-
+        /snap/bin/aws s3 cp s3://{{ k3s_backup_bucket }}/{{ identity_object }} {{ restore_staging }}/k3s-identity.tar.gz --only-show-errors
+      changed_when: true
+
+    - name: Unpack the identity backup into staging
+      ansible.builtin.unarchive:
+        src: "{{ restore_staging }}/k3s-identity.tar.gz"
+        dest: "{{ restore_staging }}/identity"
+        remote_src: true
+
+    - name: Check the identity backup holds the token and every key file
+      ansible.builtin.stat:
+        path: "{{ restore_staging }}/identity/{{ item }}"
+      loop: "{{ ['token'] + identity_files }}"
+      register: identity_stat
+
+    - name: Refuse an incomplete identity backup
+      ansible.builtin.assert:
+        that: identity_stat.results | rejectattr('stat.exists') | list | length == 0
+        fail_msg: "The identity backup is missing {{ identity_stat.results | rejectattr('stat.exists') | map(attribute='item') | list }}."
+
+    - name: Create the K3s server directory
+      ansible.builtin.file:
+        path: "{{ k3s_server_dir }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0700"
+
+    # The snapshot's bootstrap data (CA, keys, encryption config) is encrypted
+    # with the server token, so only the token goes in before the reset. The
+    # rest of the backup stays in staging to prove the snapshot carried the
+    # same key material.
+    - name: Place the original server token
+      ansible.builtin.copy:
+        src: "{{ restore_staging }}/identity/token"
+        dest: "{{ k3s_server_dir }}/token"
+        remote_src: true
+        owner: root
+        group: root
+        mode: "0600"
+
+    # --- install K3s without starting it ---------------------------------------
+
+    - name: Create K3s config directory
+      ansible.builtin.file:
+        path: /etc/rancher/k3s
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Write K3s server config with the restore hold taint
+      ansible.builtin.template:
+        src: templates/config.yaml.j2
+        dest: /etc/rancher/k3s/config.yaml
+        owner: root
+        group: root
+        mode: "0600"
+      vars:
+        restore_hold: true
+
+    - name: Download the install script pinned to the K3s release tag
+      ansible.builtin.get_url:
+        url: "https://raw.githubusercontent.com/k3s-io/k3s/{{ k3s_version | urlencode }}/install.sh"
+        dest: /usr/local/bin/k3s-install.sh
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Install K3s at the pinned version without starting it
+      ansible.builtin.command: /usr/local/bin/k3s-install.sh
+      environment:
+        INSTALL_K3S_VERSION: "{{ k3s_version }}"
+        INSTALL_K3S_EXEC: server
+        INSTALL_K3S_SKIP_START: "true"
+      changed_when: true
+
+    # --- restore ---------------------------------------------------------------
+
+    # Reads the etcd-s3 settings from config.yaml and downloads the snapshot
+    # with the instance role. Restore path is the snapshot file name only.
+    - name: Reset the cluster from the snapshot
+      ansible.builtin.command: >-
+        timeout 900 /usr/local/bin/k3s server --cluster-reset
+        --cluster-reset-restore-path={{ snapshot_name }}
+        --token-file {{ k3s_server_dir }}/token
+      register: cluster_reset
+      changed_when: true
+      failed_when: >-
+        cluster_reset.rc != 0 or
+        'restart without --cluster-reset' not in (cluster_reset.stdout ~ cluster_reset.stderr)
+
+    - name: Start K3s on the restored datastore
+      ansible.builtin.systemd_service:
+        name: k3s
+        enabled: true
+        state: started
+
+    - name: Wait for the API server
+      ansible.builtin.command: /usr/local/bin/k3s kubectl get --raw /readyz
+      register: readyz
+      until: readyz.rc == 0
+      retries: 60
+      delay: 5
+      changed_when: false
+
+    # First thing on the API, before anything else. Pods from the snapshot are
+    # bound to the old node, so none can run here yet. Their replacements are
+    # created once the old node is deleted, or when its pods are evicted about
+    # five minutes after it goes NotReady, and the hold taint keeps them off
+    # this node in the meantime.
+    - name: Hold Crossplane and every provider at zero replicas
+      ansible.builtin.command: /usr/local/bin/k3s kubectl -n crossplane-system scale deployment --all --replicas=0
+      changed_when: true
+
+    - name: Read this node's name
+      ansible.builtin.command: hostname
+      register: node_name
+      changed_when: false
+
+    - name: Wait for this node to be Ready
+      ansible.builtin.command: /usr/local/bin/k3s kubectl wait --for=condition=Ready node/{{ node_name.stdout }} --timeout=300s
+      changed_when: false
+
+    - name: Read this node's taints
+      ansible.builtin.command: >-
+        /usr/local/bin/k3s kubectl get node {{ node_name.stdout }} -o jsonpath='{.spec.taints[*].key}'
+      register: node_taints
+      changed_when: false
+
+    # Evidence the hold was in place. If it was not, the scale above still
+    # kept the providers down, but the restore record must say so.
+    - name: Require the hold taint on the new node
+      ansible.builtin.assert:
+        that: hold_taint_key in node_taints.stdout.split()
+        fail_msg: "The new node registered without {{ hold_taint_key }}. Providers are still at zero; check them before continuing."
+
+    # --- identity proof --------------------------------------------------------
+
+    - name: Compare restored key material with the identity backup
+      ansible.builtin.command: cmp -s {{ restore_staging }}/identity/{{ item }} {{ k3s_server_dir }}/{{ item }}
+      loop: "{{ identity_files }}"
+      changed_when: false
+
+    # --- old node --------------------------------------------------------------
+
+    - name: List nodes from the snapshot
+      ansible.builtin.command: /usr/local/bin/k3s kubectl get nodes -o jsonpath='{.items[*].metadata.name}'
+      register: all_nodes
+      changed_when: false
+
+    # The snapshot still holds the old instance's node. Deleting it lets the
+    # pod garbage collector remove the pods bound to it.
+    - name: Delete the old instance's node
+      ansible.builtin.command: /usr/local/bin/k3s kubectl delete node {{ item }}
+      loop: "{{ all_nodes.stdout.split() | reject('equalto', node_name.stdout) | list }}"
+      changed_when: true
+
+    - name: Confirm crossplane-system is still at zero
+      ansible.builtin.command: >-
+        /usr/local/bin/k3s kubectl -n crossplane-system get deployment
+        -o jsonpath='{range .items[*]}{.metadata.name}={.spec.replicas}{"\n"}{end}'
+      register: held
+      changed_when: false
+      failed_when: held.stdout_lines | reject('match', '.*=0$') | list | length > 0
+
+    # Lets Argo, Kyverno, CoreDNS and Backstage start. Crossplane stays at zero
+    # because nothing else scales it.
+    - name: Lift the hold taint
+      ansible.builtin.command: /usr/local/bin/k3s kubectl taint node {{ node_name.stdout }} {{ hold_taint_key }}=hold:NoExecute-
+      changed_when: true
+
+    - name: Write the normal K3s server config
+      ansible.builtin.template:
+        src: templates/config.yaml.j2
+        dest: /etc/rancher/k3s/config.yaml
+        owner: root
+        group: root
+        mode: "0600"
+
+    # --- tidy up ---------------------------------------------------------------
+
+    - name: Checksum the identity backup
+      ansible.builtin.command: sha256sum {{ restore_staging }}/k3s-identity.tar.gz
+      register: identity_sum
+      changed_when: false
+
+    # The archive is deterministic, so this matches what make k3s would upload
+    # from the restored files and it skips a needless re-upload.
+    - name: Record the identity backup as current
+      ansible.builtin.copy:
+        content: "{{ identity_sum.stdout.split()[0] }}"
+        dest: "{{ identity_marker }}"
+        owner: root
+        group: root
+        mode: "0600"
+
+    - name: Remove the restore staging directory
+      ansible.builtin.file:
+        path: "{{ restore_staging }}"
+        state: absent
+
+    - name: Copy the kubeconfig to the Mac
+      ansible.builtin.include_tasks: tasks/kubeconfig.yml
+
+    - name: Next steps
+      ansible.builtin.debug:
+        msg: >-
+          Restored {{ snapshot_name }} onto {{ cp_instance_id }} ({{ node_name.stdout }}). Crossplane and
+          every provider are at zero. Next, make cp-tunnel, then make cp-restore-check, then
+          make cp-restore-release.
