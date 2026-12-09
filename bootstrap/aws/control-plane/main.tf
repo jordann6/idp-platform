@@ -38,10 +38,12 @@ data "aws_ami" "ubuntu" {
 }
 
 locals {
-  name       = "idp-platform-${var.platform_region}-control-plane"
-  network    = data.terraform_remote_state.network.outputs
-  account_id = data.aws_caller_identity.current.account_id
-  partition  = data.aws_partition.current.partition
+  name = "idp-platform-${var.platform_region}-control-plane"
+  # S3 caps bucket_prefix at 37 characters, which the full name exceeds.
+  bucket_base = "idp-${var.platform_region}-cp"
+  network     = data.terraform_remote_state.network.outputs
+  account_id  = data.aws_caller_identity.current.account_id
+  partition   = data.aws_partition.current.partition
 }
 
 # --- encryption ----------------------------------------------------------------
@@ -87,7 +89,7 @@ resource "aws_s3_bucket" "backup" {
   #checkov:skip=CKV_AWS_18:Access logging needs a third bucket; CloudTrail and the KMS key policy record every read of the backup.
   #checkov:skip=CKV_AWS_144:Cross-region replication is out of scope; a single-region demo control plane (ADR-0027).
   #checkov:skip=CKV2_AWS_62:No consumers need event notifications.
-  bucket_prefix = "${local.name}-backup-"
+  bucket_prefix = "${local.bucket_base}-backup-"
   force_destroy = false
 }
 
@@ -96,7 +98,7 @@ resource "aws_s3_bucket" "transfer" {
   #checkov:skip=CKV_AWS_144:Cross-region replication is out of scope; objects expire after a day.
   #checkov:skip=CKV2_AWS_62:No consumers need event notifications.
   #checkov:skip=CKV_AWS_21:Versioning would keep expired transfer objects; nothing here needs a history.
-  bucket_prefix = "${local.name}-transfer-"
+  bucket_prefix = "${local.bucket_base}-transfer-"
   force_destroy = true
 }
 

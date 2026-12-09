@@ -16,6 +16,9 @@ EGRESS_TF     := ../aws/egress
 # 127.0.0.1:6443 on the Mac (Lima by its port forward, EC2 by make cp-tunnel),
 # so the kubeconfig and every kubectl target work unchanged.
 K3S_HOST      ?= idp-control-plane
+# macOS kills Ansible's forked workers once the aws_ssm connection has loaded
+# botocore ("A worker was found in a dead state"). No effect on Linux.
+export OBJC_DISABLE_INITIALIZE_FORK_SAFETY := YES
 CP_ID          = $$(terraform -chdir=$(CP_TF) output -raw instance_id)
 CP_VARS        = -e cp_instance_id=$$(terraform -chdir=../$(CP_TF) output -raw instance_id) -e cp_transfer_bucket=$$(terraform -chdir=../$(CP_TF) output -raw transfer_bucket) -e cp_backup_bucket=$$(terraform -chdir=../$(CP_TF) output -raw backup_bucket) -e cp_kms_key_arn=$$(terraform -chdir=../$(CP_TF) output -raw backup_kms_key_arn)
 HOST_VARS      = $(if $(filter idp-control-plane,$(K3S_HOST)),$(CP_VARS))
@@ -142,13 +145,25 @@ aws-provider:
 	$(call wait_config_settled,clusterproviderconfig.aws.m.upbound.io/aws)
 	@arn=$$(terraform -chdir=$(AUTH_TF) output -raw provider_role_arn) && test -n "$$arn" && sed "s|__PROVIDER_ROLE_ARN__|$$arn|" ../../crossplane/providers/aws/cluster-provider-config.yaml | $(KCTL) apply -f -
 
+# The verify sub-provider is installed here and removed by aws-verify-delete,
+# so it never stays in the memory budget (crossplane/providers/aws/verify.yaml).
 aws-verify:
-	@bucket=$$(terraform -chdir=$(AUTH_TF) output -raw verify_bucket_name) && test -n "$$bucket" && sed "s|__VERIFY_BUCKET_NAME__|$$bucket|" ../../crossplane/verify/aws-bucket.yaml | $(KCTL) apply -f -
+	$(KCTL) apply -f ../../crossplane/providers/aws/verify.yaml
+	$(KCTL) wait provider.pkg.crossplane.io/provider-aws-s3 --for=condition=Healthy=True --timeout=600s
+	$(KCTL) apply -f ../../crossplane/providers/aws/mrap-verify.yaml
+	$(call wait_provider_pod,provider-aws-s3)
+	@# The CRD and a Ready pod can precede the provider's conversion webhook
+	@# (a 502 on the first apply, seen on GCP), so wait until a server dry run passes.
+	@bucket=$$(terraform -chdir=$(AUTH_TF) output -raw verify_bucket_name) && test -n "$$bucket" && \
+	until sed "s|__VERIFY_BUCKET_NAME__|$$bucket|" ../../crossplane/verify/aws-bucket.yaml | $(KCTL) apply --dry-run=server -f - >/dev/null 2>&1; do sleep 3; done && \
+	sed "s|__VERIFY_BUCKET_NAME__|$$bucket|" ../../crossplane/verify/aws-bucket.yaml | $(KCTL) apply -f -
 	$(KCTL) -n idp-verify wait bucket.s3.aws.m.upbound.io/verify --for=condition=Ready --timeout=300s
 	$(KCTL) -n idp-verify get bucket.s3.aws.m.upbound.io/verify
 
 aws-verify-delete:
 	$(KCTL) -n idp-verify delete bucket.s3.aws.m.upbound.io/verify --wait
+	$(KCTL) delete -f ../../crossplane/providers/aws/mrap-verify.yaml --ignore-not-found
+	$(KCTL) delete -f ../../crossplane/providers/aws/verify.yaml --ignore-not-found
 
 # ADR-0022: the ingress ARNs and the cache registry embed the account ID, so
 # they reach the Composition through a bootstrap-only EnvironmentConfig
@@ -257,13 +272,25 @@ gcp-provider: gcp-adc
 	$(call wait_config_settled,clusterproviderconfig.gcp.m.upbound.io/gcp)
 	@project=$$(terraform -chdir=$(GCP_AUTH_TF) output -raw project_id) && test -n "$$project" && sed "s|__GCP_PROJECT_ID__|$$project|" ../../crossplane/providers/gcp/cluster-provider-config.yaml | $(KCTL) apply -f -
 
+# The verify sub-provider is installed here and removed by gcp-verify-delete,
+# so it never stays in the memory budget (crossplane/providers/gcp/verify.yaml).
 gcp-verify:
-	@bucket=$$(terraform -chdir=$(GCP_AUTH_TF) output -raw verify_bucket_name) && test -n "$$bucket" && sed "s|__VERIFY_BUCKET_NAME__|$$bucket|" ../../crossplane/verify/gcp-bucket.yaml | $(KCTL) apply -f -
+	$(KCTL) apply -f ../../crossplane/providers/gcp/verify.yaml
+	$(KCTL) wait provider.pkg.crossplane.io/provider-gcp-storage --for=condition=Healthy=True --timeout=600s
+	$(KCTL) apply -f ../../crossplane/providers/gcp/mrap-verify.yaml
+	$(call wait_provider_pod,provider-gcp-storage)
+	@# The CRD and a Ready pod can precede the provider's conversion webhook
+	@# (a 502 on the first apply, seen on GCP), so wait until a server dry run passes.
+	@bucket=$$(terraform -chdir=$(GCP_AUTH_TF) output -raw verify_bucket_name) && test -n "$$bucket" && \
+	until sed "s|__VERIFY_BUCKET_NAME__|$$bucket|" ../../crossplane/verify/gcp-bucket.yaml | $(KCTL) apply --dry-run=server -f - >/dev/null 2>&1; do sleep 3; done && \
+	sed "s|__VERIFY_BUCKET_NAME__|$$bucket|" ../../crossplane/verify/gcp-bucket.yaml | $(KCTL) apply -f -
 	$(KCTL) -n idp-verify wait bucket.storage.gcp.m.upbound.io/verify --for=condition=Ready --timeout=300s
 	$(KCTL) -n idp-verify get bucket.storage.gcp.m.upbound.io/verify
 
 gcp-verify-delete:
 	$(KCTL) -n idp-verify delete bucket.storage.gcp.m.upbound.io/verify --wait
+	$(KCTL) delete -f ../../crossplane/providers/gcp/mrap-verify.yaml --ignore-not-found
+	$(KCTL) delete -f ../../crossplane/providers/gcp/verify.yaml --ignore-not-found
 
 .PHONY: functions platform-apis
 

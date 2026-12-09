@@ -1,0 +1,14 @@
+# The Phase 0 verify sub-provider for AWS, installed only by make aws-verify
+# and removed by make aws-verify-delete, so it never stays in the memory
+# budget. Phase 4 dropped it from providers.yaml, which left make aws-verify
+# with no provider for its Bucket (found in v2 Phase 2, P1). Its runtime config
+# is in runtime-config.yaml and crossplane-auth already trusts it.
+apiVersion: pkg.crossplane.io/v1
+kind: Provider
+metadata:
+  name: provider-aws-s3
+spec:
+  package: xpkg.crossplane.io/crossplane-contrib/provider-aws-s3:v2.8.1
+  skipDependencyResolution: true
+  runtimeConfigRef:
+    name: provider-aws-s3
