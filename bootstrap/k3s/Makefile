@@ -112,13 +112,15 @@ cp-memory:
 .PHONY: cp-restore-record cp-handover cp-restore cp-restore-check cp-restore-release restore-cloud-inventory
 
 RESTORE_DIR      := $(HOME)/.cache/idp-platform/restore
-MANAGED_COLUMNS  := 'custom-columns=KIND:.kind,NAMESPACE:.metadata.namespace,NAME:.metadata.name,EXTERNAL:.metadata.annotations.crossplane\.io/external-name'
+# Reads every managed kind at its storage version, so it works while the
+# providers that serve conversion webhooks are held at zero.
+MANAGED_NAMES    := ./managed-names.sh $(KCTL)
 
 cp-restore-record:
 	@mkdir -p $(RESTORE_DIR) && chmod 700 $(RESTORE_DIR)
 	$(KCTL) get --raw /.well-known/openid-configuration | shasum -a 256 | cut -d' ' -f1 > $(RESTORE_DIR)/issuer.sha256
 	$(KCTL) get --raw /openid/v1/jwks | shasum -a 256 | cut -d' ' -f1 > $(RESTORE_DIR)/jwks.sha256
-	$(KCTL) get managed -A -o $(MANAGED_COLUMNS) --no-headers | sort > $(RESTORE_DIR)/external-names.txt
+	$(MANAGED_NAMES) > $(RESTORE_DIR)/external-names.txt
 	@n=$$(grep -c . $(RESTORE_DIR)/external-names.txt || true); test "$$n" -ge 1 || { echo "Refusing: no managed resources to carry across. P5 needs one verify resource per cloud."; exit 1; }; \
 	echo "Recorded issuer $$(cat $(RESTORE_DIR)/issuer.sha256), JWKS $$(cat $(RESTORE_DIR)/jwks.sha256), and $$n managed resources:"; \
 	awk '{print "  " $$1, $$2 "/" $$3}' $(RESTORE_DIR)/external-names.txt
@@ -149,12 +151,13 @@ cp-restore:
 # resources it created.
 cp-restore-check:
 	@test -s $(RESTORE_DIR)/jwks.sha256 || { echo "No record in $(RESTORE_DIR). Run make cp-restore-record before the handover."; exit 1; }
+	@$(KCTL) --request-timeout=15s get --raw /readyz >/dev/null 2>&1 || { echo "Refusing: the API server does not answer on 127.0.0.1:6443. Check that make cp-tunnel targets the active instance and that no older tunnel holds the port."; exit 1; }
 	@fail=0; \
 	now=$$($(KCTL) get --raw /.well-known/openid-configuration | shasum -a 256 | cut -d' ' -f1); \
 	if [ "$$now" = "$$(cat $(RESTORE_DIR)/issuer.sha256)" ]; then echo "PASS issuer document $$now"; else echo "FAIL issuer document $$now, recorded $$(cat $(RESTORE_DIR)/issuer.sha256)"; fail=1; fi; \
 	now=$$($(KCTL) get --raw /openid/v1/jwks | shasum -a 256 | cut -d' ' -f1); \
 	if [ "$$now" = "$$(cat $(RESTORE_DIR)/jwks.sha256)" ]; then echo "PASS JWKS $$now"; else echo "FAIL JWKS $$now, recorded $$(cat $(RESTORE_DIR)/jwks.sha256)"; fail=1; fi; \
-	current=$$(mktemp) && $(KCTL) get managed -A -o $(MANAGED_COLUMNS) --no-headers | sort > "$$current"; \
+	current=$$(mktemp); if ! $(MANAGED_NAMES) > "$$current"; then echo "FAIL cannot read managed resources"; rm -f "$$current"; exit 1; fi; \
 	if cmp -s "$$current" $(RESTORE_DIR)/external-names.txt; then echo "PASS external names, $$(grep -c . "$$current") managed resources unchanged"; \
 	else echo "FAIL external names differ (kind namespace/name, < recorded, > now):"; \
 	  awk '{print $$1, $$2 "/" $$3, ($$4 == "<none>" ? "no-external-name" : "external-name-set")}' $(RESTORE_DIR)/external-names.txt > "$$current".before; \
