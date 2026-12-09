@@ -8,6 +8,30 @@ Format: Context, Decision, Consequences.
 
 ---
 
+## ADR-0026: The v2 cut line, and when release 2 scenarios are deferred
+
+Status: Proposed (2026-12-09). Written with the acceptance contract (docs/acceptance.md) in v2 Phase 1. Decides what release 1 must prove and what may wait, before any live work starts, so the line is not drawn under pressure later.
+
+Context. The v2 plan estimates 21 to 32 sessions and a $100 ceiling, alongside a job search. Three scenarios are the most expensive to run and the least connected to the developer journey. A controller outage, a full restore with live apps and databases on three clouds, and a Composition upgrade through a canary each need every cloud stood up at once for longer than a normal session, and each tests the platform team's operations rather than what a developer sees. The plan already names them as the cut line. What it leaves open is when the cut is made, what the README may claim when it is, and how restore fits with the Phase 2 exit, which asks for a restore onto a new VM.
+
+Decision.
+
+- Release 1 is every offline scenario (O1 to O7), every platform scenario (P1 to P5), and every blocking scenario (B1 to B10) passing on AWS, GCP and Azure.
+- Release 2 is R1 (controller outage), R2 (full restore and rebuild with live apps and databases), R3 (Composition upgrade through a canary), and R4 (Backstage in Safari). R4 is added here because a browser bug touches no control and no cloud.
+- Restore is split. P5 restores an empty platform, with one verify resource per cloud, and proves the issuer and JWKS survive. It stays in release 1 as the Phase 2 exit, because every federated identity depends on it and it costs almost nothing. R2 repeats the restore with live apps and databases and adds the rebuild from git with no snapshot, the only live proof of re-adoption by name on GCP and Azure.
+- The cut is decided once, at the start of Phase 6. If Phases 1 to 5 took more than 19 sessions, or cloud spend has passed $50, release 2 scenarios are deferred. Otherwise they run in Phase 6 after the blocking suite. 19 is the midpoint of the plan's estimate for those phases and $50 the top of its expected spend.
+- A blocking scenario never moves below the line because it failed or ran long. Moving one needs an amendment to this ADR with the reason.
+
+Consequences.
+
+- If release 2 is deferred, re-adoption by name on GCP and Azure stays Implemented in capabilities.md, with the render part pinned by O2, and RDS re-adoption stays Previously shown (ADR-0017). The README states that restore was proven on an empty platform and not with live databases, and makes no recovery time claim.
+- Controller outage stays unmeasured, so the README says only that an outage pauses reconciliation on all three clouds, from the design, not from a run.
+- B6 cannot pass until the namespace to cloud binding is built. ADR-0012 left it out of v1, so a claim pull request that selects another cloud's label passes admission today. Phase 3 or Phase 5 must add it as a policy, with the validator calling the same rule.
+- B3 carries the ECS circuit breaker rollback, which ADR-0022 lists as never exercised. If the provider reasserts the broken task definition after the rollback, the finding is recorded and fixed in release 1, because a deploy loop is visible to developers.
+- Pod security and private endpoint policies (with xcluster) and detective controls below Crossplane (ADR-0005) have no scenario in either release. They are out of v2, not below the cut line.
+
+---
+
 ## ADR-0025: Signed images are verified on the WebService claim at admission, with a fixed signer pattern
 
 Status: Proposed (2026-12-09). Answers the two supply-chain unknowns in v2 Phase 1 and sets the shape of the v2 Phase 3 signing work. Tested offline with the Kyverno CLI against public images and public signatures; nothing was signed or pushed.
