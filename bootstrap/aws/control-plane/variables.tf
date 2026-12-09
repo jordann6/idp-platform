@@ -38,6 +38,28 @@ variable "instance_type" {
   }
 }
 
+variable "instance_generations" {
+  description = "Control plane instance generations (ADR-0028). One normally; two only during a restore, the stopped old one and the new one."
+  type        = set(string)
+  default     = ["a"]
+
+  validation {
+    condition     = length(var.instance_generations) >= 1 && length(var.instance_generations) <= 2 && alltrue([for g in var.instance_generations : can(regex("^[a-z]$", g))])
+    error_message = "instance_generations holds one or two single lowercase letters."
+  }
+}
+
+variable "active_generation" {
+  description = "The generation every make target and Ansible run talks to (ADR-0028)."
+  type        = string
+  default     = "a"
+
+  validation {
+    condition     = contains(var.instance_generations, var.active_generation)
+    error_message = "active_generation must be one of instance_generations."
+  }
+}
+
 variable "root_volume_gb" {
   description = "Root gp3 volume size. Holds K3s, etcd, and every provider and app image."
   type        = number

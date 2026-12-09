@@ -86,8 +86,10 @@ cp-start:
 cp-tunnel:
 	aws ssm start-session --region us-east-1 --target $(CP_ID) --document-name AWS-StartPortForwardingSession --parameters '{"portNumber":["6443"],"localPortNumber":["6443"]}'
 
+SNAPSHOT_NAME ?= session
+
 cp-snapshot:
-	cd ansible && ansible idp-control-plane --become -m ansible.builtin.command -a "/usr/local/bin/k3s etcd-snapshot save --name session" $(CP_VARS)
+	cd ansible && ansible idp-control-plane --become -m ansible.builtin.command -a "/usr/local/bin/k3s etcd-snapshot save --name $(SNAPSHOT_NAME)" $(CP_VARS)
 
 # Same guard as vm-stop (ADR-0010): stopping with live managed resources
 # leaves billed cloud resources with no controller. A snapshot goes to S3
@@ -100,6 +102,96 @@ cp-stop: guard-no-managed cp-snapshot
 cp-memory:
 	$(KCTL) top node
 	$(KCTL) top pod -A --sort-by=memory | head -20
+
+# ADR-0028 restore onto a new instance (acceptance P5). Order, one command at a
+# time: cp-restore-record, cp-handover CONFIRM=handover, terraform apply of
+# bootstrap/aws/control-plane with the next generation active, cp-start,
+# cp-restore, cp-tunnel, cp-restore-check, cp-restore-release. Records stay on
+# the Mac in RESTORE_DIR, never in Git: the external names carry the AWS
+# account ID and the GCP project ID, so no target prints them.
+.PHONY: cp-restore-record cp-handover cp-restore cp-restore-check cp-restore-release restore-cloud-inventory
+
+RESTORE_DIR      := $(HOME)/.cache/idp-platform/restore
+MANAGED_COLUMNS  := 'custom-columns=KIND:.kind,NAMESPACE:.metadata.namespace,NAME:.metadata.name,EXTERNAL:.metadata.annotations.crossplane\.io/external-name'
+
+cp-restore-record:
+	@mkdir -p $(RESTORE_DIR) && chmod 700 $(RESTORE_DIR)
+	$(KCTL) get --raw /.well-known/openid-configuration | shasum -a 256 | cut -d' ' -f1 > $(RESTORE_DIR)/issuer.sha256
+	$(KCTL) get --raw /openid/v1/jwks | shasum -a 256 | cut -d' ' -f1 > $(RESTORE_DIR)/jwks.sha256
+	$(KCTL) get managed -A -o $(MANAGED_COLUMNS) --no-headers | sort > $(RESTORE_DIR)/external-names.txt
+	@n=$$(grep -c . $(RESTORE_DIR)/external-names.txt || true); test "$$n" -ge 1 || { echo "Refusing: no managed resources to carry across. P5 needs one verify resource per cloud."; exit 1; }; \
+	echo "Recorded issuer $$(cat $(RESTORE_DIR)/issuer.sha256), JWKS $$(cat $(RESTORE_DIR)/jwks.sha256), and $$n managed resources:"; \
+	awk '{print "  " $$1, $$2 "/" $$3}' $(RESTORE_DIR)/external-names.txt
+
+# The one stop that skips the stop guard, on purpose: the managed resources are
+# handed to the restored control plane, not left without one. The snapshot is
+# taken after cp-restore-record so it holds the recorded state.
+cp-handover:
+	@test "$(CONFIRM)" = handover || { echo "Refusing: cp-handover stops the control plane with live managed resources. Run make cp-handover CONFIRM=handover."; exit 1; }
+	@test -s $(RESTORE_DIR)/jwks.sha256 && test -s $(RESTORE_DIR)/external-names.txt || { echo "Refusing: run make cp-restore-record first."; exit 1; }
+	$(MAKE) cp-snapshot SNAPSHOT_NAME=handover
+	@id=$(CP_ID) && test -n "$$id" && echo "$$id" > $(RESTORE_DIR)/old-instance.txt && \
+	aws ec2 stop-instances --region us-east-1 --instance-ids $$id --query 'StoppingInstances[0].CurrentState.Name' --output text && \
+	aws ec2 wait instance-stopped --region us-east-1 --instance-ids $$id && \
+	echo "$$id stopped with its managed resources handed over. Next: apply bootstrap/aws/control-plane with the next generation active, then make cp-start and make cp-restore."
+
+# Two control planes with the same identity would reconcile the same cloud
+# resources, so every other generation must be stopped first.
+cp-restore:
+	@id=$(CP_ID) && test -n "$$id" && \
+	others=$$(aws ec2 describe-instances --region us-east-1 --filters Name=tag:Role,Values=idp-control-plane Name=instance-state-name,Values=pending,running,stopping --query "Reservations[].Instances[?InstanceId!='$$id'].InstanceId" --output text) && \
+	test -z "$$others" || { echo "Refusing: another control plane instance is not stopped ($$others). Run make cp-handover CONFIRM=handover on it first."; exit 1; }
+	cd ansible && ansible-playbook restore.yml --limit idp-control-plane -e issuer_url=$$(terraform -chdir=../$(ISSUER_TF) output -raw issuer_url) $(CP_VARS) $(if $(SNAPSHOT),-e restore_snapshot=$(SNAPSHOT))
+
+# Acceptance P5 comparisons. Safe with Crossplane held at zero. Events newer
+# than the new node only: events live an hour in etcd, so the snapshot brings
+# back the old instance's CreatedExternalResource events for the verify
+# resources it created.
+cp-restore-check:
+	@test -s $(RESTORE_DIR)/jwks.sha256 || { echo "No record in $(RESTORE_DIR). Run make cp-restore-record before the handover."; exit 1; }
+	@fail=0; \
+	now=$$($(KCTL) get --raw /.well-known/openid-configuration | shasum -a 256 | cut -d' ' -f1); \
+	if [ "$$now" = "$$(cat $(RESTORE_DIR)/issuer.sha256)" ]; then echo "PASS issuer document $$now"; else echo "FAIL issuer document $$now, recorded $$(cat $(RESTORE_DIR)/issuer.sha256)"; fail=1; fi; \
+	now=$$($(KCTL) get --raw /openid/v1/jwks | shasum -a 256 | cut -d' ' -f1); \
+	if [ "$$now" = "$$(cat $(RESTORE_DIR)/jwks.sha256)" ]; then echo "PASS JWKS $$now"; else echo "FAIL JWKS $$now, recorded $$(cat $(RESTORE_DIR)/jwks.sha256)"; fail=1; fi; \
+	current=$$(mktemp) && $(KCTL) get managed -A -o $(MANAGED_COLUMNS) --no-headers | sort > "$$current"; \
+	if cmp -s "$$current" $(RESTORE_DIR)/external-names.txt; then echo "PASS external names, $$(grep -c . "$$current") managed resources unchanged"; \
+	else echo "FAIL external names differ (kind namespace/name, < recorded, > now):"; \
+	  awk '{print $$1, $$2 "/" $$3, ($$4 == "<none>" ? "no-external-name" : "external-name-set")}' $(RESTORE_DIR)/external-names.txt > "$$current".before; \
+	  awk '{print $$1, $$2 "/" $$3, ($$4 == "<none>" ? "no-external-name" : "external-name-set")}' "$$current" > "$$current".after; \
+	  diff "$$current".before "$$current".after | grep '^[<>]'; rm -f "$$current".before "$$current".after; \
+	  echo "  (rows that read the same above differ only in the external name value, which is not printed)"; fail=1; fi; rm -f "$$current"; \
+	node=$$($(KCTL) get nodes -o jsonpath='{.items[0].metadata.creationTimestamp}'); \
+	created=$$($(KCTL) get events -A --field-selector reason=CreatedExternalResource -o json | python3 -c 'import json,sys; c=sys.argv[1]; print(sum(1 for e in json.load(sys.stdin)["items"] if max(e.get("lastTimestamp") or "", e.get("eventTime") or "", e["metadata"]["creationTimestamp"]) >= c))' "$$node"); \
+	if [ "$$created" = 0 ]; then echo "PASS no CreatedExternalResource event since the new node registered ($$node)"; else echo "FAIL $$created CreatedExternalResource events since $$node"; fail=1; fi; \
+	echo "crossplane-system replicas:"; $(KCTL) -n crossplane-system get deployment -o custom-columns=NAME:.metadata.name,REPLICAS:.spec.replicas,READY:.status.readyReplicas --no-headers | sed 's/^/  /'; \
+	exit $$fail
+
+# Run only after cp-restore-check passes with Crossplane at zero. Crossplane
+# core then reconciles the provider deployments from their runtime configs.
+cp-restore-release:
+	$(KCTL) -n crossplane-system scale deployment --all --replicas=1
+	$(KCTL) -n crossplane-system rollout status deployment/crossplane --timeout=300s
+	until $(KCTL) -n crossplane-system get pod -l pkg.crossplane.io/provider -o name | grep -q .; do sleep 2; done
+	$(KCTL) -n crossplane-system wait pod -l pkg.crossplane.io/provider --for=condition=Ready --timeout=600s
+	$(KCTL) wait managed --all -A --for=condition=Ready --timeout=600s
+	$(MAKE) cp-restore-check
+	$(MAKE) restore-cloud-inventory
+
+# Read-only. Exactly one verify resource per cloud, and on AWS and GCP it is the
+# one Terraform names. Prints counts only, since the names carry account and
+# project IDs.
+restore-cloud-inventory:
+	@fail=0; \
+	want=$$(terraform -chdir=$(AUTH_TF) output -raw verify_bucket_name); prefix=$$(printf '%s' "$$want" | sed 's/[0-9]*$$//'); \
+	got=$$(aws s3api list-buckets --query "Buckets[?starts_with(Name, '$$prefix')].Name" --output text | tr '\t' '\n' | grep -c . || true); \
+	if [ "$$got" = 1 ] && aws s3api head-bucket --bucket "$$want" >/dev/null 2>&1; then echo "PASS AWS one verify bucket, the expected one"; else echo "FAIL AWS $$got verify buckets"; fail=1; fi; \
+	got=$$(az group list --tag Environment=verify --query "[].name" -o tsv | grep -c . || true); \
+	if [ "$$got" = 1 ] && [ "$$(az group list --tag Environment=verify --query '[0].name' -o tsv)" = rg-idp-platform-verify ]; then echo "PASS Azure one verify resource group, rg-idp-platform-verify"; else echo "FAIL Azure $$got verify resource groups"; fail=1; fi; \
+	want=$$(terraform -chdir=$(GCP_AUTH_TF) output -raw verify_bucket_name); project=$$(terraform -chdir=$(GCP_AUTH_TF) output -raw project_id); \
+	names=$$(gcloud storage buckets list --project "$$project" --filter=labels.environment=verify --format='value(name)'); got=$$(printf '%s\n' "$$names" | grep -c . || true); \
+	if [ "$$got" = 1 ] && [ "$$names" = "$$want" ]; then echo "PASS GCP one verify bucket, the expected one"; else echo "FAIL GCP $$got verify buckets"; fail=1; fi; \
+	exit $$fail
 
 verify:
 	$(KCTL) get nodes -o wide

@@ -1,6 +1,11 @@
 output "instance_id" {
-  description = "Control plane instance ID, the SSM target."
-  value       = aws_instance.control_plane.id
+  description = "The active generation's instance ID, the SSM target."
+  value       = aws_instance.control_plane[var.active_generation].id
+}
+
+output "instance_ids" {
+  description = "Every generation's instance ID. Two only during a restore (ADR-0028)."
+  value       = { for g, i in aws_instance.control_plane : g => i.id }
 }
 
 output "backup_bucket" {

@@ -1,0 +1,12 @@
+# Shared by k3s.yml (install) and restore.yml (ADR-0028), so a restore installs
+# the same K3s release and config the install does.
+k3s_version: v1.36.4+k3s1
+k3s_default_issuer: https://kubernetes.default.svc.cluster.local
+kubeconfig_path: "{{ lookup('env', 'HOME') }}/.kube/idp-k3s.yaml"
+kube_context: idp-k3s
+# ADR-0027, EC2 only: etcd snapshots to S3 and the K3s identity backup.
+k3s_snapshot_cron: "0 */2 * * *"
+k3s_snapshot_retention: 12
+k3s_server_dir: /var/lib/rancher/k3s/server
+identity_object: identity/k3s-identity.tar.gz
+identity_marker: /var/lib/rancher/k3s/server/.identity-backup.sha256
