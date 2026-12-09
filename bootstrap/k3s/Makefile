@@ -63,6 +63,8 @@ k3s-check:
 # cp-start refuses without it and egress is destroyed only after cp-stop.
 .PHONY: cp-start cp-tunnel cp-snapshot cp-stop cp-memory ansible-deps
 
+NAT_SETTLE_SECONDS := 180
+
 # The aws_ssm connection plugin and its pinned collections. community.aws 12
 # expects boto3 1.38 or later in the Python that runs Ansible.
 ansible-deps:
@@ -70,6 +72,12 @@ ansible-deps:
 
 cp-start:
 	@n=$$(aws ec2 describe-nat-gateways --region us-east-1 --filter Name=tag:Project,Values=idp-platform Name=state,Values=available --query 'length(NatGateways)' --output text); test "$$n" -ge 1 || { echo "Refusing: no egress NAT gateway, so the instance cannot reach SSM. Apply bootstrap/aws/egress first."; exit 1; }
+	@# A NAT gateway reads available before it forwards traffic (about two minutes
+	@# on 2026-12-09). An instance booted in that gap times out reaching SSM and
+	@# its agent hibernates, so wait until the gateway is three minutes old.
+	@created=$$(aws ec2 describe-nat-gateways --region us-east-1 --filter Name=tag:Project,Values=idp-platform Name=state,Values=available --query 'NatGateways[0].CreateTime' --output text) && \
+	age=$$(( $$(date -u +%s) - $$(python3 -c 'import sys,datetime; print(int(datetime.datetime.fromisoformat(sys.argv[1]).timestamp()))' "$$created") )) && \
+	if [ "$$age" -lt $(NAT_SETTLE_SECONDS) ]; then echo "NAT gateway is $${age}s old; waiting until it is $(NAT_SETTLE_SECONDS)s"; sleep $$(( $(NAT_SETTLE_SECONDS) - age )); fi
 	@id=$(CP_ID) && test -n "$$id" && aws ec2 start-instances --region us-east-1 --instance-ids $$id --query 'StartingInstances[0].CurrentState.Name' --output text && aws ec2 wait instance-running --region us-east-1 --instance-ids $$id && \
 	until [ "$$(aws ssm describe-instance-information --region us-east-1 --filters Key=InstanceIds,Values=$$id --query 'InstanceInformationList[0].PingStatus' --output text)" = Online ]; do sleep 10; done && echo "$$id is Online in SSM"
 
@@ -108,7 +116,10 @@ discovery-docs:
 # billed cloud resources with no controller reconciling them.
 guard-no-managed:
 	@$(KCTL) get --raw /readyz >/dev/null 2>&1 || (echo "Refusing: cluster unreachable, so live managed resources cannot be ruled out. Start the control plane (make cp-start and make cp-tunnel, or make vm-up for Lima) first." && exit 1)
-	@out=$$($(KCTL) get managed -A -o name 2>/dev/null) || { \
+	@# A fresh discovery cache: a cached copy that still lists a provider's
+	@# just-deleted kinds makes the managed category query fail (2026-12-09).
+	@d=$$(mktemp -d) && trap 'rm -rf "$$d"' EXIT && \
+	out=$$($(KCTL) --cache-dir="$$d" get managed -A -o name 2>/dev/null) || { \
 	  crds=$$($(KCTL) get crd -o jsonpath='{range .items[*]}{.spec.names.categories}{"\n"}{end}') || { echo "Refusing: cannot list managed resources or CRDs, so live ones cannot be ruled out."; exit 1; }; \
 	  if printf '%s\n' "$$crds" | grep -q '"managed"'; then echo "Refusing: cannot list managed resources, so live ones cannot be ruled out."; exit 1; fi; \
 	  echo "No CRD is in the managed category (no providers installed), so no managed resource can exist."; out=""; }; \
