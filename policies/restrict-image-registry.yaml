@@ -1,0 +1,36 @@
+# Gap found in the v2 Phase 1 inventory (docs/capabilities.md). Every
+# xwebservice Composition pulls through a cache of ECR Public and fails on any
+# other registry (ADR-0022). On a new service that failure creates nothing,
+# but on an update it keeps the composed resources Crossplane already had
+# (ADR-0022, PR #41): the XR's spec would name the new image while the old
+# digest kept running, with Ready still True. Refusing the change at
+# admission keeps it out of the XR, so the spec always names what runs and
+# the refusal shows up where the change was made (the Argo sync or the
+# pull request's CI), not as a Synced False on a service that looks healthy.
+# The XRD pattern already requires a digest; this only names the registry.
+apiVersion: policies.kyverno.io/v1beta1
+kind: ValidatingPolicy
+metadata:
+  name: restrict-image-registry
+  annotations:
+    policies.kyverno.io/title: Web service images come from ECR Public
+    platform.jordandesigns.io/control: "SOC2 CC8.1, CC7.1; CIS 2.5 (allowlist authorized software)"
+spec:
+  validationActions: [Deny]
+  evaluation:
+    background:
+      enabled: true
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["platform.jordandesigns.io"]
+        apiVersions: ["v1alpha1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["webservices"]
+  # Same reason as deny-internal-webservice-aws: an update to an object being
+  # deleted only removes finalizers and must never be refused (ADR-0023).
+  matchConditions:
+    - name: not-being-deleted
+      expression: "!has(object.metadata.deletionTimestamp)"
+  validations:
+    - expression: "has(object.spec.image) && object.spec.image.startsWith('public.ecr.aws/')"
+      message: "the image must come from public.ecr.aws, because every runtime pulls through a cache of ECR Public (ADR-0022); publish it there with the service template's CI."

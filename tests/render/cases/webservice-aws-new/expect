@@ -1,0 +1,10 @@
+# A new service (ADR-0022): the task definition and target group come first;
+# the listener rule and ECS service wait for the target group's ARN, so no
+# provider reference selector is ever needed.
+count TaskDefinition 1
+resource target-group present
+resource listener-rule absent
+resource service absent
+xr condition IngressReady True Routed
+xr ready False
+xr url absent

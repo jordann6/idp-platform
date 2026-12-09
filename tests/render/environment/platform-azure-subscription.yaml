@@ -1,0 +1,8 @@
+# Test fixture for scripts/check-compositions.sh, never applied.
+apiVersion: apiextensions.crossplane.io/v1beta1
+kind: EnvironmentConfig
+metadata:
+  name: platform-azure-subscription
+data:
+  azureSubscription:
+    id: 00000000-0000-0000-0000-000000000000

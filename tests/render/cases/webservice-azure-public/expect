@@ -1,0 +1,9 @@
+# Container Apps (ADR-0022): external ingress, HTTPS only, image through the
+# ACR cache of ECR Public by digest.
+count ContainerApp 1
+field app spec.forProvider.ingress.externalEnabled true
+field app spec.forProvider.ingress.allowInsecureConnections false
+field app spec.forProvider.template.container.0.image acridpplatformuseast.azurecr.io/ecr-public/nginx/nginx-unprivileged@sha256:59678856b05324b7f6371f26eb1520be7fcd8bdc8ab380fc4913db8503e5a842
+xr ready False
+# Re-adoption by name: the Container App name is deterministic.
+annotation app crossplane.io/external-name idp-team-ops-web-a

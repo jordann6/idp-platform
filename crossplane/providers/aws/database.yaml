@@ -1,0 +1,16 @@
+# The Database sub-provider for AWS, installed only when a session needs it:
+# make aws-provider DATABASE=1, removed with make aws-database-remove
+# (ADR-0010 memory budget). It used to live only in git history; it is kept
+# here so the paved road can always be reinstalled as reviewed, and so the
+# offline checks validate xdatabase-aws against the provider and the
+# activation that a session would apply. Its runtime config is in
+# runtime-config.yaml with the others, and crossplane-auth already trusts it.
+apiVersion: pkg.crossplane.io/v1
+kind: Provider
+metadata:
+  name: provider-aws-rds
+spec:
+  package: xpkg.crossplane.io/crossplane-contrib/provider-aws-rds:v2.8.1
+  skipDependencyResolution: true
+  runtimeConfigRef:
+    name: provider-aws-rds

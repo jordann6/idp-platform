@@ -1,0 +1,9 @@
+# Service template for team-ops (azure): repository skeleton, claim on the
+# base image, and the Component with every claim value as an annotation.
+template: service
+user: user:default/jordann6
+parameters:
+  name: web-a
+  team: group:default/team-ops
+  visibility: internal
+  costCenter: cc-1001

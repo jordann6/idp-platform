@@ -4,7 +4,7 @@ Single Internal Developer Platform with three cloud backends (AWS, Azure, GCP). 
 
 ## Goal
 
-A developer runs a Backstage Scaffolder template, picks a cloud and a size, and gets a repo, a pipeline, cloud infrastructure, and a catalog entry with no manual steps. Cloud choice should not change the developer's experience.
+A developer runs a Backstage Scaffolder template, picks a size, and gets a repo, a pipeline, cloud infrastructure, and a catalog entry with no manual steps. The cloud comes from the developer's team (ADR-0012), and which cloud it is should not change the developer's experience.
 
 ### v1 scope
 
@@ -14,10 +14,11 @@ v1 (Phases 1 to 5, complete 2026-10-02) delivers cloud infrastructure and a cata
 
 - Control plane: K3s in a Lima VM on the MacBook (ADR-0010), configured by Ansible in bootstrap/k3s
 - Portal: Backstage on that K3s cluster
-- Provisioning: Crossplane v2 with namespaced XRs (ADR-0009), provider-aws, provider-azure, provider-gcp (Upbound providers), Composition Functions in Pipeline mode
-- Bootstrap: Terraform, per cloud, run once
-- Delivery: ArgoCD, app-of-apps, GitOps from this repo
-- Policy: Kyverno
+- Provisioning: Crossplane v2 with namespaced XRs (ADR-0009), the crossplane-contrib builds of the upjet providers for AWS, Azure, and GCP (ADR-0013), Composition Functions in Pipeline mode
+- Bootstrap: Terraform, per cloud. Foundations run once; the AWS ingress and Azure apps modules are applied per demo session and destroyed after (ADR-0022)
+- Delivery: ArgoCD, app-of-apps, GitOps from this repo over anonymous HTTPS (ADR-0018)
+- Policy: Kyverno ValidatingPolicies (ADR-0023)
+- Scaffolding: two GitHub Apps with one-hour installation tokens, scaffolded repositories in the idp-platform-apps organization, keyless publishing to ECR Public (ADR-0024)
 - Secrets: connection secrets composed as a Secret in the XR's namespace by the function pipeline (ADR-0009)
 - Provider auth: K3s OIDC issuer federated to all three clouds, no long-lived keys (ADR-0001)
 
@@ -26,16 +27,21 @@ Terminology: this repo says claim for the developer-facing object. With Crosspla
 ## Repo layout
 
 ```
-bootstrap/        Terraform. aws/, azure/, gcp/, k3s/ (Argo, Crossplane, Backstage addons)
+bootstrap/        Terraform per cloud (aws/, azure/, gcp/); k3s/ holds the Lima VM, Ansible, Helm values, and the Makefile
 crossplane/
-  providers/      ProviderConfig per cloud
+  providers/      providers, ClusterProviderConfigs, MRAPs, bootstrap-only EnvironmentConfigs per cloud
+  environment/    platform-regions EnvironmentConfig (ADR-0003)
   xrds/           cloud-agnostic APIs (xdatabase, xwebservice)
   compositions/   one file per XRD per cloud, labeled platform.jordandesigns.io/cloud=<aws|azure|gcp>
-  functions/      function-patch-and-transform, function-go-templating
-backstage/        catalog entities, scaffolder templates, app-config.yaml
-argocd/           app-of-apps.yaml, projects/
+  functions/      environment-configs, patch-and-transform, go-templating, auto-ready
+  verify/         Phase 0 trivial managed resources per cloud
+backstage/        app/ (the platform's own Backstage), templates/, catalog/
+argocd/           app-of-apps.yaml, apps/, projects/
 policies/         Kyverno ValidatingPolicies (ADR-0023), tests/ per policy
 claims/<team>/    claims written by the scaffolder, synced by Argo
+scripts/          claim and entity pairing check, offline Composition and template checks, scaffolded repository orphan check, CI root filter
+tests/            offline check cases: render/ (XRs, observed state, expectations) and templates/ (scaffolder form values)
+docs/             diagrams, capability inventory (capabilities.md)
 ```
 
 API group: platform.jordandesigns.io. Claims select a Composition through compositionSelector.matchLabels on the cloud label.
@@ -54,8 +60,8 @@ Work in this order. Do not start the next phase until the current one has a Read
 ## Abstraction rules
 
 - The XRD exposes t-shirt sizes (small, medium, large). Each Composition maps them to cloud SKUs. Cloud SKU names never appear in the XRD.
-- Add a platform-region map (us-east to us-east-1, eastus, us-east1) rather than accepting per-cloud region strings in the claim.
-- Every status field that matters (endpoint, port) is patched back to the composite with ToCompositeFieldPath so consumers do not care which cloud produced it.
+- Add a platform-region map (us-east to us-east-1, eastus2, us-east1; ADR-0003) rather than accepting per-cloud region strings in the claim.
+- Every status field that matters (endpoint, port, url) is written back to the composite, by a ToCompositeFieldPath patch or by go-templating, so consumers do not care which cloud produced it.
 - Keep a DECISIONS.md at the repo root. Record every place the abstraction leaks (IAM models, networking, database knobs) and what was traded off. This feeds interview prep directly.
 
 ## Conventions
@@ -80,7 +86,7 @@ Work in this order. Do not start the next phase until the current one has a Read
 
 ## Extending the platform
 
-The engine can reach nearly the entire managed-resource surface of each cloud through the Upbound providers. The platform only offers what has an XRD and Compositions authored for it. This is a paved road, not a general-purpose Terraform replacement.
+The engine can reach nearly the entire managed-resource surface of each cloud through the upjet providers. The platform only offers what has an XRD and Compositions authored for it. This is a paved road, not a general-purpose Terraform replacement.
 
 - Adding an infra type is additive: one cloud-agnostic XRD, one Composition per cloud, one Backstage template. Nothing already shipped changes.
 - Author types in order of symmetry. Symmetric resources (object storage, queues, caches) are fast because the three clouds model them similarly. Asymmetric resources (IAM, networking, anything tied to identity) are slow because the abstraction leaks; spend the time in the XRD deciding what to expose versus hide, and record it in DECISIONS.md.
@@ -100,9 +106,9 @@ Compliance is a byproduct of the paved road. A developer cannot provision a non-
 
 Control layers:
 
-- Preventive: Kyverno ValidatingPolicies (ADR-0023; ClusterPolicy is deprecated in Kyverno 1.19) deny non-compliant claims and composed resources at admission. Each policy carries an annotation naming the control it satisfies, so the policy set is the control matrix. Policies also run in CI against rendered claims, not only at admission.
+- Preventive: Kyverno ValidatingPolicies (ADR-0023; ClusterPolicy is deprecated in Kyverno 1.19) deny non-compliant claims and composed resources at admission. Each policy carries an annotation naming the control it satisfies, so the policy set is the control matrix. Policies also run in CI as kyverno test suites against fixture resources, not only at admission.
 - Change management: GitOps. Every infra change is a reviewed, version-controlled PR synced by Argo. The scaffolder opens a PR, it never pushes to a synced path.
-- Detective: cloud-native drift detection below Crossplane (AWS Config conformance packs, Azure Policy, GCP Security Command Center and Org Policy). Implement a slice for demos and destroy after; do not leave org-wide recording on.
+- Detective: cloud-native drift detection below Crossplane (AWS Config conformance packs, Azure Policy, GCP Security Command Center and Org Policy). Implement a slice for demos and destroy after; do not leave org-wide recording on. Not built in this repository yet; the GCP org policies in bootstrap/gcp/project are the only piece below Crossplane.
 - Evidence: Kyverno PolicyReports are machine-readable proof that no non-compliant resource was admitted.
 
 Start from CIS Benchmarks and the cloud foundational security best-practice packs rather than a full framework. They are cheaper to stand up and overlap heavily with the SOC 2 Common Criteria below.
@@ -121,6 +127,7 @@ Control mapping. Annotate each Kyverno policy with `platform.jordandesigns.io/co
 | require-review-source | CC8.1 | CIS 4.x (change control) | Claims are written only by Argo CD (or Crossplane); server dry runs allowed |
 | least-privilege-connsecret | CC6.1, CC6.3 | CIS 1.x (access management) | RoleBindings in team namespaces bind only that namespace's service accounts, never cluster-admin |
 | deny-internal-webservice-aws | CC6.6 | CIS 5.2 (limit network exposure) | visibility internal on AWS refused while the internal ALB is off (ADR-0022) |
+| restrict-image-registry | CC8.1, CC7.1 | CIS 2.5 (allowlist authorized software) | WebService images only from public.ecr.aws, the registry every runtime caches (ADR-0022, ADR-0023) |
 | restrict-pod-security (deferred with xcluster) | CC7.1 | CIS EKS 4.2 (pod security) | Pod Security Standards restricted on xcluster workloads: no privileged, no hostPath, drop capabilities, read-only root fs, runAsNonRoot |
 | require-private-cluster-endpoint (deferred with xcluster) | CC6.6 | CIS EKS 5.4 (private endpoint) | xcluster API server private or CIDR-restricted, nodes without public IPs |
 

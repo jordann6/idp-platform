@@ -1,0 +1,2 @@
+render fail on Azure the image must come from public.ecr.aws
+policy restrict-image-registry fail

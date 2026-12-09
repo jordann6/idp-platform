@@ -1,0 +1,11 @@
+# Cloud Run (ADR-0022): reachability by ingress alone, the image pulled through
+# the Artifact Registry cache of ECR Public by digest, and one port as an
+# object, the provider schema leak found on the first GitOps run.
+count V2Service 1
+field service spec.forProvider.ingress INGRESS_TRAFFIC_ALL
+field service spec.forProvider.invokerIamDisabled true
+field service spec.forProvider.template.containers.0.image us-east1-docker.pkg.dev/idp-platform-test/ecr-public/nginx/nginx-unprivileged@sha256:59678856b05324b7f6371f26eb1520be7fcd8bdc8ab380fc4913db8503e5a842
+field service spec.forProvider.template.containers.0.ports.containerPort 8080
+xr ready False
+# Re-adoption by name: the Cloud Run service name is deterministic.
+annotation service crossplane.io/external-name idp-team-data-web-a

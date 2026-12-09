@@ -1,0 +1,3 @@
+count V2Service 1
+field service spec.forProvider.ingress INGRESS_TRAFFIC_INTERNAL_ONLY
+xr ready False

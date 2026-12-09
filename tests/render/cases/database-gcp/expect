@@ -1,0 +1,21 @@
+# Cloud SQL leaks (ADR-0020): the platform generates the password, the
+# database and user are separate resources held by Usages so the instance is
+# deleted last, the edition is set to ENTERPRISE, TLS is enforced, no public IP.
+count DatabaseInstance 1
+resource admin-password present
+resource connection-secret present
+resource sql-database present
+resource sql-user present
+resource usage-sql-database present
+resource usage-sql-user present
+field sql-instance spec.forProvider.settings.edition ENTERPRISE
+field sql-instance spec.forProvider.settings.ipConfiguration.ipv4Enabled false
+field sql-instance spec.forProvider.settings.ipConfiguration.sslMode ENCRYPTED_ONLY
+xr ready False
+# Re-adoption by name after a control plane rebuild (ADR-0017, ADR-0020): every
+# external name comes only from the namespace and name, so a fresh MR observes
+# the instance, database, and user that already exist instead of creating new
+# ones. Anything generated per control plane here would orphan them.
+annotation sql-instance crossplane.io/external-name idp-team-data-orders
+annotation sql-database crossplane.io/external-name app
+annotation sql-user crossplane.io/external-name app_admin

@@ -67,21 +67,30 @@ guard-no-managed:
 
 CROSSPLANE_VERSION := 2.4.2
 
-.PHONY: crossplane-install aws-provider aws-verify aws-verify-delete aws-ingress aws-ingress-clean
+.PHONY: crossplane-install aws-provider aws-verify aws-verify-delete aws-ingress aws-ingress-clean aws-database-remove azure-database-remove
 
 crossplane-install:
 	helm repo add crossplane-stable https://charts.crossplane.io/stable --force-update
 	helm upgrade --install crossplane crossplane-stable/crossplane --version $(CROSSPLANE_VERSION) --namespace crossplane-system --create-namespace --kubeconfig $(KUBECONFIG) --kube-context idp-k3s --values crossplane/values.yaml --wait
 
 # Sub-providers installed for the current phase; must match providers.yaml.
+# DATABASE=1 adds the Database sub-providers from database.yaml on AWS and
+# Azure (GCP's sql is always installed); they stay out by default for the
+# memory budget (ADR-0010) and are removed with <cloud>-database-remove.
+DATABASE ?= 0
 AWS_SUBPROVIDERS := provider-aws-ecs provider-aws-elbv2
+ifeq ($(DATABASE),1)
+AWS_SUBPROVIDERS += provider-aws-rds
+endif
 INGRESS_TF       := ../aws/ingress
 
 aws-provider:
 	$(KCTL) apply -f ../../crossplane/providers/aws/runtime-config.yaml
 	$(KCTL) apply -f ../../crossplane/providers/aws/providers.yaml
+	$(if $(filter 1,$(DATABASE)),$(KCTL) apply -f ../../crossplane/providers/aws/database.yaml)
 	$(KCTL) wait provider.pkg.crossplane.io/provider-family-aws $(addprefix provider.pkg.crossplane.io/,$(AWS_SUBPROVIDERS)) --for=condition=Healthy=True --timeout=600s
 	$(KCTL) apply -f ../../crossplane/providers/aws/mrap.yaml
+	$(if $(filter 1,$(DATABASE)),$(KCTL) apply -f ../../crossplane/providers/aws/mrap-database.yaml)
 	for p in $(AWS_SUBPROVIDERS); do until $(KCTL) -n crossplane-system get pod -l pkg.crossplane.io/provider=$$p -o name | grep -q .; do sleep 2; done; $(KCTL) -n crossplane-system wait pod -l pkg.crossplane.io/provider=$$p --for=condition=Ready --timeout=600s || exit 1; done
 	$(call wait_config_settled,clusterproviderconfig.aws.m.upbound.io/aws)
 	@arn=$$(terraform -chdir=$(AUTH_TF) output -raw provider_role_arn) && test -n "$$arn" && sed "s|__PROVIDER_ROLE_ARN__|$$arn|" ../../crossplane/providers/aws/cluster-provider-config.yaml | $(KCTL) apply -f -
@@ -125,8 +134,24 @@ rds-readopt:
 	$(KCTL) -n $(NS) get secret $(NAME)-master -o jsonpath='{.data.password}' | python3 -c 'import base64,json,sys; print(json.dumps({"DBInstanceIdentifier": sys.argv[1], "MasterUserPassword": base64.b64decode(sys.stdin.read()).decode(), "ApplyImmediately": True}))' idp-$(NS)-$(NAME) > $$req && \
 	aws rds modify-db-instance --region us-east-1 --cli-input-json file://$$req --query 'DBInstance.PendingModifiedValues' --output json
 
+# Remove the Database sub-provider once no Database managed resource is left
+# on that cloud: deleting a provider under a live managed resource would leave
+# the cloud resource without a controller.
+aws-database-remove:
+	@n=$$($(KCTL) get instances.rds.aws.m.upbound.io -A -o name 2>/dev/null | grep -c . || true); if [ "$$n" != "0" ]; then echo "Refusing: $$n RDS instances still exist. Delete the Database XRs first."; exit 1; fi
+	$(KCTL) delete -f ../../crossplane/providers/aws/mrap-database.yaml --ignore-not-found
+	$(KCTL) delete provider.pkg.crossplane.io/provider-aws-rds --ignore-not-found
+
+azure-database-remove:
+	@n=$$( { $(KCTL) get flexibleservers.dbforpostgresql.azure.m.upbound.io -A -o name 2>/dev/null; $(KCTL) get flexibleserverdatabases.dbforpostgresql.azure.m.upbound.io -A -o name 2>/dev/null; } | grep -c . || true); if [ "$$n" != "0" ]; then echo "Refusing: $$n Flexible Server resources still exist. Delete the Database XRs first."; exit 1; fi
+	$(KCTL) delete -f ../../crossplane/providers/azure/mrap-database.yaml --ignore-not-found
+	$(KCTL) delete -f ../../crossplane/providers/azure/database.yaml --ignore-not-found
+
 # Sub-providers installed for the current phase; must match providers.yaml.
 AZURE_SUBPROVIDERS := provider-azure-containerapp
+ifeq ($(DATABASE),1)
+AZURE_SUBPROVIDERS += provider-azure-dbforpostgresql
+endif
 AZURE_APPS_TF      := ../azure/apps
 
 .PHONY: azure-provider azure-verify azure-verify-delete azure-apps azure-apps-clean
@@ -134,8 +159,10 @@ AZURE_APPS_TF      := ../azure/apps
 azure-provider:
 	$(KCTL) apply -f ../../crossplane/providers/azure/runtime-config.yaml
 	$(KCTL) apply -f ../../crossplane/providers/azure/providers.yaml
+	$(if $(filter 1,$(DATABASE)),$(KCTL) apply -f ../../crossplane/providers/azure/database.yaml)
 	$(KCTL) wait provider.pkg.crossplane.io/provider-family-azure $(addprefix provider.pkg.crossplane.io/,$(AZURE_SUBPROVIDERS)) --for=condition=Healthy=True --timeout=600s
 	$(KCTL) apply -f ../../crossplane/providers/azure/mrap.yaml
+	$(if $(filter 1,$(DATABASE)),$(KCTL) apply -f ../../crossplane/providers/azure/mrap-database.yaml)
 	$(call wait_provider_pod,provider-family-azure)
 	for p in $(AZURE_SUBPROVIDERS); do until $(KCTL) -n crossplane-system get pod -l pkg.crossplane.io/provider=$$p -o name | grep -q .; do sleep 2; done; $(KCTL) -n crossplane-system wait pod -l pkg.crossplane.io/provider=$$p --for=condition=Ready --timeout=600s || exit 1; done
 	$(call wait_config_settled,clusterproviderconfig.azure.m.upbound.io/azure)
@@ -204,8 +231,6 @@ platform-apis:
 	$(KCTL) apply -f ../../crossplane/compositions/
 
 ARGOCD_CHART_VERSION := 10.9.2
-DEPLOY_KEY           := $(HOME)/.config/idp-platform/argocd-deploy-key
-REPO_URL             := git@github.com:jordann6/idp-platform.git
 
 .PHONY: argocd-install argocd-repo argocd-root
 
@@ -213,11 +238,11 @@ argocd-install:
 	helm repo add argo https://argoproj.github.io/argo-helm --force-update
 	helm upgrade --install argocd argo/argo-cd --version $(ARGOCD_CHART_VERSION) --namespace argocd --create-namespace --kubeconfig $(KUBECONFIG) --kube-context idp-k3s --values argocd/values.yaml --wait
 
-# ADR-0018: read-only deploy key scoped to this repo, loaded from the Mac.
-# The private key never enters git.
+# ADR-0018: the repository is public, so Argo reads it over anonymous HTTPS
+# and holds no repository credential. This target only removes the retired
+# deploy key Secret from a cluster bootstrapped before the switch.
 argocd-repo:
-	@test -f $(DEPLOY_KEY) || (echo "Missing $(DEPLOY_KEY). See ADR-0018." && exit 1)
-	$(KCTL) -n argocd create secret generic repo-idp-platform --from-literal=type=git --from-literal=url=$(REPO_URL) --from-file=sshPrivateKey=$(DEPLOY_KEY) --dry-run=client -o yaml | $(KCTL) label --local -f - argocd.argoproj.io/secret-type=repository -o yaml | $(KCTL) apply -f -
+	$(KCTL) -n argocd delete secret repo-idp-platform --ignore-not-found
 
 argocd-root:
 	$(KCTL) apply -f ../../argocd/projects/

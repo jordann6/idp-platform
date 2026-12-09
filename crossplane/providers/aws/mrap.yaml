@@ -1,7 +1,7 @@
 # Activate only the AWS managed resource types the current phase uses.
 # Phase 4 (xwebservice-aws): ECS services and task definitions, ALB target
-# groups and listener rules. Buckets (Phase 0) and RDS instances (Phase 1)
-# come back when their sub-providers are reinstalled.
+# groups and listener rules. RDS instances are activated by mrap-database.yaml
+# with their sub-provider; buckets (Phase 0) come back with provider-aws-s3.
 apiVersion: apiextensions.crossplane.io/v1alpha1
 kind: ManagedResourceActivationPolicy
 metadata:

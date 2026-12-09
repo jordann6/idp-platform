@@ -18,3 +18,6 @@ kubeconfig
 *.ppk
 .checkov.json
 infracost.json
+
+# Offline check tooling (tests/package.json)
+tests/node_modules/

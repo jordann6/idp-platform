@@ -1,0 +1,7 @@
+# Database template for team-ops, whose default cloud is azure.
+template: database
+user: user:default/jordann6
+parameters:
+  name: orders
+  team: group:default/team-ops
+  costCenter: cc-1001

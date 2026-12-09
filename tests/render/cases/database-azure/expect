@@ -1,0 +1,13 @@
+# Flexible Server leaks (ADR-0021): public network access is on by default in
+# the provider, so it is set off; the app database is held by a Usage.
+count FlexibleServer 1
+resource connection-secret present
+resource flexible-server-database present
+resource usage-flexible-server-database present
+field flexible-server spec.forProvider.publicNetworkAccessEnabled false
+xr ready False
+# Re-adoption by name (ADR-0021): the server name hashes only the
+# subscription, namespace, and name, so a rebuilt control plane composes the
+# same name and observes the server that exists.
+annotation flexible-server crossplane.io/external-name idp-team-ops-orders-97ef9bcc
+annotation flexible-server-database crossplane.io/external-name app

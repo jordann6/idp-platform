@@ -1,0 +1,104 @@
+#!/bin/bash
+# Offline Backstage template checks (v2 Phase 1). Renders every case in
+# tests/templates/cases with tests/templates/render.mjs, then checks the
+# output the way a reviewer and the cluster would:
+#
+#   1. render.mjs itself fails on a form value the field would refuse, an
+#      expression that resolves to nothing, or template syntax left behind.
+#   2. Each case's claim and catalog entity pass scripts/check-claim-entities.sh
+#      on the rendered tree, including the eleven-value comparison for
+#      service and deploy entities (ADR-0024).
+#   3. Every rendered claim validates against the XRDs, CEL rules included.
+#   4. Every rendered claim passes every admission policy as Argo CD would
+#      write it (ADR-0023).
+#   5. A deploy case differs from the service case it read only in the image,
+#      in both the claim and the entity (ADR-0024).
+#
+# Needs crossplane, kyverno, and node with tests/node_modules installed
+# (npm ci --prefix tests). No docker: nothing here runs a function.
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+
+crossplane_version=v$(sed -n 's/^CROSSPLANE_VERSION *:= *//p' bootstrap/k3s/Makefile)
+cache_dir=${CROSSPLANE_SCHEMA_CACHE:-$HOME/.cache/idp-platform/crossplane-schemas}
+if [ -n "${CHECK_OUT:-}" ]; then
+  work=$CHECK_OUT
+  rm -rf "$work" && mkdir -p "$work"
+else
+  work=$(mktemp -d)
+  trap 'rm -rf "$work"' EXIT
+fi
+
+status=0
+node tests/templates/render.mjs "$work/cases" || status=1
+
+claims=()
+cases=0
+for dir in "$work"/cases/*/; do
+  case_name=$(basename "$dir")
+  cases=$((cases + 1))
+  if ! sh scripts/check-claim-entities.sh "$dir/out" > "$work/$case_name.pairing" 2>&1; then
+    echo "FAIL $case_name: claim and entity pairing"
+    sed 's/^/  /' "$work/$case_name.pairing"
+    status=1
+  fi
+  found=0
+  for claim in "$dir"/out/claims/*/*.yaml; do
+    [ -e "$claim" ] || continue
+    claims+=("$claim")
+    found=1
+  done
+  if [ "$found" -eq 0 ]; then
+    echo "FAIL $case_name: rendered no claim"
+    status=1
+  fi
+done
+
+mkdir -p "$work/schemas"
+cp crossplane/xrds/*.yaml "$work/schemas/"
+for claim in "${claims[@]}"; do
+  printf -- '---\n' >> "$work/claims.yaml"
+  cat "$claim" >> "$work/claims.yaml"
+done
+
+if ! crossplane resource validate "$work/schemas" "$work/claims.yaml" \
+  --cache-dir="$cache_dir" --error-on-missing-schemas --skip-success-results \
+  --crossplane-image="xpkg.crossplane.io/crossplane/crossplane:$crossplane_version" \
+  > "$work/validate.txt" 2>&1; then
+  echo "FAIL rendered claims: schema validation"
+  grep -v '^schemas does not exist' "$work/validate.txt" | sed 's/^/  /'
+  status=1
+fi
+
+# One claim at a time: the service and deploy cases render the same claim
+# name, and kyverno's fake client refuses two objects with one name.
+for claim in "${claims[@]}"; do
+  if ! kyverno apply policies/*.yaml --resource "$claim" \
+    -u policies/tests/require-review-source/argocd/userinfo.yaml -t > "$work/kyverno.txt" 2>&1; then
+    echo "FAIL ${claim#"$work"/cases/}: admission policies"
+    grep -E 'Fail|Error' "$work/kyverno.txt" | sed 's/^/  /'
+    status=1
+  fi
+done
+
+for dir in "$work"/cases/deploy-*/; do
+  [ -d "$dir" ] || continue
+  deploy=$(basename "$dir")
+  source=$(sed -n 's/^catalogFrom: *//p' "tests/templates/cases/$deploy.yaml")
+  changed=$(diff -r "$work/cases/$source/out" "$dir/out" | grep '^[<>]' || true)
+  if [ -z "$changed" ]; then
+    echo "FAIL $deploy: nothing changed from $source"
+    status=1
+  elif printf '%s\n' "$changed" | grep -vqE '^[<>] +(image|platform\.jordandesigns\.io/image): '; then
+    echo "FAIL $deploy: changed more than the image from $source"
+    printf '%s\n' "$changed" | sed 's/^/  /'
+    status=1
+  fi
+done
+
+echo "${#claims[@]} claims from $cases cases"
+if [ "$status" -eq 0 ]; then
+  echo "ok   templates"
+fi
+exit $status

@@ -1,0 +1,5 @@
+# Every runtime pulls through a cache of ECR Public, so another registry is
+# refused (ADR-0022) twice. Admission refuses it first (restrict-image-registry),
+# and if it got past admission the Composition fails and creates nothing.
+render fail on GCP the image must come from public.ecr.aws
+policy restrict-image-registry fail

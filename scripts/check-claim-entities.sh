@@ -14,7 +14,14 @@
 # claim edited by hand cannot drift from what the next deploy would render.
 # Both files are template output with one key per line, so plain text
 # extraction is enough; a value that cannot be read counts as a mismatch.
+#
+# An optional argument names another root to check, laid out like this
+# repository; scripts/check-templates.sh uses it on rendered template output.
 set -eu
+
+if [ $# -gt 0 ]; then
+  cd "$1"
+fi
 
 status=0
 

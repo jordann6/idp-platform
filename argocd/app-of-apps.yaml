@@ -9,7 +9,7 @@ metadata:
 spec:
   project: platform
   source:
-    repoURL: git@github.com:jordann6/idp-platform.git
+    repoURL: https://github.com/jordann6/idp-platform.git
     targetRevision: main
     path: argocd/apps
   destination:

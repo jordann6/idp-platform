@@ -1,0 +1,7 @@
+# Database template for team-data, whose default cloud is gcp.
+template: database
+user: user:default/jordann6
+parameters:
+  name: orders
+  team: group:default/team-data
+  costCenter: cc-1001

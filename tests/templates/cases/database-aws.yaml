@@ -1,0 +1,7 @@
+# Database template for team-demo, whose default cloud is aws.
+template: database
+user: user:default/jordann6
+parameters:
+  name: orders
+  team: group:default/team-demo
+  costCenter: cc-1001
