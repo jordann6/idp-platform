@@ -25,30 +25,25 @@ data "aws_prefix_list" "s3" {
 }
 
 locals {
-  name               = "idp-platform-${var.platform_region}"
-  vpc_id             = data.terraform_remote_state.network.outputs.vpc_id
-  vpc_cidr           = data.terraform_remote_state.network.outputs.vpc_cidr
-  private_subnet_ids = data.terraform_remote_state.network.outputs.private_subnet_ids
-  azs                = data.aws_subnet.private[*].availability_zone
-  apps_domain        = "${var.apps_subdomain}.${var.parent_zone}"
-  internal_domain    = "internal.${local.apps_domain}"
-  account_id         = data.aws_caller_identity.current.account_id
-  ecr_upstream       = "ecr-public"
+  name                = "idp-platform-${var.platform_region}"
+  vpc_id              = data.terraform_remote_state.network.outputs.vpc_id
+  vpc_cidr            = data.terraform_remote_state.network.outputs.vpc_cidr
+  private_subnet_ids  = data.terraform_remote_state.network.outputs.private_subnet_ids
+  internet_gateway_id = data.terraform_remote_state.network.outputs.internet_gateway_id
+  azs                 = data.aws_subnet.private[*].availability_zone
+  apps_domain         = "${var.apps_subdomain}.${var.parent_zone}"
+  internal_domain     = "internal.${local.apps_domain}"
+  account_id          = data.aws_caller_identity.current.account_id
+  ecr_upstream        = "ecr-public"
 }
 
 # ADR-0022, amending ADR-0008 for web traffic. An internet-facing ALB needs
-# public subnets behind an internet gateway, which the private-only platform
-# network does not have. This module adds both for the life of a demo session
-# and holds nothing else in them: the ALB is the only resource with a public
-# address, tasks stay in the private subnets, and the private route table is
-# untouched, so nothing private gains a route to the internet.
-resource "aws_internet_gateway" "ingress" {
-  vpc_id = local.vpc_id
-
-  tags = {
-    Name = "${local.name}-ingress"
-  }
-}
+# public subnets behind an internet gateway. This module adds the subnets for
+# the life of a demo session and holds nothing else in them: the ALB is the
+# only resource with a public address, tasks stay in the private subnets, and
+# the private route table is untouched, so nothing private gains a route to
+# the internet. The gateway itself lives in the network root (ADR-0027),
+# because the egress root needs it too and a VPC holds one.
 
 resource "aws_subnet" "public" {
   count = length(local.azs)
@@ -75,7 +70,7 @@ resource "aws_route_table" "public" {
 resource "aws_route" "public_internet" {
   route_table_id         = aws_route_table.public.id
   destination_cidr_block = "0.0.0.0/0"
-  gateway_id             = aws_internet_gateway.ingress.id
+  gateway_id             = local.internet_gateway_id
 }
 
 resource "aws_route_table_association" "public" {

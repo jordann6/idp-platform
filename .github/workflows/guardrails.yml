@@ -34,6 +34,8 @@ jobs:
       aws_network: ${{ steps.diff.outputs.aws_network }}
       aws_ingress: ${{ steps.diff.outputs.aws_ingress }}
       aws_ci_publish: ${{ steps.diff.outputs.aws_ci_publish }}
+      aws_egress: ${{ steps.diff.outputs.aws_egress }}
+      aws_control_plane: ${{ steps.diff.outputs.aws_control_plane }}
       azure_crossplane_auth: ${{ steps.diff.outputs.azure_crossplane_auth }}
       azure_budget: ${{ steps.diff.outputs.azure_budget }}
       azure_network: ${{ steps.diff.outputs.azure_network }}
@@ -217,6 +219,22 @@ jobs:
     with:
       guardrails_ref: 9061506066bee3e831bd4204909171e2d78c6243
       terraform_dir: bootstrap/aws/ingress
+
+  static-aws-egress:
+    needs: changes
+    if: needs.changes.outputs.aws_egress == 'true'
+    uses: jordann6/platform-guardrails/.github/workflows/tf-ci.yml@9061506066bee3e831bd4204909171e2d78c6243 # v1.12.0
+    with:
+      guardrails_ref: 9061506066bee3e831bd4204909171e2d78c6243
+      terraform_dir: bootstrap/aws/egress
+
+  static-aws-control-plane:
+    needs: changes
+    if: needs.changes.outputs.aws_control_plane == 'true'
+    uses: jordann6/platform-guardrails/.github/workflows/tf-ci.yml@9061506066bee3e831bd4204909171e2d78c6243 # v1.12.0
+    with:
+      guardrails_ref: 9061506066bee3e831bd4204909171e2d78c6243
+      terraform_dir: bootstrap/aws/control-plane
 
   static-aws-ci-publish:
     needs: changes

@@ -8,6 +8,17 @@ AUTH_TF       := ../aws/crossplane-auth
 GCP_AUTH_TF   := ../gcp/crossplane-auth
 AZURE_AUTH_TF := ../azure/crossplane-auth
 DISCOVERY_DIR := $(ISSUER_TF)/discovery
+CP_TF         := ../aws/control-plane
+EGRESS_TF     := ../aws/egress
+
+# ADR-0027: the EC2 control plane is the default host. K3S_HOST=idp-k3s targets
+# the Lima VM (ADR-0010), kept until P5 passes on EC2. Both serve the API on
+# 127.0.0.1:6443 on the Mac (Lima by its port forward, EC2 by make cp-tunnel),
+# so the kubeconfig and every kubectl target work unchanged.
+K3S_HOST      ?= idp-control-plane
+CP_ID          = $$(terraform -chdir=$(CP_TF) output -raw instance_id)
+CP_VARS        = -e cp_instance_id=$$(terraform -chdir=../$(CP_TF) output -raw instance_id) -e cp_transfer_bucket=$$(terraform -chdir=../$(CP_TF) output -raw transfer_bucket) -e cp_backup_bucket=$$(terraform -chdir=../$(CP_TF) output -raw backup_bucket) -e cp_kms_key_arn=$$(terraform -chdir=../$(CP_TF) output -raw backup_kms_key_arn)
+HOST_VARS      = $(if $(filter idp-control-plane,$(K3S_HOST)),$(CP_VARS))
 
 # Provider Healthy can read True before the runtime pod exists, so also wait
 # for the provider pod itself to be Ready. Crossplane v2 keeps a provider's
@@ -38,10 +49,46 @@ vm-destroy: guard-no-managed
 	limactl delete --force $(VM)
 
 k3s:
-	cd ansible && ansible-playbook k3s.yml -e issuer_url=$$(terraform -chdir=../$(ISSUER_TF) output -raw issuer_url)
+	cd ansible && ansible-playbook k3s.yml --limit $(K3S_HOST) -e issuer_url=$$(terraform -chdir=../$(ISSUER_TF) output -raw issuer_url) $(HOST_VARS)
 
 k3s-check:
-	cd ansible && ansible-playbook k3s.yml --check --diff -e issuer_url=$$(terraform -chdir=../$(ISSUER_TF) output -raw issuer_url)
+	cd ansible && ansible-playbook k3s.yml --limit $(K3S_HOST) --check --diff -e issuer_url=$$(terraform -chdir=../$(ISSUER_TF) output -raw issuer_url) $(HOST_VARS)
+
+# ADR-0027 session order: terraform apply bootstrap/aws/egress, make cp-start,
+# make cp-tunnel (its own terminal), work, make cp-stop, terraform destroy
+# bootstrap/aws/egress. The instance reaches SSM only through the NAT, so
+# cp-start refuses without it and egress is destroyed only after cp-stop.
+.PHONY: cp-start cp-tunnel cp-snapshot cp-stop cp-memory ansible-deps
+
+# The aws_ssm connection plugin and its pinned collections. community.aws 12
+# expects boto3 1.38 or later in the Python that runs Ansible.
+ansible-deps:
+	ansible-galaxy collection install -r ansible/requirements.yml
+
+cp-start:
+	@n=$$(aws ec2 describe-nat-gateways --region us-east-1 --filter Name=tag:Project,Values=idp-platform Name=state,Values=available --query 'length(NatGateways)' --output text); test "$$n" -ge 1 || { echo "Refusing: no egress NAT gateway, so the instance cannot reach SSM. Apply bootstrap/aws/egress first."; exit 1; }
+	@id=$(CP_ID) && test -n "$$id" && aws ec2 start-instances --region us-east-1 --instance-ids $$id --query 'StartingInstances[0].CurrentState.Name' --output text && aws ec2 wait instance-running --region us-east-1 --instance-ids $$id && \
+	until [ "$$(aws ssm describe-instance-information --region us-east-1 --filters Key=InstanceIds,Values=$$id --query 'InstanceInformationList[0].PingStatus' --output text)" = Online ]; do sleep 10; done && echo "$$id is Online in SSM"
+
+# Runs in the foreground; leave it open in its own terminal for kubectl,
+# helm, and kubectl port-forward to Backstage.
+cp-tunnel:
+	aws ssm start-session --region us-east-1 --target $(CP_ID) --document-name AWS-StartPortForwardingSession --parameters '{"portNumber":["6443"],"localPortNumber":["6443"]}'
+
+cp-snapshot:
+	cd ansible && ansible idp-control-plane --become -m ansible.builtin.command -a "/usr/local/bin/k3s etcd-snapshot save --name session" $(CP_VARS)
+
+# Same guard as vm-stop (ADR-0010): stopping with live managed resources
+# leaves billed cloud resources with no controller. A snapshot goes to S3
+# first, so the latest state survives the stop.
+cp-stop: guard-no-managed cp-snapshot
+	@id=$(CP_ID) && test -n "$$id" && aws ec2 stop-instances --region us-east-1 --instance-ids $$id --query 'StoppingInstances[0].CurrentState.Name' --output text && aws ec2 wait instance-stopped --region us-east-1 --instance-ids $$id && echo "$$id stopped. Destroy bootstrap/aws/egress next."
+
+# ADR-0027 sizing rule: move to t4g.xlarge if the node passes 85% memory with
+# all three provider sets, Argo, Kyverno, and Backstage running.
+cp-memory:
+	$(KCTL) top node
+	$(KCTL) top pod -A --sort-by=memory | head -20
 
 verify:
 	$(KCTL) get nodes -o wide
@@ -57,7 +104,7 @@ discovery-docs:
 # ADR-0010: stopping or deleting the VM with live managed resources leaves
 # billed cloud resources with no controller reconciling them.
 guard-no-managed:
-	@$(KCTL) get --raw /readyz >/dev/null 2>&1 || (echo "Refusing: cluster unreachable, so live managed resources cannot be ruled out. Run make vm-up first." && exit 1)
+	@$(KCTL) get --raw /readyz >/dev/null 2>&1 || (echo "Refusing: cluster unreachable, so live managed resources cannot be ruled out. Start the control plane (make cp-start and make cp-tunnel, or make vm-up for Lima) first." && exit 1)
 	@out=$$($(KCTL) get managed -A -o name 2>/dev/null) || { \
 	  crds=$$($(KCTL) get crd -o jsonpath='{range .items[*]}{.spec.names.categories}{"\n"}{end}') || { echo "Refusing: cannot list managed resources or CRDs, so live ones cannot be ruled out."; exit 1; }; \
 	  if printf '%s\n' "$$crds" | grep -q '"managed"'; then echo "Refusing: cannot list managed resources, so live ones cannot be ruled out."; exit 1; fi; \
@@ -334,10 +381,14 @@ backstage-build:
 # Import the saved image straight into K3s's containerd, so the chart runs it
 # with pullPolicy Never and no registry or pull credential is involved.
 backstage-image:
-	@test -s $(BACKSTAGE_IMAGE_TAR) || (echo "Missing $(BACKSTAGE_IMAGE_TAR). Run make backstage-build with the VM stopped." && exit 1)
+	@test -s $(BACKSTAGE_IMAGE_TAR) || (echo "Missing $(BACKSTAGE_IMAGE_TAR). Run make backstage-build first." && exit 1)
+ifeq ($(K3S_HOST),idp-control-plane)
+	cd ansible && ansible-playbook backstage-image.yml -e image_tar=$(BACKSTAGE_IMAGE_TAR) $(CP_VARS)
+else
 	limactl copy $(BACKSTAGE_IMAGE_TAR) $(VM):/tmp/idp-backstage.tar
 	limactl shell $(VM) sudo k3s ctr images import /tmp/idp-backstage.tar
 	limactl shell $(VM) rm -f /tmp/idp-backstage.tar
+endif
 
 backstage-install:
 	helm repo add backstage https://backstage.github.io/charts --force-update

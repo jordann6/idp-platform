@@ -85,6 +85,8 @@ The repository was deleted and recreated on 2026-10-07 to remove pull request re
 | VM stop guard refuses while managed resources exist | make vm-stop | Previously shown | ADR-0010 |
 | Per-session ingress and apps modules with clean targets | bootstrap/aws/ingress, bootstrap/azure/apps | Previously shown | ADR-0022, ADR-0024 |
 | Cloud secret store for connection details | none | Not built | Deferred in ADR-0002. v2 Phase 3 composes it per cloud |
+| Hosted control plane on one private EC2 instance, SSM only, with a per-session NAT gateway | bootstrap/aws/network, bootstrap/aws/control-plane, bootstrap/aws/egress | Implemented | ADR-0027 (Proposed). Validated offline on 2026-12-09 (terraform validate, conftest 36/36, Checkov 0 failed, Trivy and tflint clean). Not applied |
+| Session TTL check on the instance and the NAT gateway | .github/workflows/session-ttl.yml, the ttl-check role in bootstrap/aws/control-plane | Implemented | ADR-0027. Date logic tested under GNU date on 2026-12-09. Skips until IDP_TTL_CHECK_ROLE_ARN is set |
 
 ## Gaps found while taking the inventory
 

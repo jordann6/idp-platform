@@ -1,0 +1,85 @@
+name: Session TTL
+
+# ADR-0027: the control plane instance and the egress NAT gateway bill by the
+# hour and exist only for a session. This read-only check fails when either has
+# been up longer than the session window, so a forgotten session shows up as a
+# failed run (and a GitHub notification) instead of on the bill. Best effort:
+# GitHub may delay or drop scheduled runs, and the per-cloud budgets remain the
+# backstop.
+
+on:
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  SESSION_HOURS: "8"
+  AWS_REGION: us-east-1
+
+jobs:
+  ttl:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Skip until the role exists
+        id: gate
+        env:
+          ROLE: ${{ vars.IDP_TTL_CHECK_ROLE_ARN }}
+        run: |
+          if [ -z "$ROLE" ]; then
+            echo "IDP_TTL_CHECK_ROLE_ARN is not set; bootstrap/aws/control-plane has not been applied. Nothing to check."
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - if: steps.gate.outputs.run == 'true'
+        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        with:
+          role-to-assume: ${{ vars.IDP_TTL_CHECK_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+          mask-aws-account-id: true
+
+      - name: Fail on resources older than the session window
+        if: steps.gate.outputs.run == 'true'
+        run: |
+          set -euo pipefail
+          cutoff=$(date -u -d "-${SESSION_HOURS} hours" +%s)
+          stale=0
+
+          instances=$(aws ec2 describe-instances \
+            --filters Name=tag:Role,Values=idp-control-plane Name=instance-state-name,Values=pending,running \
+            --query 'Reservations[].Instances[].[InstanceId,LaunchTime]' --output text)
+          while read -r id started; do
+            [ -n "${id:-}" ] || continue
+            if [ "$(date -u -d "$started" +%s)" -lt "$cutoff" ]; then
+              echo "::error::control plane instance $id running since $started, past the ${SESSION_HOURS}h session window"
+              stale=1
+            else
+              echo "control plane instance $id running since $started, inside the window"
+            fi
+          done <<< "$instances"
+
+          nats=$(aws ec2 describe-nat-gateways \
+            --filter Name=tag:Project,Values=idp-platform Name=state,Values=pending,available \
+            --query 'NatGateways[].[NatGatewayId,CreateTime]' --output text)
+          while read -r id created; do
+            [ -n "${id:-}" ] || continue
+            if [ "$(date -u -d "$created" +%s)" -lt "$cutoff" ]; then
+              echo "::error::egress NAT gateway $id up since $created, past the ${SESSION_HOURS}h session window"
+              stale=1
+            else
+              echo "egress NAT gateway $id up since $created, inside the window"
+            fi
+          done <<< "$nats"
+
+          if [ "$stale" -ne 0 ]; then
+            echo "End the session: run the stop guard, stop the instance, then destroy bootstrap/aws/egress."
+            exit 1
+          fi
+          echo "No session resource past the window."

@@ -49,3 +49,9 @@ variable "flow_log_retention_days" {
   type        = number
   default     = 7
 }
+
+variable "control_plane_subnet_netnum" {
+  description = "cidrsubnet netnum for the control-plane /20 (ADR-0027). Clear of the private /20s at 0 and 1, the ALB /20s at 8 and 9, and the egress /20 at 10."
+  type        = number
+  default     = 2
+}

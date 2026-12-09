@@ -2,9 +2,11 @@ locals {
   name = "idp-platform-${var.platform_region}"
 }
 
-# ADR-0008: one shared, private-by-default network per cloud. No internet
-# gateway, no NAT, no public subnet. Claims attach to it through the
-# EnvironmentConfig and never see a network primitive.
+# ADR-0008: one shared, private-by-default network per cloud. No NAT and no
+# public subnet here. Claims attach to it through the EnvironmentConfig and
+# never see a network primitive. ADR-0027 adds an internet gateway with no
+# route to it and a control-plane subnet whose only internet route comes from
+# the per-session egress root.
 resource "aws_vpc" "platform" {
   cidr_block           = var.vpc_cidr
   enable_dns_support   = true
@@ -50,11 +52,54 @@ resource "aws_vpc_endpoint" "s3" {
   vpc_id            = aws_vpc.platform.id
   service_name      = "com.amazonaws.${var.region}.s3"
   vpc_endpoint_type = "Gateway"
-  route_table_ids   = [aws_route_table.private.id]
+  route_table_ids   = [aws_route_table.private.id, aws_route_table.control_plane.id]
 
   tags = {
     Name = "${local.name}-s3"
   }
+}
+
+# ADR-0027. The VPC's only internet gateway lives here so the session roots
+# (egress for the control plane, ingress for the ALBs) can share it; a VPC can
+# hold one. No route table in this root points at it, so on its own it lets
+# nothing in or out, and it has no charge.
+resource "aws_internet_gateway" "platform" {
+  vpc_id = aws_vpc.platform.id
+
+  tags = {
+    Name = local.name
+  }
+}
+
+# ADR-0027. The control plane instance gets its own subnet and route table, so
+# the session NAT route lands only here and the shared private route table
+# (ECS tasks, database subnets) keeps no internet route. One AZ on purpose:
+# recovery is a restore onto a new instance, not multi-AZ.
+resource "aws_subnet" "control_plane" {
+  vpc_id                  = aws_vpc.platform.id
+  availability_zone       = var.azs[0]
+  cidr_block              = cidrsubnet(var.vpc_cidr, 4, var.control_plane_subnet_netnum)
+  map_public_ip_on_launch = false
+
+  tags = {
+    Name = "${local.name}-control-plane-${var.azs[0]}"
+    Tier = "private-control-plane"
+  }
+}
+
+# Local route and the S3 gateway endpoint only. bootstrap/aws/egress adds
+# 0.0.0.0/0 to the NAT gateway for the length of a session.
+resource "aws_route_table" "control_plane" {
+  vpc_id = aws_vpc.platform.id
+
+  tags = {
+    Name = "${local.name}-control-plane"
+  }
+}
+
+resource "aws_route_table_association" "control_plane" {
+  subnet_id      = aws_subnet.control_plane.id
+  route_table_id = aws_route_table.control_plane.id
 }
 
 # Adopt the default security group and strip every rule, so anything launched

@@ -1,0 +1,7 @@
+# ADR-0027: Ansible reaches the EC2 control plane through SSM. Pinned so the
+# connection plugin's options do not change under the playbook.
+collections:
+  - name: amazon.aws
+    version: 12.2.0
+  - name: community.aws
+    version: 12.0.0
