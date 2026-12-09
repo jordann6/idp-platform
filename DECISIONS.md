@@ -8,6 +8,37 @@ Format: Context, Decision, Consequences.
 
 ---
 
+## ADR-0025: Signed images are verified on the WebService claim at admission, with a fixed signer pattern
+
+Status: Proposed (2026-12-09). Answers the two supply-chain unknowns in v2 Phase 1 and sets the shape of the v2 Phase 3 signing work. Tested offline with the Kyverno CLI against public images and public signatures; nothing was signed or pushed.
+
+Context. The v2 plan signs every built image keylessly through GitHub OIDC and has one Kyverno policy on WebService claims check the signature and the signer, so a single admission check covers all three clouds. Two things were unknown. Can a Kyverno ImageValidatingPolicy read the image from a field on a custom resource rather than from a Pod? Can ECR Public, where scaffolded CI publishes, store cosign signatures?
+
+Findings.
+
+- An ImageValidatingPolicy reads the image from the claim. Its images field takes CEL expressions that extract references from any resource, so images: [{name: claim, expression: "[object.spec.image]"}] makes spec.image the verified image. With Kyverno CLI 1.19.1 (the cluster's version) and a policy matching webservices, a claim naming a Falco release digest from public.ecr.aws passed when the keyless identity named Falco's publishing workflow, the same claim failed when the identity named another workflow, and a claim naming the unsigned nginx base image failed. So the check verifies the signer, not only that a signature exists. The CLI needs a CRD for the claim kind (--crd-paths); in the cluster Crossplane provides it.
+- ECR Public stores cosign signatures. It serves the OCI 1.1 referrers API (a real digest returns an empty index with 200), and many projects already keep cosign signatures there in the tag scheme (sha256-<digest>.sig), among them Karpenter, Teleport, Falco, Trivy, and Chainguard. Falco's signature carries a Fulcio certificate for its GitHub Actions workflow, the keyless pattern this platform would use. Pushing a referrer artifact to ECR Public was not tried; cosign's default tag scheme is what is proven there.
+- Verifying at the claim covers every cloud. The claim names the public.ecr.aws reference by digest, and each runtime pulls the same digest through its cache (ADR-0022), so the signature verified at admission is for the bytes that run.
+
+A leak found on the way. Kyverno 1.19.1's keyless identity has a subjectExpression field, meant to build the expected signer from the resource, which would have tied each claim to its own repository (idp-platform-apps/<namespace>.<name>). The field is accepted but never used. The verifier passes only issuer, subject, issuerRegExp, and subjectRegExp to cosign (pkg/image/verifiers/ivpol/cosign/opts.go at v1.19.1), and admission uses the same code. A subjectExpression that could match nothing still passed every claim signed by any GitHub Actions workflow, so it fails open. Kyverno's identity also cannot read the certificate's source repository extension.
+
+Decision.
+
+- One ImageValidatingPolicy on webservices, with the image taken from spec.image and a keyless identity of issuer https://token.actions.githubusercontent.com and a fixed subjectRegExp anchored on both ends, never subjectExpression while it is unimplemented.
+- The signer is the scaffolded repository's own workflow, so the pattern is ^https://github\.com/idp-platform-apps/[a-z0-9-]+\.[a-z0-9-]+/\.github/workflows/ci\.yml@refs/heads/main$. A reusable workflow shared by all repositories was considered and rejected. Its certificate names the reusable workflow whichever repository calls it, the workflow is public, and Kyverno cannot check the calling repository, so anyone could produce a passing signature.
+- Signatures use cosign's default tag scheme on ECR Public, the form proven there.
+- The policy ships with a CLI suite in the existing style. Its signed fixture is a public signed image, so the suite needs network; it runs in the policy-tests job only if that proves stable, otherwise in a separate job that is not required.
+
+Consequences.
+
+- Any repository in idp-platform-apps can sign an image that passes for any claim, because the signer pattern is per organization, not per claim. A plain ValidatingPolicy can bind a built image's path to the claim (public.ecr.aws/<alias>/idp-platform-apps/<namespace>.<name>@), but that binding is only as strong as the push permission, and idp-ci-publish today lets any repository in the organization push under the whole prefix. Phase 3 decides whether to scope the role per repository with session tags.
+- A repository's ci.yml decides what gets signed, so branch protection and CODEOWNERS on scaffolded repositories become part of the supply chain control, not only of code review.
+- The service template's first claim names the unsigned nginx base image. Phase 3 either starts new services from a platform-signed base image or exempts that exact digest by name.
+- The admission controller needs egress to public.ecr.aws, rekor.sigstore.dev, and the Sigstore TUF mirror, and it fails closed when any of them is unreachable.
+- If a later Kyverno implements subjectExpression, the per-claim binding becomes possible and this ADR is revisited.
+
+---
+
 ## ADR-0024: Repo and pipeline scaffolding runs on two GitHub Apps, a dedicated organization, and keyless image publishing
 
 Status: Accepted (validated live 2026-10-02 on GCP, Azure, and AWS; deploying built images on AWS completed 2026-10-03, see ADR-0022). Design approved for build 2026-10-02 (decisions: organization idp-platform-apps, scaffolded repositories public only, the service runs the image its own pipeline builds)
