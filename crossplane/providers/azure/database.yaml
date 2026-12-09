@@ -1,0 +1,50 @@
+# The Database sub-provider for Azure, installed only when a session needs it:
+# make azure-provider DATABASE=1, removed with make azure-database-remove
+# (ADR-0010 memory budget). It used to live only in git history; it is kept
+# here so the paved road can always be reinstalled as reviewed, and so the
+# offline checks validate xdatabase-azure against the provider and the
+# activation that a session would apply. crossplane-auth already federates
+# the provider-azure-dbforpostgresql service account.
+apiVersion: pkg.crossplane.io/v1beta1
+kind: DeploymentRuntimeConfig
+metadata:
+  name: provider-azure-dbforpostgresql
+spec:
+  serviceAccountTemplate:
+    metadata:
+      name: provider-azure-dbforpostgresql
+  deploymentTemplate:
+    spec:
+      selector: {}
+      template:
+        spec:
+          containers:
+            - name: package-runtime
+              resources:
+                requests:
+                  cpu: 50m
+                  memory: 128Mi
+                limits:
+                  memory: 768Mi
+              volumeMounts:
+                - name: azure-federated-token
+                  mountPath: /var/run/secrets/idp-platform/azure
+                  readOnly: true
+          volumes:
+            - name: azure-federated-token
+              projected:
+                sources:
+                  - serviceAccountToken:
+                      audience: api://AzureADTokenExchange
+                      expirationSeconds: 3600
+                      path: token
+---
+apiVersion: pkg.crossplane.io/v1
+kind: Provider
+metadata:
+  name: provider-azure-dbforpostgresql
+spec:
+  package: xpkg.crossplane.io/crossplane-contrib/provider-azure-dbforpostgresql:v2.7.0
+  skipDependencyResolution: true
+  runtimeConfigRef:
+    name: provider-azure-dbforpostgresql

@@ -44,7 +44,7 @@ jobs:
       gcp_network: ${{ steps.diff.outputs.gcp_network }}
       gcp_web: ${{ steps.diff.outputs.gcp_web }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
       - id: diff
@@ -59,7 +59,7 @@ jobs:
   claim-entities:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - run: scripts/check-claim-entities.sh
 
   # Phase 5 (PROJECT.md compliance): every admission policy has a test that
@@ -69,7 +69,7 @@ jobs:
   policy-tests:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Install Kyverno CLI
         run: |
           VERSION=1.19.1
@@ -81,13 +81,79 @@ jobs:
       - name: Test every policy
         run: kyverno test policies/tests
 
+  # v2 Phase 1: offline checks for what the cluster would build. compositions
+  # renders every case in tests/render/cases through its Composition with the
+  # real functions, validates the XR and every composed resource against the
+  # XRDs and pinned provider CRDs, runs every admission policy over them, and
+  # checks the case's expectations (scripts/check-compositions.sh). templates
+  # renders every Backstage template case the way the scaffolder would and
+  # checks the claims, entities, and deploy diffs (scripts/check-templates.sh).
+  # Both always run: they are cheap, and a required check must always report.
+  compositions:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - name: Install the Crossplane CLI
+        run: |
+          VERSION=v2.5.0
+          curl -sSfL -o crossplane "https://cli.crossplane.io/stable/${VERSION}/bin/linux_amd64/crossplane"
+          echo "065dd6b40c9ea5fc71e49900d5c924cc0bec7f58375922ddbde6b402f292347e  crossplane" | sha256sum -c -
+          sudo install crossplane /usr/local/bin/crossplane && rm crossplane
+          crossplane version --client
+      - name: Install Kyverno CLI
+        run: |
+          VERSION=1.19.1
+          FILE="kyverno-cli_v${VERSION}_linux_x86_64.tar.gz"
+          curl -sSLO "https://github.com/kyverno/kyverno/releases/download/v${VERSION}/${FILE}"
+          echo "b38228f367fc0fdc2b08f4c83ea50ac5f16c60ff8d62d76a66157c33c47b70ae  ${FILE}" | sha256sum -c -
+          sudo tar -xzf "${FILE}" -C /usr/local/bin kyverno
+      - name: Install check dependencies
+        run: npm ci --prefix tests --ignore-scripts --no-audit --no-fund
+      - name: Cache provider schemas
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/idp-platform/crossplane-schemas
+          key: crossplane-schemas-${{ hashFiles('crossplane/providers/*/providers.yaml', 'crossplane/providers/*/database.yaml', 'bootstrap/k3s/Makefile') }}
+      - name: Render, validate, and check every Composition case
+        run: scripts/check-compositions.sh
+
+  templates:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - name: Install the Crossplane CLI
+        run: |
+          VERSION=v2.5.0
+          curl -sSfL -o crossplane "https://cli.crossplane.io/stable/${VERSION}/bin/linux_amd64/crossplane"
+          echo "065dd6b40c9ea5fc71e49900d5c924cc0bec7f58375922ddbde6b402f292347e  crossplane" | sha256sum -c -
+          sudo install crossplane /usr/local/bin/crossplane && rm crossplane
+      - name: Install Kyverno CLI
+        run: |
+          VERSION=1.19.1
+          FILE="kyverno-cli_v${VERSION}_linux_x86_64.tar.gz"
+          curl -sSLO "https://github.com/kyverno/kyverno/releases/download/v${VERSION}/${FILE}"
+          echo "b38228f367fc0fdc2b08f4c83ea50ac5f16c60ff8d62d76a66157c33c47b70ae  ${FILE}" | sha256sum -c -
+          sudo tar -xzf "${FILE}" -C /usr/local/bin kyverno
+      - name: Install check dependencies
+        run: npm ci --prefix tests --ignore-scripts --no-audit --no-fund
+      - name: Render and check every template case
+        run: scripts/check-templates.sh
+
   # The tf-ci secret scan only runs when a Terraform root changed, so a PR
   # that touches only claims, Compositions, or Backstage still needs one.
   # Same pinned binary and full-history scan as tf-ci.yml.
   secret-scan:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
       - name: Install gitleaks
@@ -99,11 +165,17 @@ jobs:
       - name: Scan full history
         run: gitleaks detect --source . --redact --no-banner --exit-code 1
 
+  # Every tf-ci.yml call is pinned to one reviewed platform-guardrails commit,
+  # and guardrails_ref passes the same SHA so the Rego policies the conftest job
+  # fetches match the workflow. Without it, conftest reads the default branch.
+  # The floating v1 tag is stale (7d3f799, before v1.4.0). Moving to a newer
+  # release is one reviewed change to every SHA below.
   static:
     needs: changes
     if: needs.changes.outputs.aws_oidc_issuer == 'true'
-    uses: jordann6/platform-guardrails/.github/workflows/tf-ci.yml@v1
+    uses: jordann6/platform-guardrails/.github/workflows/tf-ci.yml@9061506066bee3e831bd4204909171e2d78c6243 # v1.12.0
     with:
+      guardrails_ref: 9061506066bee3e831bd4204909171e2d78c6243
       terraform_dir: bootstrap/aws/oidc-issuer
       # Set once the repo has a baseline committed:
       # checkov_baseline: .checkov.baseline
@@ -111,99 +183,113 @@ jobs:
   static-crossplane-auth:
     needs: changes
     if: needs.changes.outputs.aws_crossplane_auth == 'true'
-    uses: jordann6/platform-guardrails/.github/workflows/tf-ci.yml@v1
+    uses: jordann6/platform-guardrails/.github/workflows/tf-ci.yml@9061506066bee3e831bd4204909171e2d78c6243 # v1.12.0
     with:
+      guardrails_ref: 9061506066bee3e831bd4204909171e2d78c6243
       terraform_dir: bootstrap/aws/crossplane-auth
 
   static-aws-budget:
     needs: changes
     if: needs.changes.outputs.aws_budget == 'true'
-    uses: jordann6/platform-guardrails/.github/workflows/tf-ci.yml@v1
+    uses: jordann6/platform-guardrails/.github/workflows/tf-ci.yml@9061506066bee3e831bd4204909171e2d78c6243 # v1.12.0
     with:
+      guardrails_ref: 9061506066bee3e831bd4204909171e2d78c6243
       terraform_dir: bootstrap/aws/budget
 
   static-aws-network:
     needs: changes
     if: needs.changes.outputs.aws_network == 'true'
-    uses: jordann6/platform-guardrails/.github/workflows/tf-ci.yml@v1
+    uses: jordann6/platform-guardrails/.github/workflows/tf-ci.yml@9061506066bee3e831bd4204909171e2d78c6243 # v1.12.0
     with:
+      guardrails_ref: 9061506066bee3e831bd4204909171e2d78c6243
       terraform_dir: bootstrap/aws/network
 
   static-aws-ingress:
     needs: changes
     if: needs.changes.outputs.aws_ingress == 'true'
-    uses: jordann6/platform-guardrails/.github/workflows/tf-ci.yml@v1
+    uses: jordann6/platform-guardrails/.github/workflows/tf-ci.yml@9061506066bee3e831bd4204909171e2d78c6243 # v1.12.0
     with:
+      guardrails_ref: 9061506066bee3e831bd4204909171e2d78c6243
       terraform_dir: bootstrap/aws/ingress
 
   static-aws-ci-publish:
     needs: changes
     if: needs.changes.outputs.aws_ci_publish == 'true'
-    uses: jordann6/platform-guardrails/.github/workflows/tf-ci.yml@v1
+    uses: jordann6/platform-guardrails/.github/workflows/tf-ci.yml@9061506066bee3e831bd4204909171e2d78c6243 # v1.12.0
     with:
+      guardrails_ref: 9061506066bee3e831bd4204909171e2d78c6243
       terraform_dir: bootstrap/aws/ci-publish
 
   static-azure-auth:
     needs: changes
     if: needs.changes.outputs.azure_crossplane_auth == 'true'
-    uses: jordann6/platform-guardrails/.github/workflows/tf-ci.yml@v1
+    uses: jordann6/platform-guardrails/.github/workflows/tf-ci.yml@9061506066bee3e831bd4204909171e2d78c6243 # v1.12.0
     with:
+      guardrails_ref: 9061506066bee3e831bd4204909171e2d78c6243
       terraform_dir: bootstrap/azure/crossplane-auth
 
   static-azure-budget:
     needs: changes
     if: needs.changes.outputs.azure_budget == 'true'
-    uses: jordann6/platform-guardrails/.github/workflows/tf-ci.yml@v1
+    uses: jordann6/platform-guardrails/.github/workflows/tf-ci.yml@9061506066bee3e831bd4204909171e2d78c6243 # v1.12.0
     with:
+      guardrails_ref: 9061506066bee3e831bd4204909171e2d78c6243
       terraform_dir: bootstrap/azure/budget
 
   static-azure-network:
     needs: changes
     if: needs.changes.outputs.azure_network == 'true'
-    uses: jordann6/platform-guardrails/.github/workflows/tf-ci.yml@v1
+    uses: jordann6/platform-guardrails/.github/workflows/tf-ci.yml@9061506066bee3e831bd4204909171e2d78c6243 # v1.12.0
     with:
+      guardrails_ref: 9061506066bee3e831bd4204909171e2d78c6243
       terraform_dir: bootstrap/azure/network
 
   static-azure-apps:
     needs: changes
     if: needs.changes.outputs.azure_apps == 'true'
-    uses: jordann6/platform-guardrails/.github/workflows/tf-ci.yml@v1
+    uses: jordann6/platform-guardrails/.github/workflows/tf-ci.yml@9061506066bee3e831bd4204909171e2d78c6243 # v1.12.0
     with:
+      guardrails_ref: 9061506066bee3e831bd4204909171e2d78c6243
       terraform_dir: bootstrap/azure/apps
 
   static-gcp-project:
     needs: changes
     if: needs.changes.outputs.gcp_project == 'true'
-    uses: jordann6/platform-guardrails/.github/workflows/tf-ci.yml@v1
+    uses: jordann6/platform-guardrails/.github/workflows/tf-ci.yml@9061506066bee3e831bd4204909171e2d78c6243 # v1.12.0
     with:
+      guardrails_ref: 9061506066bee3e831bd4204909171e2d78c6243
       terraform_dir: bootstrap/gcp/project
 
   static-gcp-auth:
     needs: changes
     if: needs.changes.outputs.gcp_crossplane_auth == 'true'
-    uses: jordann6/platform-guardrails/.github/workflows/tf-ci.yml@v1
+    uses: jordann6/platform-guardrails/.github/workflows/tf-ci.yml@9061506066bee3e831bd4204909171e2d78c6243 # v1.12.0
     with:
+      guardrails_ref: 9061506066bee3e831bd4204909171e2d78c6243
       terraform_dir: bootstrap/gcp/crossplane-auth
 
   static-gcp-budget:
     needs: changes
     if: needs.changes.outputs.gcp_budget == 'true'
-    uses: jordann6/platform-guardrails/.github/workflows/tf-ci.yml@v1
+    uses: jordann6/platform-guardrails/.github/workflows/tf-ci.yml@9061506066bee3e831bd4204909171e2d78c6243 # v1.12.0
     with:
+      guardrails_ref: 9061506066bee3e831bd4204909171e2d78c6243
       terraform_dir: bootstrap/gcp/budget
 
   static-gcp-network:
     needs: changes
     if: needs.changes.outputs.gcp_network == 'true'
-    uses: jordann6/platform-guardrails/.github/workflows/tf-ci.yml@v1
+    uses: jordann6/platform-guardrails/.github/workflows/tf-ci.yml@9061506066bee3e831bd4204909171e2d78c6243 # v1.12.0
     with:
+      guardrails_ref: 9061506066bee3e831bd4204909171e2d78c6243
       terraform_dir: bootstrap/gcp/network
 
   static-gcp-web:
     needs: changes
     if: needs.changes.outputs.gcp_web == 'true'
-    uses: jordann6/platform-guardrails/.github/workflows/tf-ci.yml@v1
+    uses: jordann6/platform-guardrails/.github/workflows/tf-ci.yml@9061506066bee3e831bd4204909171e2d78c6243 # v1.12.0
     with:
+      guardrails_ref: 9061506066bee3e831bd4204909171e2d78c6243
       terraform_dir: bootstrap/gcp/web
 
   # The FinOps allocation policy (finops.rego) already runs inside every
@@ -217,7 +303,7 @@ jobs:
   # Uncomment once it does:
   #
   # finops:
-  #   uses: jordann6/platform-guardrails/.github/workflows/finops-gate.yml@v1
+  #   uses: jordann6/platform-guardrails/.github/workflows/finops-gate.yml@9061506066bee3e831bd4204909171e2d78c6243 # v1.12.0
   #   permissions:
   #     contents: read
   #     pull-requests: write

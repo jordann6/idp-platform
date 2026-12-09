@@ -1,0 +1,9 @@
+# Deploy template on the Component the service-aws case wrote: a new digest
+# from the service's own repository, everything else re-rendered from the
+# entity's annotations (ADR-0024).
+template: deploy
+user: user:default/jordann6
+catalogFrom: service-aws
+parameters:
+  component: component:default/team-demo-web-a
+  digest: sha256:2222222222222222222222222222222222222222222222222222222222222222

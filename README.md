@@ -72,7 +72,7 @@ Bootstrap is Terraform, one root at a time with a saved plan, and every root has
 
 ```
 make vm-up k3s crossplane-install functions
-make argocd-install argocd-repo argocd-root
+make argocd-install argocd-root
 make kyverno-install
 make backstage-github-apps backstage-oauth backstage-install
 make aws-provider
@@ -82,7 +82,7 @@ The Backstage image is the platform's own build of `backstage/app`: `make backst
 
 ## Status
 
-All five platform phases and Phase 6 (repository and pipeline scaffolding) are complete and were proven live through GitOps on all three clouds, then torn down. On AWS, one service took three image changes and a size change in a row, each rolling out with the managed resources in sync throughout, and deleting a claim by git removes every cloud resource with no manual step. Standing cost between demos is about $0.50 a month (the Azure private DNS zone).
+All five platform phases and Phase 6 (repository and pipeline scaffolding) are complete and were proven live through GitOps on all three clouds, then torn down. On AWS, one service took three image changes and a size change in a row, each rolling out with the managed resources in sync throughout, and deleting a claim by git removes every cloud resource with no manual step. Standing cost between demos is about $0.50 a month (the Azure private DNS zone). [docs/capabilities.md](docs/capabilities.md) marks each capability as implemented, previously shown live, or verified again on 2026-12-09.
 
 Leaks the live runs found and fixed, each with its cause in DECISIONS.md:
 

@@ -1,0 +1,5 @@
+# Internal on Azure turns external ingress off; only apps in the same
+# environment can reach it (ADR-0022, the environment-level leak).
+count ContainerApp 1
+field app spec.forProvider.ingress.externalEnabled false
+xr ready False

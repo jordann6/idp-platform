@@ -1,0 +1,12 @@
+# Test fixture for scripts/check-compositions.sh, never applied. The shape
+# make azure-apps writes from bootstrap/azure/apps outputs, with the all-zero
+# subscription the no-azure-ids hook allows.
+apiVersion: apiextensions.crossplane.io/v1beta1
+kind: EnvironmentConfig
+metadata:
+  name: platform-azure-apps
+data:
+  azureApps:
+    environmentId: /subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-idp-platform-us-east-apps/providers/Microsoft.App/managedEnvironments/cae-idp-platform-us-east
+    cacheRegistry: acridpplatformuseast.azurecr.io
+    runtimeIdentityId: /subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-idp-platform-us-east-apps/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-idp-webservice-runtime

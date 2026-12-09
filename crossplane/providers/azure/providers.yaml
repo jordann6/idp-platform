@@ -1,7 +1,8 @@
 # crossplane-contrib builds of provider-upjet-azure (ADR-0013). Only the
 # sub-providers a phase uses are installed (ADR-0010 memory budget). Phase 4
-# installs containerapp for xwebservice-azure; dbforpostgresql (Phase 3)
-# comes back when a Database phase needs it.
+# installs containerapp for xwebservice-azure; dbforpostgresql for
+# xdatabase-azure is in database.yaml and installed with
+# make azure-provider DATABASE=1.
 apiVersion: pkg.crossplane.io/v1
 kind: Provider
 metadata:

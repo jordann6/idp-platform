@@ -8,7 +8,7 @@ metadata:
 spec:
   description: Platform APIs, Compositions, Functions, admission policies, and the app-of-apps.
   sourceRepos:
-    - git@github.com:jordann6/idp-platform.git
+    - https://github.com/jordann6/idp-platform.git
   destinations:
     - server: https://kubernetes.default.svc
       namespace: argocd

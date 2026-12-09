@@ -1,0 +1,6 @@
+# The inventory gap: a steady service updated to an image from another
+# registry. The Composition's fatal result on an update keeps the old composed
+# resources while the XR's spec names the new image (ADR-0022, PR #41), so
+# admission must refuse the update before it reaches the XR.
+render fail on AWS the image must come from public.ecr.aws
+policy restrict-image-registry fail

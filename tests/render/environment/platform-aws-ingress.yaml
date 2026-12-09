@@ -1,0 +1,16 @@
+# Test fixture for scripts/check-compositions.sh, never applied. The shape
+# make aws-ingress writes from bootstrap/aws/ingress outputs, for a session
+# with the internal ALB disabled (the bootstrap default): internalListenerArn
+# is empty, so xwebservice-aws must refuse visibility internal (ADR-0022).
+# The template in crossplane/providers/aws holds placeholders instead.
+apiVersion: apiextensions.crossplane.io/v1beta1
+kind: EnvironmentConfig
+metadata:
+  name: platform-aws-ingress
+data:
+  awsIngress:
+    publicListenerArn: arn:aws:elasticloadbalancing:us-east-1:ACCOUNT_ID:listener/app/idp-platform-us-east/0000000000000002/0000000000000003
+    internalListenerArn: ""
+    executionRoleArn: arn:aws:iam::ACCOUNT_ID:role/idp-platform-us-east-task-execution
+    ecrCacheRegistry: ACCOUNT_ID.dkr.ecr.us-east-1.amazonaws.com
+    tasksSecurityGroupId: sg-00000000000000000

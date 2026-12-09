@@ -1,0 +1,10 @@
+# One RDS instance named by a deterministic identifier (ADR-0017), private,
+# encrypted, no final snapshot, plus the platform connection Secret
+# (ADR-0016). Not Ready until the provider reports the instance.
+count Instance 1
+resource connection-secret present
+field rds-instance spec.forProvider.identifier idp-team-demo-orders
+field rds-instance spec.forProvider.publiclyAccessible false
+field rds-instance spec.forProvider.storageEncrypted true
+field rds-instance spec.forProvider.skipFinalSnapshot true
+xr ready False

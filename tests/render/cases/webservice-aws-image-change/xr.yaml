@@ -1,0 +1,20 @@
+apiVersion: platform.jordandesigns.io/v1alpha1
+kind: WebService
+metadata:
+  name: web-a
+  namespace: team-demo
+spec:
+  crossplane:
+    compositionSelector:
+      matchLabels:
+        platform.jordandesigns.io/cloud: aws
+  image: public.ecr.aws/nginx/nginx-unprivileged@sha256:1111111111111111111111111111111111111111111111111111111111111111
+  port: 8080
+  healthPath: /
+  size: small
+  visibility: public
+  maxInstances: 1
+  region: us-east
+  owner: jordann6
+  costCenter: cc-1001
+  environment: dev

@@ -1,0 +1,9 @@
+# Test fixture for scripts/check-compositions.sh, never applied. Not the
+# platform's project ID, which stays out of git (ADR-0003).
+apiVersion: apiextensions.crossplane.io/v1beta1
+kind: EnvironmentConfig
+metadata:
+  name: platform-gcp-project
+data:
+  gcpProject:
+    id: idp-platform-test

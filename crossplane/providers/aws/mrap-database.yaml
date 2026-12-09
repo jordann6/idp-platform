@@ -1,0 +1,9 @@
+# Activation for crossplane/providers/aws/database.yaml, applied and removed
+# with it. A separate policy, so mrap.yaml stays the WebService set.
+apiVersion: apiextensions.crossplane.io/v1alpha1
+kind: ManagedResourceActivationPolicy
+metadata:
+  name: aws-database
+spec:
+  activate:
+    - instances.rds.aws.m.upbound.io

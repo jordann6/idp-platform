@@ -1,9 +1,10 @@
 # crossplane-contrib builds of provider-upjet-aws (ADR-0013). The family
 # provider owns the ProviderConfig types; each sub-provider is its own pod.
-# Installed per phase for memory (ADR-0010). Phase 4 needs ecs and elbv2;
-# provider-aws-s3 (Phase 0) and provider-aws-rds (Phase 1) are left out and
-# reinstalled from git history when a phase needs them. Must match
-# AWS_SUBPROVIDERS in bootstrap/k3s/Makefile.
+# Installed per phase for memory (ADR-0010). WebService needs ecs and elbv2;
+# provider-aws-rds for Database is in database.yaml and installed with
+# make aws-provider DATABASE=1. provider-aws-s3 (Phase 0) is left out and
+# reinstalled from git history if the verification bucket is needed again.
+# Must match AWS_SUBPROVIDERS in bootstrap/k3s/Makefile.
 apiVersion: pkg.crossplane.io/v1
 kind: Provider
 metadata:

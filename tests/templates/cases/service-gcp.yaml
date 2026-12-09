@@ -1,0 +1,9 @@
+# Service template for team-data (gcp): repository skeleton, claim on the
+# base image, and the Component with every claim value as an annotation.
+template: service
+user: user:default/jordann6
+parameters:
+  name: web-a
+  team: group:default/team-data
+  visibility: internal
+  costCenter: cc-1001

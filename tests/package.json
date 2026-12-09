@@ -1,0 +1,13 @@
+{
+  "name": "idp-platform-offline-checks",
+  "private": true,
+  "description": "Offline checks for Compositions and Backstage templates (scripts/check-compositions.sh, scripts/check-templates.sh).",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "nunjitsu": "0.6.1",
+    "yaml": "2.8.1"
+  }
+}

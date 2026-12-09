@@ -1,0 +1,23 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: restrict-image-registry
+policies:
+- ../../restrict-image-registry.yaml
+resources:
+- resources.yaml
+results:
+- isValidatingPolicy: true
+  policy: restrict-image-registry
+  kind: WebService
+  resources:
+  - good-base-image
+  - good-published-image
+  result: pass
+- isValidatingPolicy: true
+  policy: restrict-image-registry
+  kind: WebService
+  resources:
+  - bad-docker-hub
+  - bad-lookalike-host
+  result: fail

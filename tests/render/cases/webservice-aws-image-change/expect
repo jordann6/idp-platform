@@ -1,0 +1,12 @@
+# An image change on the steady service (ADR-0022, the task definition
+# reference fix): a new task definition with a new hash replaces the old one,
+# the service stays on revision 1 until the new revision has an ARN, and the
+# XR is not Ready meanwhile, so a deploy in progress never reads as done.
+count TaskDefinition 1
+resource task-definition-5ff0a3227b absent
+resource service present
+field service spec.forProvider.taskDefinition arn:aws:ecs:us-east-1:ACCOUNT_ID:task-definition/idp-team-demo-web-a:1
+xr ready False
+# The deploy is the moment the circuit breaker exists for.
+field service spec.forProvider.deploymentCircuitBreaker.enable true
+field service spec.forProvider.deploymentCircuitBreaker.rollback true

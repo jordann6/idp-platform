@@ -1,0 +1,10 @@
+# WebService template for team-demo (AWS). Public, because admission refuses
+# internal on AWS while the internal ALB is off (ADR-0023).
+template: webservice
+user: user:default/jordann6
+parameters:
+  name: web-b
+  team: group:default/team-demo
+  image: public.ecr.aws/nginx/nginx-unprivileged@sha256:59678856b05324b7f6371f26eb1520be7fcd8bdc8ab380fc4913db8503e5a842
+  visibility: public
+  costCenter: cc-1001

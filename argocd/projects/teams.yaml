@@ -9,7 +9,7 @@ metadata:
 spec:
   description: Developer-facing XRs written by the scaffolder.
   sourceRepos:
-    - git@github.com:jordann6/idp-platform.git
+    - https://github.com/jordann6/idp-platform.git
   destinations:
     - server: https://kubernetes.default.svc
       namespace: "team-*"

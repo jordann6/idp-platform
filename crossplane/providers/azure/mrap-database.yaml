@@ -1,0 +1,10 @@
+# Activation for crossplane/providers/azure/database.yaml, applied and
+# removed with it. A separate policy, so mrap.yaml stays the WebService set.
+apiVersion: apiextensions.crossplane.io/v1alpha1
+kind: ManagedResourceActivationPolicy
+metadata:
+  name: azure-database
+spec:
+  activate:
+    - flexibleservers.dbforpostgresql.azure.m.upbound.io
+    - flexibleserverdatabases.dbforpostgresql.azure.m.upbound.io
