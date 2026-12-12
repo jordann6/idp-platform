@@ -41,7 +41,7 @@ variable "instance_type" {
 variable "instance_generations" {
   description = "Control plane instance generations (ADR-0028). One normally; two only during a restore, the stopped old one and the new one."
   type        = set(string)
-  default     = ["a"]
+  default     = ["b"]
 
   validation {
     condition     = length(var.instance_generations) >= 1 && length(var.instance_generations) <= 2 && alltrue([for g in var.instance_generations : can(regex("^[a-z]$", g))])
@@ -52,7 +52,7 @@ variable "instance_generations" {
 variable "active_generation" {
   description = "The generation every make target and Ansible run talks to (ADR-0028)."
   type        = string
-  default     = "a"
+  default     = "b"
 
   validation {
     condition     = contains(var.instance_generations, var.active_generation)
