@@ -2,10 +2,6 @@ all:
   children:
     k3s:
       hosts:
-        # ADR-0010 Lima VM, kept until P5 passes on EC2 (ADR-0027).
-        idp-k3s:
-          ansible_host: lima-idp-k3s
-          ansible_ssh_common_args: "-F {{ lookup('env', 'HOME') }}/.lima/idp-k3s/ssh.config"
         # ADR-0027 EC2 control plane, reached only through SSM. The cp_* values
         # come from bootstrap/aws/control-plane outputs, passed by make k3s.
         idp-control-plane:

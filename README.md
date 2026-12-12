@@ -8,7 +8,7 @@ Every design decision and every place the abstraction leaks is recorded in [DECI
 
 ![Architecture](docs/architecture.png)
 
-- **Control plane.** K3s in a Lima VM (ADR-0010) runs Backstage, Argo CD, Crossplane v2, and Kyverno. It is the platform brain, and it never runs inside one of the clouds it manages (ADR-0007).
+- **Control plane.** K3s on one private EC2 instance, reached only through SSM (ADR-0027), runs Backstage, Argo CD, Crossplane v2, and Kyverno. It is the platform brain, and it never runs inside one of the clouds it manages (ADR-0007).
 - **Change path.** A Backstage template renders a claim and its catalog entity and opens a pull request on this repository. It never pushes. After review and an all-green CI, Argo CD syncs `claims/<team>/` from `main`, and Crossplane composes the cloud resources.
 - **API.** Two cloud-agnostic types, `Database` and `WebService` (`platform.jordandesigns.io/v1alpha1`, namespaced XRs, ADR-0009). Each has one Composition per cloud, selected by the team's `platform.jordandesigns.io/cloud` label (ADR-0012).
 - **Networking.** One private network per cloud, created in bootstrap. Claims never get their own VPC or NAT (ADR-0008, ADR-0014). Load balancers and Container Apps environments, the parts that bill by the hour, are per session modules, applied for a demo and destroyed after (ADR-0004, ADR-0022).
@@ -71,18 +71,21 @@ diagram.py        renders the diagrams in docs/
 Bootstrap is Terraform, one root at a time with a saved plan, and every root has a destroy path. The control plane is driven from `bootstrap/k3s/Makefile`:
 
 ```
-make vm-up k3s crossplane-install functions
+# after a saved-plan apply of bootstrap/aws/egress
+make cp-start
+make cp-tunnel    # leave it running in its own terminal
+make k3s crossplane-install functions
 make argocd-install argocd-root
 make kyverno-install
-make backstage-github-apps backstage-oauth backstage-install
+make backstage-build backstage-image backstage-github-apps backstage-oauth backstage-install
 make aws-provider
 ```
 
-The Backstage image is the platform's own build of `backstage/app`: `make backstage-build` runs with the VM stopped, because Docker cannot run beside it on this host, and `make backstage-image` imports it into K3s (ADR-0019). Providers are installed per cloud (`make aws-provider`, `make azure-provider`, `make gcp-provider`) because the 4 GiB VM holds one cloud's set at a time. Per session modules have their own targets (`make aws-ingress`, `make azure-apps`) and cleanup targets to run before they are destroyed. `make vm-stop` refuses to stop the VM while any managed resource exists.
+The control plane runs only during a session (ADR-0027). A session starts with a saved-plan apply of `bootstrap/aws/egress`, which creates the NAT gateway, then `make cp-start` and `make cp-tunnel`, which serves the API on localhost. It ends with `make cp-stop`, which refuses while any managed resource exists and writes an etcd snapshot to S3 before it stops the instance, and then a destroy of egress. The Backstage image is the platform's own build of `backstage/app`, built on the Mac by `make backstage-build` and carried to the instance by `make backstage-image` (ADR-0019). Providers are installed per cloud (`make aws-provider`, `make azure-provider`, `make gcp-provider`), and the instance holds all three sets at once. Per session modules have their own targets (`make aws-ingress`, `make azure-apps`) and cleanup targets to run before they are destroyed. A replaced instance is restored from a snapshot with the same OIDC issuer and JWKS, so no cloud trust changes (`make cp-restore`, ADR-0028).
 
 ## Status
 
-All five platform phases and Phase 6 (repository and pipeline scaffolding) are complete and were proven live through GitOps on all three clouds, then torn down. On AWS, one service took three image changes and a size change in a row, each rolling out with the managed resources in sync throughout, and deleting a claim by git removes every cloud resource with no manual step. Standing cost between demos is about $0.50 a month (the Azure private DNS zone). [docs/capabilities.md](docs/capabilities.md) marks each capability as implemented, previously shown live, or verified again on 2026-12-09.
+All five platform phases and Phase 6 (repository and pipeline scaffolding) are complete and were proven live through GitOps on all three clouds, then torn down. On AWS, one service took three image changes and a size change in a row, each rolling out with the managed resources in sync throughout, and deleting a claim by git removes every cloud resource with no manual step. Standing cost between sessions is about $4 a month (the stopped control plane's volume, its KMS key and buckets, and the Azure private DNS zone). [docs/capabilities.md](docs/capabilities.md) marks each capability as implemented, previously shown live, or verified again on 2026-12-09.
 
 Leaks the live runs found and fixed, each with its cause in DECISIONS.md:
 
@@ -94,7 +97,7 @@ Leaks the live runs found and fixed, each with its cause in DECISIONS.md:
 
 Known gaps, each recorded with its cause in DECISIONS.md:
 
-- The control plane runs on a laptop, so it reconciles only while the laptop is awake, and Backstage is reachable only through a port-forward.
+- The control plane runs only during a session, so nothing reconciles between sessions, and Backstage is reachable only through a port-forward over the SSM tunnel.
 - Connection Secrets are plaintext Kubernetes Secrets; External Secrets is the deferred production path (ADR-0002).
 - Kyverno policies for an `xcluster` type (pod security, private API endpoint) wait for that type.
 

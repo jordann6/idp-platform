@@ -62,10 +62,10 @@ with Diagram(
     with Cluster("GitHub  ·  jordann6/idp-platform"):
         repo = Github("claims/<team>/\ncatalog entities\nCompositions, XRDs\npolicies")
 
-    with Cluster("Control plane  ·  K3s in a Lima VM (ADR-0010)"):
+    with Cluster("Control plane  ·  K3s on private EC2, SSM only (ADR-0027)"):
         portal = backstage("Backstage\nscaffolder templates")
         argo = ArgoCD("Argo CD\napp of apps")
-        policy = kyverno("Kyverno\n10 ValidatingPolicies")
+        policy = kyverno("Kyverno\n11 ValidatingPolicies")
         xp = crossplane("Crossplane v2\nDatabase + WebService XRDs\none Composition per cloud")
 
     with Cluster("AWS  ·  us-east-1"):

@@ -11,7 +11,7 @@ The v2 release is accepted against this file. Every capability in capabilities.m
 - **Observed is not target.** Times are measured from the start and end events the scenario names and reported as observed. No scenario sets an availability SLO.
 - **Status follows evidence.** A capability moves to Newly verified in capabilities.md only when its scenario passes, with the run's commit named.
 
-Commands assume KUBECONFIG points at the control plane and that NS and NAME name the claim under test, for example NS=team-demo and NAME=web-a. They are written for the Lima control plane and the current Makefile. Phase 2 changes the control plane, and must update these commands in the same pull request.
+Commands assume KUBECONFIG points at the control plane and that NS and NAME name the claim under test, for example NS=team-demo and NAME=web-a. They are written for the EC2 control plane (ADR-0027) with make cp-tunnel running, and for the current Makefile.
 
 ## Capability to scenario map
 

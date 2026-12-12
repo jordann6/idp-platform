@@ -12,7 +12,7 @@ v1 (Phases 1 to 5, complete 2026-10-02) delivers cloud infrastructure and a cata
 
 ## Stack
 
-- Control plane: K3s in a Lima VM on the MacBook (ADR-0010), configured by Ansible in bootstrap/k3s
+- Control plane: K3s on one private EC2 instance (t4g.large), reached only through SSM, with egress through a per-session NAT gateway (ADR-0027) and restore onto a new instance (ADR-0028), configured by Ansible in bootstrap/k3s
 - Portal: Backstage on that K3s cluster
 - Provisioning: Crossplane v2 with namespaced XRs (ADR-0009), the crossplane-contrib builds of the upjet providers for AWS, Azure, and GCP (ADR-0013), Composition Functions in Pipeline mode
 - Bootstrap: Terraform, per cloud. Foundations run once; the AWS ingress and Azure apps modules are applied per demo session and destroyed after (ADR-0022)
@@ -27,7 +27,7 @@ Terminology: this repo says claim for the developer-facing object. With Crosspla
 ## Repo layout
 
 ```
-bootstrap/        Terraform per cloud (aws/, azure/, gcp/); k3s/ holds the Lima VM, Ansible, Helm values, and the Makefile
+bootstrap/        Terraform per cloud (aws/, azure/, gcp/); k3s/ holds Ansible, Helm values, and the Makefile
 crossplane/
   providers/      providers, ClusterProviderConfigs, MRAPs, bootstrap-only EnvironmentConfigs per cloud
   environment/    platform-regions EnvironmentConfig (ADR-0003)
