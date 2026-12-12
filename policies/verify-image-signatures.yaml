@@ -1,0 +1,65 @@
+# ADR-0025, ADR-0029. A WebService may run only an image that its own
+# repository's CI signed on main, with a CycloneDX SBOM attested by the same
+# identity. The image is read from the claim, so one check at the control
+# plane covers all three clouds: every runtime pulls that digest through its
+# cache (ADR-0022).
+#
+# The signer is the scaffolded repository's ci.yml on main, by a fixed
+# pattern anchored at both ends. Kyverno 1.19.1 ignores subjectExpression, so
+# the claim cannot be tied to its own repository; any repository in
+# idp-platform-apps can sign an image any claim may use (ADR-0025).
+#
+# No image is exempt. A new service starts on the platform's reference app
+# v1 from idp-platform-apps/platform.reference-app, signed by the same
+# pattern as any other (ADR-0029); the unsigned nginx base the service
+# template used to name had an exemption until then. Anything outside
+# public.ecr.aws is left to restrict-image-registry.
+#
+# Verification needs public.ecr.aws, Rekor, and the Sigstore TUF root, and
+# fails closed when any is unreachable. The offline checks skip this policy
+# for that reason; it has its own suite (policies/tests/verify-image-signatures
+# and scripts/check-image-policy.sh).
+apiVersion: policies.kyverno.io/v1
+kind: ImageValidatingPolicy
+metadata:
+  name: verify-image-signatures
+  annotations:
+    policies.kyverno.io/title: Signed images with an SBOM, from the platform's CI
+    platform.jordandesigns.io/control: "SOC2 CC8.1, CC7.1; CIS 2.5 (allowlist authorized software); SLSA build provenance"
+spec:
+  validationActions: [Deny]
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["platform.jordandesigns.io"]
+        apiVersions: ["v1alpha1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["webservices"]
+  # An update to an object being deleted only removes finalizers (ADR-0023).
+  matchConditions:
+    - name: not-being-deleted
+      expression: "!has(object.metadata.deletionTimestamp)"
+  images:
+    - name: claim
+      expression: "has(object.spec.image) ? [object.spec.image] : []"
+  matchImageReferences:
+    - glob: "public.ecr.aws/*"
+  attestors:
+    - name: platform
+      cosign:
+        keyless:
+          identities:
+            - issuer: https://token.actions.githubusercontent.com
+              subjectRegExp: '^https://github\.com/idp-platform-apps/[a-z0-9-]+\.[a-z0-9-]+/\.github/workflows/ci\.yml@refs/heads/main$'
+        ctlog:
+          url: https://rekor.sigstore.dev
+  attestations:
+    - name: sbom
+      intoto:
+        type: https://cyclonedx.org/bom
+  validations:
+    - expression: "images.claim.map(i, verifyImageSignatures(i, [attestors.platform])).all(n, n > 0)"
+      message: "the image must be signed by an idp-platform-apps repository's ci.yml on main (ADR-0025)."
+    - expression: >-
+        images.claim.map(i, verifyAttestationSignatures(i, attestations.sbom, [attestors.platform])).all(n, n > 0)
+        && images.claim.map(i, extractPayload(i, attestations.sbom).predicate.bomFormat == 'CycloneDX').all(b, b)
+      message: "the image must carry a CycloneDX SBOM attested by the same workflow (ADR-0029)."

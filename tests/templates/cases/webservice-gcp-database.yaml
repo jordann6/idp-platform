@@ -1,0 +1,11 @@
+# WebService template for team-data (GCP) bound to the orders Database that
+# database-gcp rendered, read from its catalog entity (ADR-0029).
+template: webservice
+user: user:default/jordann6
+catalogFrom: database-gcp
+parameters:
+  name: web-db
+  team: group:default/team-data
+  image: public.ecr.aws/l1l7k5g9/idp-platform-apps/platform.reference-app@sha256:f4ec80e0c797bcd2448f9a845744a6754be6c14c553655648433ac2a6b31e59a
+  database: orders
+  costCenter: cc-1001

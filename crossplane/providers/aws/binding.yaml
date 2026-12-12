@@ -1,0 +1,94 @@
+# ADR-0029: the sub-providers that bind a WebService to its Database. They
+# write the connection secret into the cloud's secret store and compose each
+# app's own identity with a read grant on its own secret. Installed with the
+# Database sub-providers by make aws-provider DATABASE=1 and removed by
+# make aws-database-remove (ADR-0010 memory budget). crossplane-auth trusts
+# each exact subject, and the offline checks validate the Compositions
+# against these packages.
+apiVersion: pkg.crossplane.io/v1beta1
+kind: DeploymentRuntimeConfig
+metadata:
+  name: provider-aws-secretsmanager
+spec:
+  serviceAccountTemplate:
+    metadata:
+      name: provider-aws-secretsmanager
+  deploymentTemplate:
+    spec:
+      selector: {}
+      template:
+        spec:
+          containers:
+            - name: package-runtime
+              resources:
+                requests:
+                  cpu: 50m
+                  memory: 128Mi
+                limits:
+                  memory: 768Mi
+              volumeMounts:
+                - name: aws-web-identity
+                  mountPath: /var/run/secrets/idp-platform/aws
+                  readOnly: true
+          volumes:
+            - name: aws-web-identity
+              projected:
+                sources:
+                  - serviceAccountToken:
+                      audience: sts.amazonaws.com
+                      expirationSeconds: 3600
+                      path: token
+---
+apiVersion: pkg.crossplane.io/v1
+kind: Provider
+metadata:
+  name: provider-aws-secretsmanager
+spec:
+  package: xpkg.crossplane.io/crossplane-contrib/provider-aws-secretsmanager:v2.8.1
+  skipDependencyResolution: true
+  runtimeConfigRef:
+    name: provider-aws-secretsmanager
+---
+apiVersion: pkg.crossplane.io/v1beta1
+kind: DeploymentRuntimeConfig
+metadata:
+  name: provider-aws-iam
+spec:
+  serviceAccountTemplate:
+    metadata:
+      name: provider-aws-iam
+  deploymentTemplate:
+    spec:
+      selector: {}
+      template:
+        spec:
+          containers:
+            - name: package-runtime
+              resources:
+                requests:
+                  cpu: 50m
+                  memory: 128Mi
+                limits:
+                  memory: 768Mi
+              volumeMounts:
+                - name: aws-web-identity
+                  mountPath: /var/run/secrets/idp-platform/aws
+                  readOnly: true
+          volumes:
+            - name: aws-web-identity
+              projected:
+                sources:
+                  - serviceAccountToken:
+                      audience: sts.amazonaws.com
+                      expirationSeconds: 3600
+                      path: token
+---
+apiVersion: pkg.crossplane.io/v1
+kind: Provider
+metadata:
+  name: provider-aws-iam
+spec:
+  package: xpkg.crossplane.io/crossplane-contrib/provider-aws-iam:v2.8.1
+  skipDependencyResolution: true
+  runtimeConfigRef:
+    name: provider-aws-iam

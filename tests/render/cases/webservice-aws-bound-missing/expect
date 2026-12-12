@@ -1,0 +1,3 @@
+# ADR-0029: a Database of the same name in another team's namespace is never
+# bound; to this WebService it does not exist.
+render fail no Database orders in namespace team-demo

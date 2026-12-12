@@ -22,3 +22,18 @@ output "subscription_id" {
   description = "Subscription ID for the ClusterProviderConfig."
   value       = var.subscription_id
 }
+
+output "key_vault_id" {
+  description = "The platform Key Vault every Database Composition writes its connection secret into (ADR-0029)."
+  value       = azurerm_key_vault.platform.id
+}
+
+output "key_vault_uri" {
+  description = "Data plane URI of the platform Key Vault, for Container App secret references."
+  value       = azurerm_key_vault.platform.vault_uri
+}
+
+output "app_identities_resource_group" {
+  description = "Resource group that holds the per-app identities WebService Compositions create (ADR-0029)."
+  value       = azurerm_resource_group.app_identities.name
+}

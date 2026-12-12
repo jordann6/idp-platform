@@ -10,9 +10,14 @@
 //   field <name> <path> <value>      a dotted path on that composed resource
 //                                    equals value (compared as text; "absent"
 //                                    means the path is not set)
+//   differs <name> <path> <value>    the path is set and does not equal value,
+//                                    for generated values such as a rotated
+//                                    password
 //   xr ready True|False              the XR's Ready condition
 //   xr condition <Type> <Status> [<Reason>]
 //   xr url present|absent            status.url
+//   xr field <path> <value>          a dotted path on the XR equals value
+//                                    ("absent" means not set)
 //   annotation <name> <key> <value>  a composed resource's annotation, for keys
 //                                    with dots such as crossplane.io/external-name
 //   policy <name> fail               this Kyverno policy must fail; every
@@ -58,6 +63,12 @@ for (const raw of readFileSync(expectPath, "utf8").split("\n")) {
     const want = a.slice(2).join(" ");
     const got = v === undefined ? "absent" : typeof v === "object" ? JSON.stringify(v) : String(v);
     if (got !== want) fail(line, `got ${got}`);
+  } else if (verb === "differs") {
+    const r = byName.get(a[0]);
+    if (!r) { fail(line, "resource is not composed"); continue; }
+    const v = dig(r, a[1]);
+    if (v === undefined) fail(line, "is not set");
+    else if ((typeof v === "object" ? JSON.stringify(v) : String(v)) === a.slice(2).join(" ")) fail(line, "is unchanged");
   } else if (verb === "xr" && a[0] === "ready") {
     const got = condition("Ready")?.status;
     if (got !== a[1]) fail(line, `got ${got}`);
@@ -65,6 +76,10 @@ for (const raw of readFileSync(expectPath, "utf8").split("\n")) {
     const c = condition(a[1]);
     if (!c) fail(line, "condition missing");
     else if (c.status !== a[2] || (a[3] && c.reason !== a[3])) fail(line, `got ${c.status} ${c.reason}`);
+  } else if (verb === "xr" && a[0] === "field") {
+    const v = dig(xr, a[1]);
+    const got = v === undefined ? "absent" : typeof v === "object" ? JSON.stringify(v) : String(v);
+    if (got !== a.slice(2).join(" ")) fail(line, `got ${got}`);
   } else if (verb === "xr" && a[0] === "url") {
     const has = Boolean(xr.status?.url);
     if (has !== (a[1] === "present")) fail(line, has ? `is ${xr.status.url}` : "is not set");

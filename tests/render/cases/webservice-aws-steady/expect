@@ -17,3 +17,5 @@ xr url present
 annotation service crossplane.io/external-name idp-team-demo-web-a
 field service spec.forProvider.deploymentCircuitBreaker.enable true
 field service spec.forProvider.deploymentCircuitBreaker.rollback true
+# Unbound: no app role, so only the target group Usages.
+count Usage 2

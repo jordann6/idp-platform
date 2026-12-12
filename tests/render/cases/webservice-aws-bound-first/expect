@@ -1,0 +1,14 @@
+# ADR-0029: first reconcile of a bound WebService. Its own execution role and
+# the policy naming its one secret are composed, and nothing that runs: the
+# task definition waits for the policy, so no task starts without its password.
+resource execution-role present
+resource execution-role-policy present
+count TaskDefinition 0
+resource service absent
+annotation execution-role crossplane.io/external-name idp-team-demo-web-a-1634adf0
+field execution-role spec.forProvider.path /idp-apps/
+field execution-role spec.forProvider.permissionsBoundary arn:aws:iam::ACCOUNT_ID:policy/idp-app-boundary
+xr field status.binding.database orders
+xr field status.binding.state Pending
+# Nothing observed yet, so no deletion-order Usage (ADR-0029).
+count Usage 0

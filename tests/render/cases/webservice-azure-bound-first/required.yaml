@@ -1,0 +1,23 @@
+# The Database the WebService binds to, as the cluster would return it.
+apiVersion: platform.jordandesigns.io/v1alpha1
+kind: Database
+metadata:
+  name: orders
+  namespace: team-ops
+spec:
+  crossplane:
+    compositionSelector:
+      matchLabels:
+        platform.jordandesigns.io/cloud: azure
+  size: small
+  region: us-east
+  owner: jordann6
+  costCenter: cc-1001
+  environment: dev
+  deletionPolicy: Delete
+  credentialGeneration: 1
+status:
+  endpoint: idp-team-ops-orders.postgres.database.azure.com
+  port: 5432
+  secretReference: https://kv-idp-00000000.vault.azure.net/secrets/idp-team-ops-orders
+  credentialGeneration: 1

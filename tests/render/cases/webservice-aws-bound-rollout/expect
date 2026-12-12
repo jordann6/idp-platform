@@ -1,0 +1,13 @@
+# ADR-0029: a running unbound service gains a databaseRef. Its role policy is
+# ready, so a new task definition runs under the service's own role and reads
+# DB_PASSWORD from the Database's secret. The Service stays on the old task
+# definition until the new one exists, and the binding stays Pending until
+# AWS runs it.
+count TaskDefinition 1
+resource task-definition-b8bc18b07f present
+field task-definition-b8bc18b07f spec.forProvider.executionRoleArn arn:aws:iam::ACCOUNT_ID:role/idp-apps/idp-team-demo-web-a-1634adf0
+field service spec.forProvider.taskDefinition arn:aws:ecs:us-east-1:ACCOUNT_ID:task-definition/idp-team-demo-web-a:1
+field execution-role-policy spec.forProvider.role idp-team-demo-web-a-1634adf0
+xr field status.binding.state Pending
+xr field status.binding.reason Rolling out credential generation 1.
+xr field status.binding.credentialGeneration absent

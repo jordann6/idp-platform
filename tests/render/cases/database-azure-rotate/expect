@@ -1,0 +1,6 @@
+# Rotation (ADR-0029 decision 3): generation 2 generates a new password, and
+# the vault secret's tag moves with it, so the status reports generation 2
+# only once the provider has written the new version.
+annotation admin-password platform.jordandesigns.io/credential-generation 2
+differs admin-password data.password YWFhYWFhYWFhYWFh
+field store-secret spec.forProvider.tags.CredentialGeneration 2

@@ -1,10 +1,25 @@
 # One RDS instance named by a deterministic identifier (ADR-0017), private,
 # encrypted, no final snapshot, plus the platform connection Secret
 # (ADR-0016). Not Ready until the provider reports the instance.
+# ADR-0029: the platform generates the password (no autoGeneratePassword),
+# Retain is the default (no Delete management policy), and the Secrets
+# Manager secret deletes at once so its name can be reused. The version
+# waits for the secret's ARN.
 count Instance 1
 resource connection-secret present
 field rds-instance spec.forProvider.identifier idp-team-demo-orders
 field rds-instance spec.forProvider.publiclyAccessible false
 field rds-instance spec.forProvider.storageEncrypted true
 field rds-instance spec.forProvider.skipFinalSnapshot true
+field rds-instance spec.forProvider.autoGeneratePassword absent
+field rds-instance spec.forProvider.passwordSecretRef.name orders-master
+field rds-instance spec.managementPolicies ["Observe","Create","Update","LateInitialize"]
+resource admin-password present
+annotation admin-password platform.jordandesigns.io/credential-generation 1
+count Secret 3
+field store-secret spec.forProvider.name idp/team-demo/orders
+field store-secret spec.forProvider.recoveryWindowInDays 0
+field store-secret spec.forProvider.tags.CostCenter cc-1001
+field store-secret spec.managementPolicies ["Observe","Create","Update","LateInitialize"]
+resource store-version absent
 xr ready False

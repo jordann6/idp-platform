@@ -1,0 +1,8 @@
+# ADR-0029: the identity has a principal, so the grant is composed, scoped to
+# the one secret, with the only role the provider may assign.
+resource secret-reader present
+field secret-reader spec.forProvider.scope /subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-idp-platform-identity/providers/Microsoft.KeyVault/vaults/kv-idp-00000000/secrets/idp-team-ops-orders
+field secret-reader spec.forProvider.roleDefinitionName Key Vault Secrets User
+field secret-reader spec.forProvider.principalId 00000000-0000-0000-0000-000000000000
+field secret-reader spec.forProvider.principalType ServicePrincipal
+resource app absent

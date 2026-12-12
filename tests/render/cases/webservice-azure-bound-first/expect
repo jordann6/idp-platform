@@ -1,0 +1,10 @@
+# ADR-0029: first reconcile of a bound container app. Its own identity is
+# composed, the secret-scoped grant waits for the identity's principal, and
+# the app waits for the grant.
+resource app-identity present
+resource secret-reader absent
+resource app absent
+field app-identity spec.forProvider.resourceGroupName rg-idp-platform-app-identities
+xr field status.binding.state Pending
+# Nothing observed yet, so no deletion-order Usage (ADR-0029).
+count Usage 0

@@ -1,0 +1,23 @@
+apiVersion: managedidentity.azure.m.upbound.io/v1beta1
+kind: UserAssignedIdentity
+metadata:
+  annotations:
+    crossplane.io/composition-resource-name: app-identity
+    crossplane.io/external-name: id-idp-team-ops-web-a
+  name: web-a-0a1b2c3d4e5f
+  namespace: team-ops
+spec:
+  forProvider:
+    location: eastus2
+status:
+  atProvider:
+    principalId: 00000000-0000-0000-0000-000000000000
+  conditions:
+  - type: Ready
+    status: "True"
+    reason: Available
+    lastTransitionTime: "2024-01-01T00:00:00Z"
+  - type: Synced
+    status: "True"
+    reason: ReconcileSuccess
+    lastTransitionTime: "2024-01-01T00:00:00Z"

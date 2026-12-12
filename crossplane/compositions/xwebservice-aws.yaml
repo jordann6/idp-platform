@@ -54,6 +54,76 @@ spec:
               ref:
                 name: platform-aws-ingress
 
+    # ADR-0029: resolve spec.databaseRef. The Database is requested by name in
+    # this XR's own namespace (function-go-templating v0.12 and later carry
+    # the namespace), and is checked again here, so a reference can never
+    # reach another team's Database whatever the lookup returns. A Database
+    # on another cloud, or one that does not exist once the lookup has run,
+    # stops the pipeline: Crossplane then keeps every composed resource as it
+    # was, so a bad reference can neither delete a running service nor start
+    # it without its credentials. The resolved values, none of them secret,
+    # go to later steps through the context.
+    - step: resolve-binding
+      functionRef:
+        name: function-go-templating
+      input:
+        apiVersion: gotemplating.fn.crossplane.io/v1beta1
+        kind: GoTemplate
+        source: Inline
+        inline:
+          template: |
+            {{- $xr := .observed.composite.resource }}
+            {{- $ref := dig "spec" "databaseRef" "name" "" $xr }}
+            {{- $binding := dict }}
+            {{- if $ref }}
+            {{- range $k, $_ := (default dict $xr.spec.env) }}
+            {{- if hasPrefix "DB_" $k }}{{ fail (printf "with databaseRef set, env names starting with DB_ are reserved for the Database binding, got %s (ADR-0029)" $k) }}{{ end }}
+            {{- end }}
+            ---
+            apiVersion: meta.gotemplating.fn.crossplane.io/v1alpha1
+            kind: ExtraResources
+            requirements:
+              database:
+                apiVersion: platform.jordandesigns.io/v1alpha1
+                kind: Database
+                matchName: {{ $ref }}
+                namespace: {{ $xr.metadata.namespace }}
+            {{- $fetched := dig "extraResources" "database" dict . }}
+            {{- if not (hasKey (default dict .extraResources) "database") }}
+            {{- $binding = dict "database" $ref "state" "Pending" "reason" "Looking up the Database." }}
+            {{- else }}
+            {{- $db := dict }}
+            {{- range (dig "items" list $fetched) }}
+            {{- if eq (dig "resource" "metadata" "namespace" "" .) $xr.metadata.namespace }}{{ $db = .resource }}{{ end }}
+            {{- end }}
+            {{- if not $db }}
+            {{- fail (printf "databaseRef: no Database %s in namespace %s (ADR-0029)" $ref $xr.metadata.namespace) }}
+            {{- end }}
+            {{- $dbCloud := dig "spec" "crossplane" "compositionSelector" "matchLabels" "platform.jordandesigns.io/cloud" "" $db }}
+            {{- if ne $dbCloud "aws" }}
+            {{- fail (printf "databaseRef: Database %s is on %s, this WebService is on aws (ADR-0029)" $ref (default "no cloud" $dbCloud)) }}
+            {{- end }}
+            {{- $endpoint := dig "status" "endpoint" "" $db }}
+            {{- $store := dig "status" "secretReference" "" $db }}
+            {{- $gen := dig "status" "credentialGeneration" 0 $db | int }}
+            {{- /* Cloud Run pins a version, so on GCP the stored version is part of being ready. */}}
+            {{- $version := dig "status" "secretVersion" "" $db }}
+            {{- if and $endpoint $store (gt $gen 0) (or $version (ne "aws" "gcp")) }}
+            {{- $binding = dict "database" $ref "state" "Resolved" "host" $endpoint "port" (dig "status" "port" 5432 $db | int) "secretReference" $store "secretVersion" $version "credentialGeneration" $gen }}
+            {{- else if dig "observed" "resources" "service" "resource" "metadata" "name" "" . }}
+            {{- /* A running service is never recomposed without its credentials: hold everything as it is until the Database reports them again, for example while a rotation writes its new version. */}}
+            {{- fail (printf "databaseRef: Database %s has no endpoint or stored password right now; the running service is held as it is until it does (ADR-0029)" $ref) }}
+            {{- else }}
+            {{- $binding = dict "database" $ref "state" "Pending" "reason" (printf "Database %s has no endpoint or stored password yet." $ref) }}
+            {{- end }}
+            {{- end }}
+            {{- end }}
+            ---
+            apiVersion: meta.gotemplating.fn.crossplane.io/v1alpha1
+            kind: Context
+            data:
+              platform.jordandesigns.io/binding: {{ toJson $binding }}
+
     - step: compose-webservice
       functionRef:
         name: function-go-templating
@@ -71,6 +141,10 @@ spec:
             {{- $name := $xr.metadata.name }}
             {{- $spec := $xr.spec }}
             {{- $base := printf "idp-%s-%s" $ns $name }}
+            {{- /* ADR-0029: the binding resolved by the step above, never a value that is secret. */}}
+            {{- $bind := default dict (index .context "platform.jordandesigns.io/binding") }}
+            {{- $wantsDb := dig "databaseRef" "name" "" $spec }}
+            {{- $bound := eq (dig "state" "" $bind) "Resolved" }}
             {{- /*
               ALB target group names cap at 32 characters, under idp-<ns>-<name>,
               so the readable part is truncated and an 8 character hash keeps it
@@ -117,6 +191,31 @@ spec:
             {{- range $k, $v := (default dict $spec.env) }}
             {{- $envList = append $envList (dict "name" $k "value" $v) }}
             {{- end }}
+            {{- /*
+              ADR-0029 decision 1. A bound service runs under its own execution
+              role, under the /idp-apps/ path and the idp-app-boundary, which
+              may read its Database's secret and nothing else. ECS reads the
+              secret with the execution role when a task starts and injects it
+              as DB_PASSWORD; every other connection value is plain. The
+              generation is part of the task definition, so a rotation
+              composes a new task definition and the Service rolls onto tasks
+              that read the new password.
+            */}}
+            {{- $acct := index (splitList ":" $ing.executionRoleArn) 4 }}
+            {{- $roleName := printf "%s-%s" (printf "idp-%s-%s" $ns $name | trunc 55 | trimSuffix "-") $hash }}
+            {{- $roleArn := printf "arn:aws:iam::%s:role/idp-apps/%s" $acct $roleName }}
+            {{- $secretsList := list }}
+            {{- if $bound }}
+            {{- $envList = concat $envList (list
+                  (dict "name" "DB_HOST" "value" $bind.host)
+                  (dict "name" "DB_PORT" "value" (toString $bind.port))
+                  (dict "name" "DB_NAME" "value" "app")
+                  (dict "name" "DB_USER" "value" "app_admin")
+                  (dict "name" "DB_SSLMODE" "value" "require")
+                  (dict "name" "DB_CREDENTIAL_GENERATION" "value" (toString $bind.credentialGeneration))) }}
+            {{- $secretsList = list (dict "name" "DB_PASSWORD" "valueFrom" $bind.secretReference) }}
+            {{- end }}
+            {{- $roleReady := and $bound (dig "observed" "resources" "execution-role-policy" "resource" "status" "atProvider" "id" "" $) }}
             {{- $container := dict
                   "name" "app"
                   "image" $image
@@ -147,13 +246,62 @@ spec:
               the Service moves to it, and the old one is deleted, which
               deregisters its revision.
             */}}
+            {{- /* Only when bound: an empty secrets list would change the hash of every unbound task definition and roll every running service. */}}
+            {{- if $bound }}{{ $_ := set $container "secrets" $secretsList }}{{ end }}
+            {{- $execRole := ternary $roleArn $ing.executionRoleArn $bound }}
             {{- $tdSpec := dict
                   "containerDefinitions" (list $container)
                   "cpu" (index $cpu $spec.size)
                   "memory" (index $mem $spec.size)
-                  "executionRoleArn" $ing.executionRoleArn
+                  "executionRoleArn" $execRole
                   "family" $base }}
             {{- $tdHash := $tdSpec | toJson | sha256sum | trunc 10 }}
+            {{- if $bound }}
+            ---
+            apiVersion: iam.aws.m.upbound.io/v1beta1
+            kind: Role
+            metadata:
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: execution-role
+                crossplane.io/external-name: {{ $roleName }}
+              labels:
+                platform.jordandesigns.io/component: execution-role
+            spec:
+              providerConfigRef:
+                kind: ClusterProviderConfig
+                name: aws
+              forProvider:
+                path: /idp-apps/
+                description: {{ printf "ECS execution role for WebService %s/%s (ADR-0029)" $ns $name | quote }}
+                permissionsBoundary: {{ printf "arn:aws:iam::%s:policy/idp-app-boundary" $acct }}
+                assumeRolePolicy: {{ dict "Version" "2012-10-17" "Statement" (list (dict "Effect" "Allow" "Principal" (dict "Service" "ecs-tasks.amazonaws.com") "Action" "sts:AssumeRole" "Condition" (dict "StringEquals" (dict "aws:SourceAccount" $acct)))) | toJson | quote }}
+                forceDetachPolicies: true
+                tags:
+                  {{- toYaml $tags | nindent 18 }}
+            ---
+            apiVersion: iam.aws.m.upbound.io/v1beta1
+            kind: RolePolicy
+            metadata:
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: execution-role-policy
+                crossplane.io/external-name: {{ printf "%s:pull-log-and-read-secret" $roleName }}
+              labels:
+                platform.jordandesigns.io/component: execution-role-policy
+            spec:
+              providerConfigRef:
+                kind: ClusterProviderConfig
+                name: aws
+              forProvider:
+                role: {{ $roleName }}
+                {{- /* Pull through the ECR Public cache (ecr-public, bootstrap/aws/ingress), write to the shared log group, read this Database's secret only. */}}
+                policy: {{ dict "Version" "2012-10-17" "Statement" (list
+                    (dict "Sid" "Auth" "Effect" "Allow" "Action" (list "ecr:GetAuthorizationToken") "Resource" "*")
+                    (dict "Sid" "PullThroughCache" "Effect" "Allow" "Action" (list "ecr:BatchGetImage" "ecr:GetDownloadUrlForLayer" "ecr:BatchCheckLayerAvailability" "ecr:BatchImportUpstreamImage" "ecr:CreateRepository") "Resource" (printf "arn:aws:ecr:%s:%s:repository/ecr-public/*" $aws.region $acct))
+                    (dict "Sid" "WriteLogs" "Effect" "Allow" "Action" (list "logs:CreateLogStream" "logs:PutLogEvents") "Resource" (printf "arn:aws:logs:%s:%s:log-group:%s:*" $aws.region $acct $aws.webLogGroup))
+                    (dict "Sid" "ReadDatabaseSecret" "Effect" "Allow" "Action" (list "secretsmanager:GetSecretValue") "Resource" $bind.secretReference)) | toJson | quote }}
+            {{- end }}
+            {{- /* A bound task definition waits for its role's policy, so no task starts that cannot read its password. */}}
+            {{- if or (not $bound) $roleReady }}
             ---
             apiVersion: ecs.aws.m.upbound.io/v1beta1
             kind: TaskDefinition
@@ -180,12 +328,14 @@ spec:
                 runtimePlatform:
                   cpuArchitecture: ARM64
                   operatingSystemFamily: LINUX
-                # The one role the provider may pass (bootstrap/aws/ingress).
-                # No task role: per-service AWS identities are out of scope.
-                executionRoleArn: {{ $ing.executionRoleArn }}
+                # Unbound, the shared role from bootstrap/aws/ingress. Bound,
+                # this service's own role (ADR-0029). No task role: the app
+                # itself calls no AWS API.
+                executionRoleArn: {{ $execRole }}
                 containerDefinitions: {{ list $container | toJson | quote }}
                 tags:
                   {{- toYaml $tags | nindent 18 }}
+            {{- end }}
             ---
             apiVersion: elbv2.aws.m.upbound.io/v1beta1
             kind: LBTargetGroup
@@ -275,7 +425,9 @@ spec:
             {{- if not $tdArn }}
             {{- $tdArn = dig "observed" "resources" "service" "resource" "spec" "forProvider" "taskDefinition" "" $ }}
             {{- end }}
-            {{- if and $tgArn $tdArn (not $refused) }}
+            {{- /* A service that asks for a Database never starts without it (ADR-0029). */}}
+            {{- $dbHeld := and $wantsDb (not $bound) }}
+            {{- if and $tgArn $tdArn (not $refused) (not $dbHeld) }}
             ---
             apiVersion: ecs.aws.m.upbound.io/v1beta1
             kind: Service
@@ -329,11 +481,25 @@ spec:
             {{- end }}
             ---
             {{- $ruleReady := dig "observed" "resources" "listener-rule" "resource" "status" "atProvider" "arn" "" $ }}
+            {{- /* Bound only once AWS runs the task definition of this hash, not the one the Service falls back to while it is created. */}}
+            {{- $currentTd := dig "observed" "resources" (printf "task-definition-%s" $tdHash) "resource" "status" "atProvider" "arn" "" $ }}
+            {{- $onTd := and $currentTd (eq (dig "observed" "resources" "service" "resource" "status" "atProvider" "taskDefinition" "" $) $currentTd) }}
             apiVersion: {{ $xr.apiVersion }}
             kind: {{ $xr.kind }}
             status:
               {{- if and $ruleReady (not $refused) }}
               url: {{ printf "https://%s" $host }}
+              {{- end }}
+              {{- if $wantsDb }}
+              binding:
+                database: {{ $wantsDb }}
+                {{- if and $bound $onTd }}
+                state: Bound
+                credentialGeneration: {{ $bind.credentialGeneration }}
+                {{- else }}
+                state: Pending
+                reason: {{ ternary (printf "Rolling out credential generation %v." (dig "credentialGeneration" 0 $bind)) (dig "reason" "Waiting for the binding." $bind) $bound | quote }}
+                {{- end }}
               {{- end }}
             ---
             apiVersion: meta.gotemplating.fn.crossplane.io/v1alpha1
@@ -407,6 +573,56 @@ spec:
                   matchControllerRef: true
                   matchLabels:
                     platform.jordandesigns.io/component: {{ $by }}
+            {{- end }}
+
+    # ADR-0029 deletion order. The app identity and its read grant must
+    # outlive the runtime that uses them: when the XR is deleted every composed
+    # resource is deleted at once, and draining tasks still pull, log, and read the password with them.
+    # Each Usage needs both sides observed, and the identity or grant still
+    # desired, so an unbind (databaseRef removed) is not held forever by a
+    # service that stays. replayDeletion retries the held delete (ADR-0020).
+    - step: compose-binding-usages
+      functionRef:
+        name: function-go-templating
+      input:
+        apiVersion: gotemplating.fn.crossplane.io/v1beta1
+        kind: GoTemplate
+        source: Inline
+        inline:
+          template: |
+            {{- $ofs := list }}
+            {{- $ofs = append $ofs (list "execution-role" "iam.aws.m.upbound.io/v1beta1" "Role") }}
+            {{- $ofs = append $ofs (list "execution-role-policy" "iam.aws.m.upbound.io/v1beta1" "RolePolicy") }}
+            {{- if dig "observed" "resources" "service" "resource" "metadata" "name" "" . }}
+            {{- range $of := $ofs }}
+            {{- $name := index $of 0 }}
+            {{- if and (dig "observed" "resources" $name "resource" "metadata" "name" "" $) (dig "desired" "resources" $name "resource" "kind" "" $) }}
+            ---
+            apiVersion: protection.crossplane.io/v1beta1
+            kind: Usage
+            metadata:
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: {{ printf "usage-%s" $name }}
+                gotemplating.fn.crossplane.io/ready: "True"
+            spec:
+              replayDeletion: true
+              reason: {{ printf "The %s must outlive the service that runs as it (ADR-0029)." $name | quote }}
+              of:
+                apiVersion: {{ index $of 1 }}
+                kind: {{ index $of 2 }}
+                resourceSelector:
+                  matchControllerRef: true
+                  matchLabels:
+                    platform.jordandesigns.io/component: {{ $name }}
+              by:
+                apiVersion: ecs.aws.m.upbound.io/v1beta1
+                kind: Service
+                resourceSelector:
+                  matchControllerRef: true
+                  matchLabels:
+                    platform.jordandesigns.io/component: service
+            {{- end }}
+            {{- end }}
             {{- end }}
 
     - step: detect-ready

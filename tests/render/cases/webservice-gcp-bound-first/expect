@@ -1,0 +1,12 @@
+# ADR-0029: first reconcile of a bound Cloud Run service. Its own account and
+# the read grant on its Database's secret are composed; the service waits for
+# the grant, so no instance starts that cannot read its password.
+resource app-account present
+resource secret-reader present
+resource service absent
+annotation app-account crossplane.io/external-name idp-app-8ab1ebe42a72
+field secret-reader spec.forProvider.secretId projects/idp-platform-test/secrets/idp-team-data-orders
+field secret-reader spec.forProvider.role roles/secretmanager.secretAccessor
+xr field status.binding.state Pending
+# Nothing observed yet, so no deletion-order Usage (ADR-0029).
+count Usage 0

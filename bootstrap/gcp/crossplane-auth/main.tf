@@ -19,8 +19,9 @@ data "terraform_remote_state" "project" {
 }
 
 locals {
-  project_id = data.terraform_remote_state.project.outputs.project_id
-  issuer_url = data.terraform_remote_state.issuer.outputs.issuer_url
+  project_id     = data.terraform_remote_state.project.outputs.project_id
+  project_number = data.terraform_remote_state.project.outputs.project_number
+  issuer_url     = data.terraform_remote_state.issuer.outputs.issuer_url
 
   subjects = [for sa in var.provider_service_accounts : "system:serviceaccount:${var.crossplane_namespace}:${sa}"]
 }
@@ -213,4 +214,83 @@ resource "google_project_iam_member" "cloudrun_operations" {
   project = local.project_id
   role    = google_project_iam_custom_role.cloudrun_operations.id
   member  = google_service_account.provider.member
+}
+
+# Phase 3, ADR-0029 decision 1: each WebService runs as its own service
+# account, which reads its own secret only. Creating a service account cannot
+# be scoped by name in IAM, the ADR-0020 leak again, so the create right is
+# project wide in a project that holds only platform resources, and the
+# Composition always names accounts idp-app-<hash>. The new account gets no
+# project role from the provider, which has no project setIamPolicy.
+resource "google_project_iam_custom_role" "app_identities" {
+  role_id     = "idpCrossplaneAppIdentities"
+  title       = "idp-platform Crossplane per-app service accounts"
+  description = "Create and delete per-app runtime service accounts for xwebservice-gcp (ADR-0029)."
+  permissions = [
+    "iam.serviceAccounts.create",
+    "iam.serviceAccounts.delete",
+    "iam.serviceAccounts.get",
+    "iam.serviceAccounts.update",
+  ]
+}
+
+resource "google_project_iam_member" "app_identities" {
+  project = local.project_id
+  role    = google_project_iam_custom_role.app_identities.id
+  member  = google_service_account.provider.member
+}
+
+# Running a Cloud Run service as an account is actAs on that account. Granted
+# at project level, it would cover the provider's own account, so it is
+# conditioned on the per-app prefix. Whether IAM evaluates resource.name for
+# actAs is not documented; if it does not, the condition denies every call,
+# which fails closed and shows on the first live deploy (ADR-0029 live list).
+#trivy:ignore:GCP-0011
+resource "google_project_iam_member" "act_as_app_identities" {
+  #checkov:skip=CKV_GCP_41:Conditioned on the idp-app- account prefix; a per-account grant would need project-wide setIamPolicy on accounts, a wider right (ADR-0029).
+  #checkov:skip=CKV_GCP_49:Same condition and reason as CKV_GCP_41 (ADR-0029).
+  project = local.project_id
+  role    = "roles/iam.serviceAccountUser"
+  member  = google_service_account.provider.member
+
+  condition {
+    title       = "idp-app-accounts-only"
+    description = "actAs only on per-app runtime accounts, never on the provider's own (ADR-0029)."
+    expression  = "resource.name.startsWith(\"projects/-/serviceAccounts/idp-app-\")"
+  }
+}
+
+# Secret Manager supplies resource.name to IAM conditions, so the secret
+# lifecycle, its versions, and its IAM policy (the per-app accessor grant)
+# are scoped to the idp- prefix. Secret names use the project number.
+resource "google_project_iam_custom_role" "secrets" {
+  role_id     = "idpCrossplaneSecrets"
+  title       = "idp-platform Crossplane secrets"
+  description = "Secret Manager secrets, versions, and accessor grants for xdatabase-gcp and xwebservice-gcp (ADR-0029)."
+  permissions = [
+    "secretmanager.secrets.create",
+    "secretmanager.secrets.delete",
+    "secretmanager.secrets.get",
+    "secretmanager.secrets.update",
+    "secretmanager.secrets.getIamPolicy",
+    "secretmanager.secrets.setIamPolicy",
+    "secretmanager.versions.add",
+    "secretmanager.versions.access",
+    "secretmanager.versions.destroy",
+    "secretmanager.versions.disable",
+    "secretmanager.versions.enable",
+    "secretmanager.versions.get",
+  ]
+}
+
+resource "google_project_iam_member" "secrets" {
+  project = local.project_id
+  role    = google_project_iam_custom_role.secrets.id
+  member  = google_service_account.provider.member
+
+  condition {
+    title       = "idp-secret-prefix"
+    description = "Only secrets the platform names, and their versions (ADR-0029)."
+    expression  = "resource.name.startsWith(\"projects/${local.project_number}/secrets/idp-\")"
+  }
 }

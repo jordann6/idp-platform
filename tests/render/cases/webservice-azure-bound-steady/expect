@@ -1,0 +1,9 @@
+# ADR-0029: Azure reports the app Ready on generation 1, so Bound.
+xr field status.binding.state Bound
+xr field status.binding.credentialGeneration 1
+# ADR-0029 deletion order: the identity and its assignment outlive the app.
+resource usage-app-identity present
+resource usage-secret-reader present
+field usage-app-identity spec.of.kind UserAssignedIdentity
+field usage-secret-reader spec.of.kind RoleAssignment
+field usage-secret-reader spec.by.kind ContainerApp

@@ -6,3 +6,4 @@ metadata:
 data:
   azureSubscription:
     id: 00000000-0000-0000-0000-000000000000
+    keyVaultId: /subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-idp-platform-identity/providers/Microsoft.KeyVault/vaults/kv-idp-00000000

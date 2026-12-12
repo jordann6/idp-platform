@@ -11,6 +11,8 @@ data "terraform_remote_state" "issuer" {
 }
 
 locals {
+  app_roles   = "arn:aws:iam::${data.aws_caller_identity.current.account_id}:role${var.app_role_path}*"
+  app_secrets = "arn:aws:secretsmanager:${var.region}:${data.aws_caller_identity.current.account_id}:secret:${var.secret_name_prefix}*"
   issuer_url  = data.terraform_remote_state.issuer.outputs.issuer_url
   issuer_host = trimprefix(local.issuer_url, "https://")
   subjects    = [for sa in var.provider_service_accounts : "system:serviceaccount:${var.crossplane_namespace}:${sa}"]
@@ -51,8 +53,9 @@ data "aws_iam_policy_document" "trust" {
 
 # Ceiling on anything the provider role can ever be granted, whatever later
 # phases attach. The allowed services are the paved-road menu; adding a new
-# infra type means widening this list in a reviewed diff. IAM, Organizations,
-# and account APIs are never in the menu, and nothing runs outside the region.
+# infra type means widening this list in a reviewed diff. IAM enters only for
+# the per-app role path (ADR-0029), Organizations and account APIs never do,
+# and nothing runs outside the region.
 #trivy:ignore:AWS-0345
 data "aws_iam_policy_document" "boundary" {
   #checkov:skip=CKV_AWS_111:Permissions boundary, a ceiling that grants nothing; identity policies scope resources.
@@ -70,6 +73,43 @@ data "aws_iam_policy_document" "boundary" {
       "elasticloadbalancing:*",
       "logs:*",
       "cloudwatch:*",
+      "secretsmanager:*",
+    ]
+    resources = ["*"]
+  }
+
+  # ADR-0029 decision 1: IAM enters the ceiling for one path only. A role
+  # under /idp-apps/ is a web service's own execution role, and the identity
+  # policy below lets the provider create one only with the app boundary.
+  statement {
+    sid = "AppRolesOnly"
+    actions = [
+      "iam:CreateRole",
+      "iam:DeleteRole",
+      "iam:GetRole",
+      "iam:TagRole",
+      "iam:UntagRole",
+      "iam:UpdateAssumeRolePolicy",
+      "iam:PutRolePolicy",
+      "iam:DeleteRolePolicy",
+      "iam:GetRolePolicy",
+      "iam:ListRolePolicies",
+      "iam:ListAttachedRolePolicies",
+      "iam:ListInstanceProfilesForRole",
+      "iam:PassRole",
+    ]
+    resources = [local.app_roles]
+  }
+
+  statement {
+    sid    = "KeepBoundaries"
+    effect = "Deny"
+    actions = [
+      "iam:DeleteRolePermissionsBoundary",
+      "iam:PutRolePermissionsBoundary",
+      "iam:CreatePolicyVersion",
+      "iam:SetDefaultPolicyVersion",
+      "iam:AttachRolePolicy",
     ]
     resources = ["*"]
   }
@@ -476,4 +516,170 @@ resource "aws_iam_policy" "phase4" {
 resource "aws_iam_role_policy_attachment" "phase4" {
   role       = aws_iam_role.provider.name
   policy_arn = aws_iam_policy.phase4.arn
+}
+
+# ADR-0029 decision 1. The ceiling for every per-app role: pull its image
+# through the ECR pull-through cache, write its logs, and read platform
+# secrets. The Composition gives each role an inline policy naming its own
+# secret only; this boundary is what holds if that policy is ever wrong.
+# The provider can attach this boundary but cannot edit it (KeepBoundaries).
+#trivy:ignore:AWS-0345
+data "aws_iam_policy_document" "app_boundary" {
+  #checkov:skip=CKV_AWS_111:Permissions boundary, a ceiling that grants nothing; each role's inline policy scopes resources.
+  #checkov:skip=CKV_AWS_356:Permissions boundary, a ceiling that grants nothing; each role's inline policy scopes resources.
+  #checkov:skip=CKV_AWS_109:Permissions boundary, a ceiling that grants nothing; each role's inline policy scopes resources.
+  statement {
+    sid = "PullAndLog"
+    actions = [
+      "ecr:GetAuthorizationToken",
+      "ecr:BatchGetImage",
+      "ecr:GetDownloadUrlForLayer",
+      "ecr:BatchCheckLayerAvailability",
+      "ecr:BatchImportUpstreamImage",
+      "ecr:CreateRepository",
+      "logs:CreateLogStream",
+      "logs:PutLogEvents",
+    ]
+    resources = ["*"]
+  }
+
+  statement {
+    sid       = "ReadPlatformSecrets"
+    actions   = ["secretsmanager:GetSecretValue"]
+    resources = [local.app_secrets]
+  }
+}
+
+resource "aws_iam_policy" "app_boundary" {
+  name        = "idp-app-boundary"
+  description = "Permissions boundary for per-app ECS execution roles the idp-platform Crossplane AWS provider creates."
+  policy      = data.aws_iam_policy_document.app_boundary.json
+}
+
+# Phase 3 (ADR-0029): per-app execution roles and the Secrets Manager secrets
+# the Database Compositions write. A role can be created, or given an inline
+# policy, only with the app boundary on it. Secrets are created only under
+# the platform prefix and with the Project tag.
+data "aws_iam_policy_document" "phase3" {
+  statement {
+    sid       = "CreateBoundedAppRoles"
+    actions   = ["iam:CreateRole", "iam:PutRolePolicy", "iam:TagRole"]
+    resources = [local.app_roles]
+
+    condition {
+      test     = "StringEquals"
+      variable = "iam:PermissionsBoundary"
+      values   = [aws_iam_policy.app_boundary.arn]
+    }
+  }
+
+  statement {
+    sid = "ManageAppRoles"
+    actions = [
+      "iam:DeleteRole",
+      "iam:GetRole",
+      "iam:UntagRole",
+      "iam:UpdateAssumeRolePolicy",
+      "iam:DeleteRolePolicy",
+      "iam:GetRolePolicy",
+      "iam:ListRolePolicies",
+      "iam:ListAttachedRolePolicies",
+      "iam:ListInstanceProfilesForRole",
+    ]
+    resources = [local.app_roles]
+  }
+
+  statement {
+    sid       = "PassAppRolesToEcsTasks"
+    actions   = ["iam:PassRole"]
+    resources = [local.app_roles]
+
+    condition {
+      test     = "StringEquals"
+      variable = "iam:PassedToService"
+      values   = ["ecs-tasks.amazonaws.com"]
+    }
+  }
+
+  statement {
+    sid       = "CreateTaggedPlatformSecrets"
+    actions   = ["secretsmanager:CreateSecret", "secretsmanager:TagResource"]
+    resources = [local.app_secrets]
+
+    condition {
+      test     = "StringEquals"
+      variable = "aws:RequestTag/Project"
+      values   = ["idp-platform"]
+    }
+  }
+
+  # GetSecretValue is here because the provider reads a secret version back
+  # to observe it. The value it reads is one it wrote.
+  statement {
+    sid = "ManagePlatformSecrets"
+    actions = [
+      "secretsmanager:DescribeSecret",
+      "secretsmanager:GetSecretValue",
+      "secretsmanager:PutSecretValue",
+      "secretsmanager:UpdateSecret",
+      "secretsmanager:UpdateSecretVersionStage",
+      "secretsmanager:DeleteSecret",
+      "secretsmanager:GetResourcePolicy",
+    ]
+    resources = [local.app_secrets]
+  }
+
+  # Tag changes on a secret the platform already owns, as for RDS
+  # (ADR-0017): an Owner or Environment edit, or the provider's crossplane-name
+  # tag when a retained secret is re-adopted by a new MR after a control plane
+  # rebuild. TagResource then carries only the changed tags, so the create-time
+  # RequestTag/Project condition above cannot match it. The Project tag can be
+  # neither changed to another value nor removed, so the role cannot release a
+  # secret from its own scope.
+  statement {
+    sid       = "RetagPlatformSecrets"
+    actions   = ["secretsmanager:TagResource"]
+    resources = [local.app_secrets]
+
+    condition {
+      test     = "StringEquals"
+      variable = "aws:ResourceTag/Project"
+      values   = ["idp-platform"]
+    }
+
+    condition {
+      test     = "StringEqualsIfExists"
+      variable = "aws:RequestTag/Project"
+      values   = ["idp-platform"]
+    }
+  }
+
+  statement {
+    sid       = "UntagPlatformSecrets"
+    actions   = ["secretsmanager:UntagResource"]
+    resources = [local.app_secrets]
+
+    condition {
+      test     = "StringEquals"
+      variable = "aws:ResourceTag/Project"
+      values   = ["idp-platform"]
+    }
+
+    condition {
+      test     = "ForAllValues:StringNotEquals"
+      variable = "aws:TagKeys"
+      values   = ["Project"]
+    }
+  }
+}
+
+resource "aws_iam_policy" "phase3" {
+  name        = "idp-crossplane-provider-aws-phase3"
+  description = "Phase 3 per-app execution roles and platform secrets for the idp-platform Crossplane AWS provider."
+  policy      = data.aws_iam_policy_document.phase3.json
+}
+
+resource "aws_iam_role_policy_attachment" "phase3" {
+  role       = aws_iam_role.provider.name
+  policy_arn = aws_iam_policy.phase3.arn
 }

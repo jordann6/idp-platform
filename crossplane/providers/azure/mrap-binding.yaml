@@ -1,0 +1,11 @@
+# Activation for crossplane/providers/azure/binding.yaml, applied and
+# removed with it (ADR-0029).
+apiVersion: apiextensions.crossplane.io/v1alpha1
+kind: ManagedResourceActivationPolicy
+metadata:
+  name: azure-binding
+spec:
+  activate:
+    - secrets.keyvault.azure.m.upbound.io
+    - userassignedidentities.managedidentity.azure.m.upbound.io
+    - roleassignments.authorization.azure.m.upbound.io

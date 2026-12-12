@@ -24,7 +24,7 @@ variable "crossplane_namespace" {
 variable "provider_service_accounts" {
   description = "Fixed provider service account names set by DeploymentRuntimeConfig (ADR-0011). Only the sub-providers that call GCP APIs are listed; the family provider makes no cloud calls."
   type        = list(string)
-  default     = ["provider-gcp-storage", "provider-gcp-sql", "provider-gcp-cloudrun"]
+  default     = ["provider-gcp-storage", "provider-gcp-sql", "provider-gcp-cloudrun", "provider-gcp-secretmanager", "provider-gcp-cloudplatform"]
 }
 
 variable "token_audience" {

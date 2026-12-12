@@ -1,10 +1,13 @@
 name: CI
 
-# Written by the idp-platform service template (ADR-0024). Pull requests and
-# pushes to main run the platform guardrails. A push to main then publishes a
-# linux/amd64 and linux/arm64 image to ECR Public through GitHub OIDC, with no
-# stored credential, and writes the digest to the job summary. Deploying it is
-# the deploy template in the portal, a reviewed pull request on idp-platform.
+# Written by the idp-platform service template (ADR-0024, ADR-0029). Pull
+# requests and pushes to main run the platform guardrails and the app's tests
+# against PostgreSQL 17. A push to main then publishes a linux/amd64 and
+# linux/arm64 image to ECR Public through GitHub OIDC, with no stored
+# credential, gates that exact digest, and only then signs it and attests its
+# SBOM with cosign keyless signing. Deploying it is the deploy template in the
+# portal, a reviewed pull request on idp-platform, and admission refuses any
+# image this workflow on main did not sign (ADR-0025).
 #
 # Pull requests always run, because the two guardrails checks are required by
 # branch protection and a skipped workflow would leave a docs-only pull
@@ -32,13 +35,68 @@ jobs:
       group: guardrails-${{ github.ref }}
       cancel-in-progress: true
 
+  # Tests against the PostgreSQL major version every Database runs (17), then
+  # the migration step: every migration applied to a fresh database, and a
+  # second run that must find nothing to do.
+  test:
+    name: Test and migrate (PostgreSQL 17)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17-alpine@sha256:69bacad2d537e24ac7f3e54cf875c3f0c2e8a985a40db3f63d27ab777748cd67
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s
+          --health-timeout 2s
+          --health-retries 30
+    env:
+      DB_HOST: localhost
+      DB_PORT: "5432"
+      DB_USER: postgres
+      DB_NAME: postgres
+      DOTNET_NOLOGO: "true"
+      DOTNET_CLI_TELEMETRY_OPTOUT: "true"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      - name: Restore (locked)
+        run: dotnet restore tests/App.Tests --locked-mode
+
+      - name: Test
+        run: dotnet test --project tests/App.Tests -c Release --no-restore
+
+      - name: Migration step
+        env:
+          DB_NAME: migrate_check
+          DB_SSLMODE: disable
+        run: |
+          psql -h localhost -U postgres -c "CREATE DATABASE migrate_check"
+          dotnet run --project src/App -c Release --no-restore -- migrate
+          second=$(dotnet run --project src/App -c Release --no-restore --no-build -- migrate)
+          echo "$second"
+          test "$second" = "schema is current"
+          psql -h localhost -U postgres -d migrate_check -c "SELECT version, applied_at FROM schema_migrations ORDER BY version"
+
   publish:
-    needs: guardrails
+    needs: [guardrails, test]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
       contents: read
+      # One token for AWS (the publish role) and one for Fulcio (the signing
+      # certificate names this workflow on main, which admission checks).
       id-token: write
     # Never cancelled, so a push to main is never half published.
     concurrency:
@@ -72,11 +130,12 @@ jobs:
         with:
           registry-type: public
 
-      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
-
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
-      # Provenance off, so the index holds exactly the two platform images.
+      # The build stage runs on the runner's own platform and the runtime
+      # stage only copies files, so no QEMU. Provenance and buildx's own SBOM
+      # off, so the index holds exactly the two platform images; the SBOM is
+      # a cosign attestation below.
       - id: build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
@@ -84,8 +143,74 @@ jobs:
           platforms: linux/amd64,linux/arm64
           push: true
           provenance: false
+          sbom: false
           tags: ${{ steps.repo.outputs.uri }}:${{ github.sha }}
-          labels: org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+
+      # The pushed digest must start, migrate, report ready, and write and
+      # read a row. If it does not, it is never signed, and admission
+      # refuses an unsigned image, so it can never be deployed.
+      - name: Release gate
+        env:
+          IMAGE: ${{ steps.repo.outputs.uri }}@${{ steps.build.outputs.digest }}
+        run: scripts/release-gate.sh "$IMAGE"
+
+      # cosign v2.6 writes the signature and attestation in the tag scheme
+      # (sha256-<digest>.sig and .att) logged to Rekor v1, the form ADR-0025
+      # proved on ECR Public with Kyverno 1.19.1. cosign v3.1 signs only in
+      # the new bundle format as OCI referrers, not yet proven there.
+      - name: Install Syft and cosign (pinned, checksums verified)
+        run: |
+          set -euo pipefail
+          curl -sSfL -o "$RUNNER_TEMP/syft.tgz" https://github.com/anchore/syft/releases/download/v1.54.1/syft_1.54.1_linux_amd64.tar.gz
+          echo "c069905b391cc4c20a5ba65ad5c10be2a7ba074f8ea6ad203e24d14e303dad47  $RUNNER_TEMP/syft.tgz" | sha256sum --check --strict
+          sudo tar -xzf "$RUNNER_TEMP/syft.tgz" -C /usr/local/bin syft
+          curl -sSfL -o "$RUNNER_TEMP/cosign" https://github.com/sigstore/cosign/releases/download/v2.6.6/cosign-linux-amd64
+          echo "5fa3aa8eb78b8bdb29f129ee080a7581b411fa2240e270174f8b0ce18ef78905  $RUNNER_TEMP/cosign" | sha256sum --check --strict
+          sudo install -m 0755 "$RUNNER_TEMP/cosign" /usr/local/bin/cosign
+          cosign version
+
+      - name: SBOM (CycloneDX)
+        env:
+          IMAGE: ${{ steps.repo.outputs.uri }}@${{ steps.build.outputs.digest }}
+        run: syft scan "registry:$IMAGE" --platform linux/amd64 --output cyclonedx-json=sbom.cdx.json
+
+      # Keyless: the certificate's subject is this workflow on main, the
+      # identity the platform's admission policy requires (ADR-0025). The
+      # index digest is signed, the reference a claim names.
+      - name: Sign and attest
+        env:
+          IMAGE: ${{ steps.repo.outputs.uri }}@${{ steps.build.outputs.digest }}
+        run: |
+          cosign sign --yes --new-bundle-format=false --use-signing-config=false "$IMAGE"
+          cosign attest --yes --new-bundle-format=false --use-signing-config=false \
+            --type cyclonedx --predicate sbom.cdx.json "$IMAGE"
+
+      # The same identity check admission makes, so a digest this job reports
+      # is one the platform will admit. ECR Public can take a few seconds to
+      # list a tag it has just accepted. The first run of
+      # platform.reference-app got "no signatures found" one second after
+      # pushing the .sig tag, and the same command passed a minute later.
+      # So verification is retried for up to two minutes; a digest that is
+      # really unsigned still fails, only later.
+      - name: Verify as admission will
+        env:
+          IMAGE: ${{ steps.repo.outputs.uri }}@${{ steps.build.outputs.digest }}
+          ISSUER: https://token.actions.githubusercontent.com
+          SIGNER: '^https://github\.com/idp-platform-apps/[a-z0-9-]+\.[a-z0-9-]+/\.github/workflows/ci\.yml@refs/heads/main$'
+        run: |
+          for attempt in 1 2 3 4 5 6 7 8; do
+            if cosign verify --certificate-oidc-issuer "$ISSUER" --certificate-identity-regexp "$SIGNER" "$IMAGE" > /dev/null \
+              && cosign verify-attestation --type cyclonedx --certificate-oidc-issuer "$ISSUER" --certificate-identity-regexp "$SIGNER" "$IMAGE" > /dev/null; then
+              echo "signature and SBOM attestation verify for $IMAGE (attempt $attempt)"
+              exit 0
+            fi
+            sleep 15
+          done
+          echo "signature or SBOM attestation still not verifiable for $IMAGE"
+          exit 1
 
       - name: Job summary
         env:
@@ -93,9 +218,11 @@ jobs:
           DIGEST: ${{ steps.build.outputs.digest }}
         run: |
           {
-            echo "### Published"
+            echo "### Published, gated, signed"
             echo
             echo "Digest for the deploy template: \`$DIGEST\`"
             echo
             echo "Image: \`$URI@$DIGEST\`"
+            echo
+            echo "Signed and SBOM-attested by this workflow on main; admission verifies both."
           } >> "$GITHUB_STEP_SUMMARY"

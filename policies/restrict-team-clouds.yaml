@@ -1,0 +1,60 @@
+# ADR-0012 binding, B6 in ADR-0026. A team namespace may only create claims
+# for the clouds it is allowed. The template already writes the cloud label
+# from the team's Group, but a claim written by hand into a team folder would
+# be honored without this. The allowed clouds are a constant rather than a
+# namespace label or catalog lookup, for the reason ADR-0022 gives: the
+# Kyverno CLI cannot mock that lookup in CI, and a constant fails closed.
+# scripts/check-team-clouds.sh keeps it equal to the default-cloud annotation
+# on each Group in backstage/catalog/groups.yaml, so giving a team a cloud is
+# a reviewed change to both. A namespace missing here is refused, as is a
+# claim with no cloud label (it would match any cloud's Composition).
+apiVersion: policies.kyverno.io/v1beta1
+kind: ValidatingPolicy
+metadata:
+  name: restrict-team-clouds
+  annotations:
+    policies.kyverno.io/title: Claims only for the team's allowed clouds
+    platform.jordandesigns.io/control: "SOC2 CC6.1 (logical access by role); data residency by team"
+spec:
+  validationActions: [Deny]
+  evaluation:
+    background:
+      enabled: true
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["platform.jordandesigns.io"]
+        apiVersions: ["v1alpha1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["databases", "webservices"]
+  # An update to an object that is already being deleted only removes
+  # finalizers (Crossplane, or the garbage collector finishing a foreground
+  # deletion that Argo started). Enforcing on it would make a deleted resource
+  # undeletable; this was found live when the evidence claim stuck in
+  # foregroundDeletion (ADR-0023).
+  matchConditions:
+    - name: not-being-deleted
+      expression: "!has(object.metadata.deletionTimestamp)"
+  variables:
+    # team-clouds:begin (read by scripts/check-team-clouds.sh)
+    - name: allowed
+      expression: >-
+        {
+          'team-demo': ['aws'],
+          'team-data': ['gcp'],
+          'team-ops': ['azure']
+        }
+    # team-clouds:end
+    - name: namespace
+      expression: "has(object.metadata.namespace) ? object.metadata.namespace : ''"
+    - name: cloud
+      expression: >-
+        has(object.spec.crossplane) && has(object.spec.crossplane.compositionSelector) && has(object.spec.crossplane.compositionSelector.matchLabels)
+        && 'platform.jordandesigns.io/cloud' in object.spec.crossplane.compositionSelector.matchLabels
+          ? object.spec.crossplane.compositionSelector.matchLabels['platform.jordandesigns.io/cloud'] : ''
+  validations:
+    - expression: "variables.namespace in variables.allowed"
+      messageExpression: "'namespace ' + variables.namespace + ' has no allowed clouds; add the team to restrict-team-clouds and its Group'"
+    - expression: "variables.cloud != ''"
+      message: "the claim must select a cloud with the platform.jordandesigns.io/cloud label under spec.crossplane.compositionSelector.matchLabels."
+    - expression: "!(variables.namespace in variables.allowed) || variables.cloud == '' || variables.cloud in variables.allowed[variables.namespace]"
+      messageExpression: "'team ' + variables.namespace + ' may create claims only for ' + variables.allowed[variables.namespace].join(', ') + ', not ' + variables.cloud"

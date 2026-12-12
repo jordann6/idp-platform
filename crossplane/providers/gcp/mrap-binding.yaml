@@ -1,0 +1,12 @@
+# Activation for crossplane/providers/gcp/binding.yaml, applied and
+# removed with it (ADR-0029).
+apiVersion: apiextensions.crossplane.io/v1alpha1
+kind: ManagedResourceActivationPolicy
+metadata:
+  name: gcp-binding
+spec:
+  activate:
+    - secrets.secretmanager.gcp.m.upbound.io
+    - secretversions.secretmanager.gcp.m.upbound.io
+    - secretiammembers.secretmanager.gcp.m.upbound.io
+    - serviceaccounts.cloudplatform.gcp.m.upbound.io

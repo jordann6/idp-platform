@@ -1,9 +1,12 @@
 # Service template for team-demo (aws): repository skeleton, claim on the
-# base image, and the Component with every claim value as an annotation.
+# reference app v1, bound to the orders Database that database-aws rendered
+# (ADR-0029), and the Component with every claim value as an annotation.
 template: service
 user: user:default/jordann6
+catalogFrom: database-aws
 parameters:
   name: web-a
   team: group:default/team-demo
   visibility: public
+  database: orders
   costCenter: cc-1001

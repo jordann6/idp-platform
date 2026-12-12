@@ -118,6 +118,9 @@ data "aws_iam_policy_document" "publish" {
 
   # Create on first publish, only under the organization prefix, only with
   # Project=idp-platform and a team-* Team tag, and with no other tag keys.
+  # The one non-team Team value is platform, for the platform's own
+  # reference app (idp-platform-apps/platform.reference-app), whose signed
+  # v1 digest every new service starts on (ADR-0029).
   # CreateRepository and TagResource are the only ECR Public actions that
   # accept request tag conditions.
   statement {
@@ -134,7 +137,7 @@ data "aws_iam_policy_document" "publish" {
     condition {
       test     = "StringLike"
       variable = "aws:RequestTag/Team"
-      values   = ["team-*"]
+      values   = ["team-*", "platform"]
     }
 
     condition {

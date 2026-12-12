@@ -50,7 +50,16 @@ spec:
               ref:
                 name: platform-gcp-project
 
-    - step: compose-webservice
+    # ADR-0029: resolve spec.databaseRef. The Database is requested by name in
+    # this XR's own namespace (function-go-templating v0.12 and later carry
+    # the namespace), and is checked again here, so a reference can never
+    # reach another team's Database whatever the lookup returns. A Database
+    # on another cloud, or one that does not exist once the lookup has run,
+    # stops the pipeline: Crossplane then keeps every composed resource as it
+    # was, so a bad reference can neither delete a running service nor start
+    # it without its credentials. The resolved values, none of them secret,
+    # go to later steps through the context.
+    - step: resolve-binding
       functionRef:
         name: function-go-templating
       input:
@@ -60,12 +69,90 @@ spec:
         inline:
           template: |
             {{- $xr := .observed.composite.resource }}
+            {{- $ref := dig "spec" "databaseRef" "name" "" $xr }}
+            {{- $binding := dict }}
+            {{- if $ref }}
+            {{- range $k, $_ := (default dict $xr.spec.env) }}
+            {{- if hasPrefix "DB_" $k }}{{ fail (printf "with databaseRef set, env names starting with DB_ are reserved for the Database binding, got %s (ADR-0029)" $k) }}{{ end }}
+            {{- end }}
+            ---
+            apiVersion: meta.gotemplating.fn.crossplane.io/v1alpha1
+            kind: ExtraResources
+            requirements:
+              database:
+                apiVersion: platform.jordandesigns.io/v1alpha1
+                kind: Database
+                matchName: {{ $ref }}
+                namespace: {{ $xr.metadata.namespace }}
+            {{- $fetched := dig "extraResources" "database" dict . }}
+            {{- if not (hasKey (default dict .extraResources) "database") }}
+            {{- $binding = dict "database" $ref "state" "Pending" "reason" "Looking up the Database." }}
+            {{- else }}
+            {{- $db := dict }}
+            {{- range (dig "items" list $fetched) }}
+            {{- if eq (dig "resource" "metadata" "namespace" "" .) $xr.metadata.namespace }}{{ $db = .resource }}{{ end }}
+            {{- end }}
+            {{- if not $db }}
+            {{- fail (printf "databaseRef: no Database %s in namespace %s (ADR-0029)" $ref $xr.metadata.namespace) }}
+            {{- end }}
+            {{- $dbCloud := dig "spec" "crossplane" "compositionSelector" "matchLabels" "platform.jordandesigns.io/cloud" "" $db }}
+            {{- if ne $dbCloud "gcp" }}
+            {{- fail (printf "databaseRef: Database %s is on %s, this WebService is on gcp (ADR-0029)" $ref (default "no cloud" $dbCloud)) }}
+            {{- end }}
+            {{- $endpoint := dig "status" "endpoint" "" $db }}
+            {{- $store := dig "status" "secretReference" "" $db }}
+            {{- $gen := dig "status" "credentialGeneration" 0 $db | int }}
+            {{- /* Cloud Run pins a version, so on GCP the stored version is part of being ready. */}}
+            {{- $version := dig "status" "secretVersion" "" $db }}
+            {{- if and $endpoint $store (gt $gen 0) (or $version (ne "gcp" "gcp")) }}
+            {{- $binding = dict "database" $ref "state" "Resolved" "host" $endpoint "port" (dig "status" "port" 5432 $db | int) "secretReference" $store "secretVersion" $version "credentialGeneration" $gen }}
+            {{- else if dig "observed" "resources" "service" "resource" "metadata" "name" "" . }}
+            {{- /* A running service is never recomposed without its credentials: hold everything as it is until the Database reports them again, for example while a rotation writes its new version. */}}
+            {{- fail (printf "databaseRef: Database %s has no endpoint or stored password right now; the running service is held as it is until it does (ADR-0029)" $ref) }}
+            {{- else }}
+            {{- $binding = dict "database" $ref "state" "Pending" "reason" (printf "Database %s has no endpoint or stored password yet." $ref) }}
+            {{- end }}
+            {{- end }}
+            {{- end }}
+            ---
+            apiVersion: meta.gotemplating.fn.crossplane.io/v1alpha1
+            kind: Context
+            data:
+              platform.jordandesigns.io/binding: {{ toJson $binding }}
+
+    - step: compose-webservice
+      functionRef:
+        name: function-go-templating
+      input:
+        apiVersion: gotemplating.fn.crossplane.io/v1beta1
+        kind: GoTemplate
+        source: Inline
+        inline:
+          template: | # checkov:skip=CKV_SECRET_6:Template text naming a secret by its ID, no value (ADR-0029).
+            {{- $xr := .observed.composite.resource }}
             {{- $env := index .context "apiextensions.crossplane.io/environment" }}
             {{- $gcp := $env.gcp }}
             {{- $project := $env.gcpProject.id }}
             {{- $ns := $xr.metadata.namespace }}
             {{- $name := $xr.metadata.name }}
             {{- $spec := $xr.spec }}
+            {{- /*
+              ADR-0029: a bound service runs as its own account, idp-app-<hash>,
+              which may read its Database's secret only. Cloud Run reads the
+              pinned version when an instance starts; a rotation changes the
+              version, so the template changes and Cloud Run rolls a revision.
+              Instances reach the private Cloud SQL address through Direct VPC
+              egress on the platform subnet, private ranges only.
+            */}}
+            {{- $bind := default dict (index .context "platform.jordandesigns.io/binding") }}
+            {{- $wantsDb := dig "databaseRef" "name" "" $spec }}
+            {{- $bound := and (eq (dig "state" "" $bind) "Resolved") (dig "secretVersion" "" $bind) }}
+            {{- $appAccount := printf "idp-app-%s" (printf "%s/%s" $xr.metadata.namespace $xr.metadata.name | sha256sum | trunc 12) }}
+            {{- $appEmail := printf "%s@%s.iam.gserviceaccount.com" $appAccount $project }}
+            {{- $grantReady := false }}
+            {{- range (dig "observed" "resources" "secret-reader" "resource" "status" "conditions" list $) }}
+            {{- if and (eq .type "Ready") (eq .status "True") }}{{ $grantReady = true }}{{ end }}
+            {{- end }}
             {{- /*
               Cloud Run service names stay under 50 characters. idp-<ns>-<name>
               is kept whole when it fits, otherwise truncated to 40 plus an 8
@@ -90,6 +177,44 @@ spec:
             {{- $public := eq $spec.visibility "public" }}
             {{- $cpu := dict "small" "1" "medium" "1" "large" "2" }}
             {{- $mem := dict "small" "512Mi" "medium" "1Gi" "large" "2Gi" }}
+            {{- if $bound }}
+            ---
+            apiVersion: cloudplatform.gcp.m.upbound.io/v1beta1
+            kind: ServiceAccount
+            metadata:
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: app-account
+                crossplane.io/external-name: {{ $appAccount }}
+              labels:
+                platform.jordandesigns.io/component: app-account
+            spec:
+              providerConfigRef:
+                kind: ClusterProviderConfig
+                name: gcp
+              forProvider:
+                project: {{ $project }}
+                displayName: {{ printf "WebService %s/%s" $xr.metadata.namespace $xr.metadata.name | quote }}
+                description: Runtime identity of one bound WebService, reads its Database's secret only (ADR-0029).
+            ---
+            apiVersion: secretmanager.gcp.m.upbound.io/v1beta1
+            kind: SecretIAMMember
+            metadata:
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: secret-reader
+              labels:
+                platform.jordandesigns.io/component: secret-reader
+            spec:
+              providerConfigRef:
+                kind: ClusterProviderConfig
+                name: gcp
+              forProvider:
+                project: {{ $project }}
+                secretId: {{ printf "projects/%s/secrets/%s" $project $bind.secretReference }}
+                role: roles/secretmanager.secretAccessor
+                member: {{ printf "serviceAccount:%s" $appEmail }}
+            {{- end }}
+            {{- /* A service that asks for a Database is never started without it, and a bound one waits for its read grant (ADR-0029). The resolve step holds a running one as it is. */}}
+            {{- if and (not (and $wantsDb (not $bound))) (or (not $bound) $grantReady) }}
             ---
             apiVersion: cloudrun.gcp.m.upbound.io/v1beta1
             kind: V2Service
@@ -125,7 +250,15 @@ spec:
                 template:
                   # The role-less runtime identity from bootstrap/gcp/web, never
                   # the default compute service account.
-                  serviceAccount: {{ printf "%s@%s.iam.gserviceaccount.com" $gcp.webRuntimeServiceAccountId $project }}
+                  # Bound, the service's own account (ADR-0029).
+                  serviceAccount: {{ ternary $appEmail (printf "%s@%s.iam.gserviceaccount.com" $gcp.webRuntimeServiceAccountId $project) (not (not $bound)) }}
+                  {{- if $bound }}
+                  vpcAccess:
+                    egress: PRIVATE_RANGES_ONLY
+                    networkInterfaces:
+                      - network: {{ $gcp.networkName }}
+                        subnetwork: {{ $gcp.subnetName }}
+                  {{- end }}
                   maxInstanceRequestConcurrency: 80
                   # Scales to zero between requests; maxInstances is the
                   # ceiling (ADR-0022).
@@ -139,11 +272,30 @@ spec:
                       # provider models ports as an object, not a list.
                       ports:
                         containerPort: {{ $spec.port }}
-                      {{- with $spec.env }}
+                      {{- if or $spec.env $bound }}
                       env:
-                        {{- range $k, $v := . }}
+                        {{- range $k, $v := (default dict $spec.env) }}
                         - name: {{ $k }}
                           value: {{ $v | quote }}
+                        {{- end }}
+                        {{- if $bound }}
+                        - name: DB_HOST
+                          value: {{ $bind.host | quote }}
+                        - name: DB_PORT
+                          value: {{ $bind.port | toString | quote }}
+                        - name: DB_NAME
+                          value: app
+                        - name: DB_USER
+                          value: app_admin
+                        - name: DB_SSLMODE
+                          value: require
+                        - name: DB_CREDENTIAL_GENERATION
+                          value: {{ $bind.credentialGeneration | toString | quote }}
+                        - name: DB_PASSWORD
+                          valueSource:
+                            secretKeyRef:
+                              secret: {{ $bind.secretReference }}
+                              version: {{ $bind.secretVersion | quote }}
                         {{- end }}
                       {{- end }}
                       # T-shirt sizes to Cloud Run CPU and memory. Only this
@@ -159,6 +311,7 @@ spec:
                           port: {{ $spec.port }}
                         periodSeconds: 5
                         failureThreshold: 12
+            {{- end }}
             ---
             {{- $uri := dig "observed" "resources" "service" "resource" "status" "atProvider" "uri" "" $ }}
             apiVersion: {{ $xr.apiVersion }}
@@ -167,6 +320,72 @@ spec:
               {{- if $uri }}
               url: {{ $uri }}
               {{- end }}
+              {{- if $wantsDb }}
+              {{- /* Bound once the ready revision is the one that carries this generation. */}}
+              {{- $svc := dig "observed" "resources" "service" "resource" dict $ }}
+              {{- $runningGen := "" }}
+              {{- range (dig "status" "atProvider" "template" "containers" list $svc) }}{{ range (default list .env) }}{{ if eq .name "DB_CREDENTIAL_GENERATION" }}{{ $runningGen = .value }}{{ end }}{{ end }}{{ end }}
+              {{- $current := and (dig "status" "atProvider" "latestReadyRevision" "" $svc) (eq (dig "status" "atProvider" "latestReadyRevision" "" $svc) (dig "status" "atProvider" "latestCreatedRevision" "" $svc)) }}
+              binding:
+                database: {{ $wantsDb }}
+                {{- if and $bound $current (eq $runningGen (toString (dig "credentialGeneration" 0 $bind))) }}
+                state: Bound
+                credentialGeneration: {{ $bind.credentialGeneration }}
+                {{- else }}
+                state: Pending
+                reason: {{ ternary (printf "Rolling out credential generation %v." (dig "credentialGeneration" 0 $bind)) (dig "reason" "Waiting for the binding." $bind) (not (not $bound)) | quote }}
+                {{- end }}
+              {{- end }}
+
+    # ADR-0029 deletion order. The app identity and its read grant must
+    # outlive the runtime that uses them: when the XR is deleted every composed
+    # resource is deleted at once, and instances still serving read the password as the account.
+    # Each Usage needs both sides observed, and the identity or grant still
+    # desired, so an unbind (databaseRef removed) is not held forever by a
+    # service that stays. replayDeletion retries the held delete (ADR-0020).
+    - step: compose-binding-usages
+      functionRef:
+        name: function-go-templating
+      input:
+        apiVersion: gotemplating.fn.crossplane.io/v1beta1
+        kind: GoTemplate
+        source: Inline
+        inline:
+          template: |
+            {{- $ofs := list }}
+            {{- $ofs = append $ofs (list "app-account" "cloudplatform.gcp.m.upbound.io/v1beta1" "ServiceAccount") }}
+            {{- $ofs = append $ofs (list "secret-reader" "secretmanager.gcp.m.upbound.io/v1beta1" "SecretIAMMember") }}
+            {{- if dig "observed" "resources" "service" "resource" "metadata" "name" "" . }}
+            {{- range $of := $ofs }}
+            {{- $name := index $of 0 }}
+            {{- if and (dig "observed" "resources" $name "resource" "metadata" "name" "" $) (dig "desired" "resources" $name "resource" "kind" "" $) }}
+            ---
+            apiVersion: protection.crossplane.io/v1beta1
+            kind: Usage
+            metadata:
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: {{ printf "usage-%s" $name }}
+                gotemplating.fn.crossplane.io/ready: "True"
+            spec:
+              replayDeletion: true
+              reason: {{ printf "The %s must outlive the service that runs as it (ADR-0029)." $name | quote }}
+              of:
+                apiVersion: {{ index $of 1 }}
+                kind: {{ index $of 2 }}
+                resourceSelector:
+                  matchControllerRef: true
+                  matchLabels:
+                    platform.jordandesigns.io/component: {{ $name }}
+              by:
+                apiVersion: cloudrun.gcp.m.upbound.io/v1beta1
+                kind: V2Service
+                resourceSelector:
+                  matchControllerRef: true
+                  matchLabels:
+                    platform.jordandesigns.io/component: service
+            {{- end }}
+            {{- end }}
+            {{- end }}
 
     - step: detect-ready
       functionRef:

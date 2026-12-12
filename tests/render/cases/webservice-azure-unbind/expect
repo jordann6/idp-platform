@@ -1,0 +1,8 @@
+# ADR-0029: databaseRef removed from a bound service. The identity and grant
+# are still observed but no longer desired, so neither keeps a deletion-order
+# Usage; one would hold them for as long as the service stays.
+resource app-identity absent
+resource secret-reader absent
+resource usage-app-identity absent
+resource usage-secret-reader absent
+xr field status.binding absent

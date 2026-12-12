@@ -1,0 +1,8 @@
+# ADR-0029: the Database stores generation 2. A new task definition carries
+# it, the Service keeps running generation 1 until that exists, and the
+# binding is Pending until AWS runs the new one.
+count TaskDefinition 1
+resource task-definition-b8bc18b07f absent
+field service spec.forProvider.taskDefinition arn:aws:ecs:us-east-1:ACCOUNT_ID:task-definition/idp-team-demo-web-a:2
+xr field status.binding.state Pending
+xr field status.binding.reason Rolling out credential generation 2.

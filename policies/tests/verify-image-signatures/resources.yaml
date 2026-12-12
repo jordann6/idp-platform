@@ -1,0 +1,79 @@
+# Real public images, pinned by digest. reference is the platform's
+# reference app v1, which the service template starts on, signed and
+# SBOM-attested keylessly by its own CI on main (ADR-0029); base is the
+# unsigned nginx the template used to start on, refused now that its
+# exemption is gone; unsigned is another nginx digest with no signature;
+# other-signer is Falco, signed keylessly by Falco's own workflow (ADR-0025).
+# Verifying them needs network.
+---
+apiVersion: platform.jordandesigns.io/v1alpha1
+kind: WebService
+metadata:
+  name: reference
+  namespace: team-data
+spec:
+  crossplane:
+    compositionSelector:
+      matchLabels:
+        platform.jordandesigns.io/cloud: gcp
+  image: public.ecr.aws/l1l7k5g9/idp-platform-apps/platform.reference-app@sha256:f4ec80e0c797bcd2448f9a845744a6754be6c14c553655648433ac2a6b31e59a
+  port: 8080
+  size: small
+  region: us-east
+  owner: jordann6
+  costCenter: cc-1001
+  environment: dev
+---
+apiVersion: platform.jordandesigns.io/v1alpha1
+kind: WebService
+metadata:
+  name: base
+  namespace: team-data
+spec:
+  crossplane:
+    compositionSelector:
+      matchLabels:
+        platform.jordandesigns.io/cloud: gcp
+  image: public.ecr.aws/nginx/nginx-unprivileged@sha256:59678856b05324b7f6371f26eb1520be7fcd8bdc8ab380fc4913db8503e5a842
+  port: 8080
+  size: small
+  region: us-east
+  owner: jordann6
+  costCenter: cc-1001
+  environment: dev
+---
+apiVersion: platform.jordandesigns.io/v1alpha1
+kind: WebService
+metadata:
+  name: unsigned
+  namespace: team-data
+spec:
+  crossplane:
+    compositionSelector:
+      matchLabels:
+        platform.jordandesigns.io/cloud: gcp
+  image: public.ecr.aws/nginx/nginx-unprivileged@sha256:0c79d56aee561a1d81c63f00eee5fb5fe29279560cdc55e91425133104c7fbe6
+  port: 8080
+  size: small
+  region: us-east
+  owner: jordann6
+  costCenter: cc-1001
+  environment: dev
+---
+apiVersion: platform.jordandesigns.io/v1alpha1
+kind: WebService
+metadata:
+  name: other-signer
+  namespace: team-data
+spec:
+  crossplane:
+    compositionSelector:
+      matchLabels:
+        platform.jordandesigns.io/cloud: gcp
+  image: public.ecr.aws/falcosecurity/falco@sha256:288c8dd795834ee660d7adfb7d66db525a24a0b78c1f125155f8e237677c030c
+  port: 8080
+  size: small
+  region: us-east
+  owner: jordann6
+  costCenter: cc-1001
+  environment: dev

@@ -1,0 +1,12 @@
+# Activation for crossplane/providers/aws/binding.yaml, applied and
+# removed with it (ADR-0029).
+apiVersion: apiextensions.crossplane.io/v1alpha1
+kind: ManagedResourceActivationPolicy
+metadata:
+  name: aws-binding
+spec:
+  activate:
+    - secrets.secretsmanager.aws.m.upbound.io
+    - secretversions.secretsmanager.aws.m.upbound.io
+    - roles.iam.aws.m.upbound.io
+    - rolepolicies.iam.aws.m.upbound.io

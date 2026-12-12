@@ -1,0 +1,54 @@
+apiVersion: secretmanager.gcp.m.upbound.io/v1beta1
+kind: SecretIAMMember
+metadata:
+  annotations:
+    crossplane.io/composition-resource-name: secret-reader
+  name: web-a-5d6e7f8a9b0c
+  namespace: team-data
+spec:
+  forProvider:
+    role: roles/secretmanager.secretAccessor
+status:
+  atProvider:
+    id: projects/idp-platform-test/secrets/idp-team-data-orders/roles/secretmanager.secretAccessor/serviceAccount:x
+  conditions:
+  - type: Ready
+    status: "True"
+    reason: Available
+    lastTransitionTime: "2024-01-01T00:00:00Z"
+  - type: Synced
+    status: "True"
+    reason: ReconcileSuccess
+    lastTransitionTime: "2024-01-01T00:00:00Z"
+---
+apiVersion: cloudrun.gcp.m.upbound.io/v1beta1
+kind: V2Service
+metadata:
+  annotations:
+    crossplane.io/composition-resource-name: service
+    crossplane.io/external-name: idp-team-data-web-a
+  name: web-a-1a2b3c4d5e6f
+  namespace: team-data
+spec:
+  forProvider:
+    location: us-east1
+status:
+  atProvider:
+    uri: https://idp-team-data-web-a-abcdefghij-ue.a.run.app
+    latestCreatedRevision: idp-team-data-web-a-00002-abc
+    latestReadyRevision: idp-team-data-web-a-00001-xyz
+    template:
+      containers:
+      - name: app
+        env:
+        - name: DB_CREDENTIAL_GENERATION
+          value: "2"
+  conditions:
+  - type: Ready
+    status: "True"
+    reason: Available
+    lastTransitionTime: "2024-01-01T00:00:00Z"
+  - type: Synced
+    status: "True"
+    reason: ReconcileSuccess
+    lastTransitionTime: "2024-01-01T00:00:00Z"

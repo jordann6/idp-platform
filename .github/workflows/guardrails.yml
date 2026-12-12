@@ -63,6 +63,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - run: scripts/check-claim-entities.sh
+      - run: scripts/check-team-clouds.sh
 
   # Phase 5 (PROJECT.md compliance): every admission policy has a test that
   # proves it denies a violating resource and admits a compliant one. One
@@ -82,6 +83,50 @@ jobs:
           kyverno version
       - name: Test every policy
         run: kyverno test policies/tests
+
+  # ADR-0025, ADR-0029: the image signature policy. kyverno test cannot load a
+  # CRD, which an ImageValidatingPolicy on a claim needs, and verification
+  # reaches public.ecr.aws, Rekor, and the Sigstore TUF root, so this has its
+  # own script and job. Not a required check while it depends on public
+  # services; a failure here is still read before merging.
+  image-policy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Install Kyverno CLI and crane (pinned, checksums verified)
+        run: |
+          set -euo pipefail
+          VERSION=1.19.1
+          FILE="kyverno-cli_v${VERSION}_linux_x86_64.tar.gz"
+          curl -sSLO "https://github.com/kyverno/kyverno/releases/download/v${VERSION}/${FILE}"
+          echo "b38228f367fc0fdc2b08f4c83ea50ac5f16c60ff8d62d76a66157c33c47b70ae  ${FILE}" | sha256sum -c -
+          sudo tar -xzf "${FILE}" -C /usr/local/bin kyverno
+          FILE=go-containerregistry_Linux_x86_64.tar.gz
+          curl -sSLO "https://github.com/google/go-containerregistry/releases/download/v0.22.1/${FILE}"
+          echo "0ab7a1d6932a213aed964ce97666c3077fe691c8606413674a8b3e0b9ec4cda0  ${FILE}" | sha256sum -c -
+          sudo tar -xzf "${FILE}" -C /usr/local/bin crane
+          kyverno version
+          crane version
+      - name: Check the image signature policy
+        run: scripts/check-image-policy.sh
+
+  # ADR-0029: the reference app the service template scaffolds, in all three
+  # releases (v1, v2, v2-broken): tests against PostgreSQL 17, each image
+  # through the scaffolded repository's own release gate, and the upgrade
+  # and rollback facts on a database holding v1 rows
+  # (scripts/check-reference-app.sh).
+  reference-app:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: backstage/templates/service/skeleton-repo/global.json
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Check every release
+        run: scripts/check-reference-app.sh
 
   # v2 Phase 1: offline checks for what the cluster would build. compositions
   # renders every case in tests/render/cases through its Composition with the

@@ -45,6 +45,12 @@ spec:
           type: string
           enum: [dev, staging, prod]
           default: dev
+        deletionPolicy:
+          title: When this database is deleted
+          description: Retain keeps the server and its secret in the cloud. Delete removes both with no final snapshot; use it for demos (ADR-0029).
+          type: string
+          enum: [Retain, Delete]
+          default: Retain
         costCenter:
           title: Cost center
           type: string
@@ -68,6 +74,7 @@ spec:
           cloud: ${{ steps.team.output.entity.metadata.annotations['platform.jordandesigns.io/default-cloud'] }}
           size: ${{ parameters.size }}
           environment: ${{ parameters.environment }}
+          deletionPolicy: ${{ parameters.deletionPolicy }}
           costCenter: ${{ parameters.costCenter }}
           owner: ${{ user.ref | parseEntityRef | pick('name') }}
 

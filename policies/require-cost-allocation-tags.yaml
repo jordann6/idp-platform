@@ -52,6 +52,20 @@ spec:
         apiVersions: ["v1beta1"]
         operations: ["CREATE", "UPDATE"]
         resources: ["containerapps"]
+      # ADR-0029: each Database's password secret bills per secret (AWS,
+      # GCP) or per operation (Azure).
+      - apiGroups: ["secretsmanager.aws.m.upbound.io"]
+        apiVersions: ["v1beta1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["secrets"]
+      - apiGroups: ["secretmanager.gcp.m.upbound.io"]
+        apiVersions: ["v1beta1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["secrets"]
+      - apiGroups: ["keyvault.azure.m.upbound.io"]
+        apiVersions: ["v1beta1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["secrets"]
   # An update to an object that is already being deleted only removes
   # finalizers (Crossplane, or the garbage collector finishing a foreground
   # deletion that Argo started). Enforcing on it would make a deleted resource
@@ -69,9 +83,9 @@ spec:
       expression: >-
         variables.group == 'sql.gcp.m.upbound.io'
           ? (has(variables.fp.settings) && has(variables.fp.settings.userLabels) && 'cost_center' in variables.fp.settings.userLabels ? variables.fp.settings.userLabels['cost_center'] : '')
-          : variables.group == 'cloudrun.gcp.m.upbound.io'
+          : variables.group == 'cloudrun.gcp.m.upbound.io' || variables.group == 'secretmanager.gcp.m.upbound.io'
             ? (has(variables.fp.labels) && 'cost-center' in variables.fp.labels ? variables.fp.labels['cost-center'] : '')
             : (has(variables.fp.tags) && 'CostCenter' in variables.fp.tags ? variables.fp.tags['CostCenter'] : '')
   validations:
     - expression: "variables.cost.matches('^cc-[0-9]{4}$')"
-      message: "Every billable resource must carry the claim's cost center (tags.CostCenter, Cloud Run labels cost-center, Cloud SQL settings.userLabels.cost_center)."
+      message: "Every billable resource must carry the claim's cost center (tags.CostCenter, Cloud Run and Secret Manager labels cost-center, Cloud SQL settings.userLabels.cost_center)."

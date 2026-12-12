@@ -30,6 +30,7 @@ locals {
   vpc_cidr            = data.terraform_remote_state.network.outputs.vpc_cidr
   private_subnet_ids  = data.terraform_remote_state.network.outputs.private_subnet_ids
   internet_gateway_id = data.terraform_remote_state.network.outputs.internet_gateway_id
+  postgres_sg_id      = data.terraform_remote_state.network.outputs.postgres_security_group_id
   azs                 = data.aws_subnet.private[*].availability_zone
   apps_domain         = "${var.apps_subdomain}.${var.parent_zone}"
   internal_domain     = "internal.${local.apps_domain}"
@@ -178,9 +179,12 @@ resource "aws_vpc_security_group_ingress_rule" "tasks_from_alb_internal" {
   referenced_security_group_id = aws_security_group.alb_internal[0].id
 }
 
+# The group descriptions above and below name only the ECR and logs
+# endpoints. A description change replaces a security group, so the rules
+# carry the current scope instead (ADR-0029).
 resource "aws_vpc_security_group_egress_rule" "tasks_to_endpoints" {
   security_group_id            = aws_security_group.tasks.id
-  description                  = "HTTPS to the ECR and logs interface endpoints"
+  description                  = "HTTPS to the ECR, logs, and Secrets Manager interface endpoints"
   ip_protocol                  = "tcp"
   from_port                    = 443
   to_port                      = 443
@@ -194,6 +198,18 @@ resource "aws_vpc_security_group_egress_rule" "tasks_to_s3" {
   from_port         = 443
   to_port           = 443
   prefix_list_id    = data.aws_prefix_list.s3.id
+}
+
+# ADR-0029: a web service bound to a Database reaches it on 5432. The target
+# is the shared Postgres group every RDS instance carries (ADR-0014), not the
+# VPC CIDR, so tasks reach databases and nothing else on that port.
+resource "aws_vpc_security_group_egress_rule" "tasks_to_postgres" {
+  security_group_id            = aws_security_group.tasks.id
+  description                  = "Postgres to the shared database security group"
+  ip_protocol                  = "tcp"
+  from_port                    = 5432
+  to_port                      = 5432
+  referenced_security_group_id = local.postgres_sg_id
 }
 
 resource "aws_security_group" "endpoints" {
@@ -216,11 +232,13 @@ resource "aws_vpc_security_group_ingress_rule" "endpoints_from_tasks" {
 }
 
 # Image pulls without NAT (ADR-0008): ECR API and registry, plus CloudWatch
-# Logs for the awslogs driver. Image layers come from S3 through the gateway
-# endpoint the network module already has. These bill hourly, so they live
-# here and are destroyed with the session, not in the network module.
+# Logs for the awslogs driver, plus Secrets Manager, which ECS reads with the
+# task's execution role when a container starts (ADR-0029). Image layers come
+# from S3 through the gateway endpoint the network module already has. These
+# bill hourly, so they live here and are destroyed with the session, not in
+# the network module.
 resource "aws_vpc_endpoint" "interface" {
-  for_each = toset(["ecr.api", "ecr.dkr", "logs"])
+  for_each = toset(["ecr.api", "ecr.dkr", "logs", "secretsmanager"])
 
   vpc_id              = local.vpc_id
   service_name        = "com.amazonaws.${var.region}.${each.key}"

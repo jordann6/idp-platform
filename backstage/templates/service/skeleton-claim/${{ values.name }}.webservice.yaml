@@ -22,3 +22,5 @@ spec:
   owner: ${{ values.owner }}
   costCenter: ${{ values.costCenter }}
   environment: ${{ values.environment }}
+  databaseRef:
+    name: ${{ values.database }}

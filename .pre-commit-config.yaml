@@ -17,7 +17,9 @@ repos:
     hooks:
       - id: check-merge-conflict
       - id: end-of-file-fixer
-        exclude: ^bootstrap/aws/oidc-issuer/discovery/
+        # dotnet writes packages.lock.json without a final newline and
+        # rewrites it on restore, so the fixer would fight every restore.
+        exclude: ^bootstrap/aws/oidc-issuer/discovery/|packages\.lock\.json$
       - id: trailing-whitespace
       - id: check-yaml
         args: [--allow-multiple-documents]
@@ -84,5 +86,13 @@ repos:
         name: Claims and catalog entities are paired
         language: script
         entry: scripts/check-claim-entities.sh
+        pass_filenames: false
+        always_run: true
+      # The team to cloud map in restrict-team-clouds matches each Group's
+      # default cloud (B6, ADR-0012).
+      - id: team-clouds-match
+        name: Team clouds match between catalog and admission
+        language: script
+        entry: scripts/check-team-clouds.sh
         pass_filenames: false
         always_run: true

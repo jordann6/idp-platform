@@ -1,0 +1,2 @@
+# ADR-0029: a Database on another cloud is refused.
+render fail Database orders is on aws, this WebService is on azure

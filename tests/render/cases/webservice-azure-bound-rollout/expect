@@ -1,0 +1,11 @@
+# ADR-0029: the grant is ready, so a running unbound app gains its identity,
+# the versionless Key Vault reference, and DB_PASSWORD from it.
+resource app present
+field app spec.forProvider.identity.identityIds.1 /subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-idp-platform-app-identities/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-idp-team-ops-web-a
+field app spec.forProvider.secret.0.keyVaultSecretId https://kv-idp-00000000.vault.azure.net/secrets/idp-team-ops-orders
+field app spec.forProvider.secret.0.nameSecretRef.key db-password
+field app spec.forProvider.template.container.0.env.6.name DB_PASSWORD
+field app spec.forProvider.template.container.0.env.6.secretName db-password
+field app spec.forProvider.template.container.0.env.6.value absent
+resource secret-names present
+xr field status.binding.state Pending

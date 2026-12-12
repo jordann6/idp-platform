@@ -6,8 +6,8 @@
 #   1. render.mjs itself fails on a form value the field would refuse, an
 #      expression that resolves to nothing, or template syntax left behind.
 #   2. Each case's claim and catalog entity pass scripts/check-claim-entities.sh
-#      on the rendered tree, including the eleven-value comparison for
-#      service and deploy entities (ADR-0024).
+#      on the rendered tree, including the twelve-value comparison for
+#      service and deploy entities (ADR-0024, ADR-0029).
 #   3. Every rendered claim validates against the XRDs, CEL rules included.
 #   4. Every rendered claim passes every admission policy as Argo CD would
 #      write it (ADR-0023).
@@ -72,9 +72,14 @@ if ! crossplane resource validate "$work/schemas" "$work/claims.yaml" \
 fi
 
 # One claim at a time: the service and deploy cases render the same claim
-# name, and kyverno's fake client refuses two objects with one name.
+# name, and kyverno's fake client refuses two objects with one name. Image
+# signature policies need the network and run in scripts/check-image-policy.sh.
+offline_policies=()
+for policy in policies/*.yaml; do
+  grep -q '^kind: ImageValidatingPolicy$' "$policy" || offline_policies+=("$policy")
+done
 for claim in "${claims[@]}"; do
-  if ! kyverno apply policies/*.yaml --resource "$claim" \
+  if ! kyverno apply "${offline_policies[@]}" --resource "$claim" \
     -u policies/tests/require-review-source/argocd/userinfo.yaml -t > "$work/kyverno.txt" 2>&1; then
     echo "FAIL ${claim#"$work"/cases/}: admission policies"
     grep -E 'Fail|Error' "$work/kyverno.txt" | sed 's/^/  /'
@@ -95,6 +100,31 @@ for dir in "$work"/cases/deploy-*/; do
     printf '%s\n' "$changed" | sed 's/^/  /'
     status=1
   fi
+done
+
+# A service case's first claim runs the platform's reference app v1 by
+# digest, on its readiness path, bound to a database (ADR-0029). The all-zero
+# placeholder used before that repository's first publish fails here.
+reference_image='public.ecr.aws/l1l7k5g9/idp-platform-apps/platform.reference-app@sha256:'
+placeholder=0000000000000000000000000000000000000000000000000000000000000000
+for dir in "$work"/cases/service-*/; do
+  [ -d "$dir" ] || continue
+  service=$(basename "$dir")
+  for claim in "$dir"/out/claims/*/*.yaml; do
+    image=$(sed -n 's/^  image: *//p' "$claim")
+    case "$image" in
+      "$reference_image"*) ;;
+      *) echo "FAIL $service: first image is '$image', not the reference app"; status=1 ;;
+    esac
+    if [ "${image#"$reference_image"}" = "$placeholder" ]; then
+      echo "FAIL $service: reference app digest is the placeholder"
+      status=1
+    fi
+    grep -qx '  healthPath: /healthz/ready' "$claim" \
+      || { echo "FAIL $service: healthPath is not /healthz/ready"; status=1; }
+    grep -q '^  databaseRef:$' "$claim" \
+      || { echo "FAIL $service: no databaseRef"; status=1; }
+  done
 done
 
 echo "${#claims[@]} claims from $cases cases"

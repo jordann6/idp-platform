@@ -5,3 +5,4 @@ parameters:
   name: orders
   team: group:default/team-data
   costCenter: cc-1001
+  deletionPolicy: Delete

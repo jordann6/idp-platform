@@ -30,7 +30,7 @@ variable "crossplane_namespace" {
 variable "provider_service_accounts" {
   description = "Fixed provider service account names set by DeploymentRuntimeConfig (ADR-0011). Each phase adds the sub-providers it installs."
   type        = list(string)
-  default     = ["provider-aws-s3", "provider-aws-rds", "provider-aws-ecs", "provider-aws-elbv2"]
+  default     = ["provider-aws-s3", "provider-aws-rds", "provider-aws-ecs", "provider-aws-elbv2", "provider-aws-secretsmanager", "provider-aws-iam"]
 }
 
 variable "web_cluster_name" {
@@ -79,4 +79,21 @@ variable "postgres_major_version" {
   description = "Postgres major version the paved road offers. Selects the default parameter and option groups CreateDBInstance authorizes against."
   type        = string
   default     = "17"
+}
+
+variable "app_role_path" {
+  description = "IAM path of the per-app ECS execution roles the xwebservice-aws Composition creates (ADR-0029). The provider may create roles only here."
+  type        = string
+  default     = "/idp-apps/"
+
+  validation {
+    condition     = can(regex("^/[a-z0-9-]+/$", var.app_role_path))
+    error_message = "One path segment, with leading and trailing slashes."
+  }
+}
+
+variable "secret_name_prefix" {
+  description = "Name prefix of the Secrets Manager secrets the xdatabase-aws Composition writes (ADR-0029)."
+  type        = string
+  default     = "idp/"
 }

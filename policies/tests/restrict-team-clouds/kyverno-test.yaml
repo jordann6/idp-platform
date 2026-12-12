@@ -1,0 +1,42 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: restrict-team-clouds
+policies:
+- ../../restrict-team-clouds.yaml
+resources:
+- resources.yaml
+results:
+- isValidatingPolicy: true
+  policy: restrict-team-clouds
+  kind: WebService
+  resources:
+  - demo-aws
+  - data-gcp
+  - ops-azure
+  result: pass
+- isValidatingPolicy: true
+  policy: restrict-team-clouds
+  kind: WebService
+  resources:
+  - demo-gcp
+  - data-azure
+  - ops-aws
+  - new-team
+  - no-label
+  result: fail
+- isValidatingPolicy: true
+  policy: restrict-team-clouds
+  kind: Database
+  resources:
+  - db-demo-aws
+  - db-data-gcp
+  - db-ops-azure
+  result: pass
+- isValidatingPolicy: true
+  policy: restrict-team-clouds
+  kind: Database
+  resources:
+  - db-demo-azure
+  - db-ops-gcp
+  result: fail

@@ -10,3 +10,5 @@ metadata:
 data:
   azureSubscription:
     id: __AZURE_SUBSCRIPTION_ID__
+    # ADR-0029: the platform Key Vault from bootstrap/azure/crossplane-auth.
+    keyVaultId: __AZURE_KEY_VAULT_ID__

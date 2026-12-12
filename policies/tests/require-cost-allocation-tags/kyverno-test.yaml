@@ -49,3 +49,39 @@ results:
   resources:
   - bad-app
   result: fail
+- isValidatingPolicy: true
+  policy: require-cost-allocation-tags
+  kind: Secret
+  resources:
+  - good-sm
+  result: pass
+- isValidatingPolicy: true
+  policy: require-cost-allocation-tags
+  kind: Secret
+  resources:
+  - bad-sm
+  result: fail
+- isValidatingPolicy: true
+  policy: require-cost-allocation-tags
+  kind: Secret
+  resources:
+  - good-gsm
+  result: pass
+- isValidatingPolicy: true
+  policy: require-cost-allocation-tags
+  kind: Secret
+  resources:
+  - bad-gsm
+  result: fail
+- isValidatingPolicy: true
+  policy: require-cost-allocation-tags
+  kind: Secret
+  resources:
+  - good-kv
+  result: pass
+- isValidatingPolicy: true
+  policy: require-cost-allocation-tags
+  kind: Secret
+  resources:
+  - bad-kv
+  result: fail

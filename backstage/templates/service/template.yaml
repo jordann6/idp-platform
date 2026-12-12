@@ -8,10 +8,16 @@
 #    Its CI publishes a two-architecture image to ECR Public from main.
 # 2. A pull request on idp-platform, opened with the gitops App, carrying the
 #    WebService claim and its Component entity. The claim starts on the
-#    digest-pinned base image, so the service can come up before the
-#    repository's first build finishes; the deploy template promotes the
-#    built digest later. Every claim value is also an annotation on the
-#    entity, because the deploy template re-renders the claim from them.
+#    platform's signed reference app v1, by digest, so the service can come
+#    up before the repository's first build finishes; the deploy template
+#    promotes the built digest later. Every claim value is also an annotation
+#    on the entity, because the deploy template re-renders the claim from
+#    them.
+#
+# The service is bound to a Database the team already has (ADR-0029): the
+# reference app migrates its schema on start and reports ready only once
+# the database answers, so a service with no database would never pass its
+# health check. The default health path is that readiness endpoint.
 #
 # The repository is created first, so a reviewer sees it and its first CI run
 # before merging the cloud half. The run is not a transaction: if the pull
@@ -35,6 +41,7 @@ spec:
       required:
         - name
         - team
+        - database
         - costCenter
       properties:
         name:
@@ -62,7 +69,7 @@ spec:
           type: string
           pattern: "^/[A-Za-z0-9._~/-]*$"
           maxLength: 128
-          default: /
+          default: /healthz/ready
         size:
           title: Size
           type: string
@@ -85,6 +92,17 @@ spec:
           type: string
           enum: [dev, staging, prod]
           default: dev
+        database:
+          title: Database
+          description: >-
+            The name of a Database your team already has on its cloud, as you
+            entered it in the Database template. The service gets DB_HOST,
+            DB_PORT, DB_NAME, DB_USER, DB_SSLMODE, and DB_PASSWORD, read from
+            the cloud secret store with an identity only this service holds.
+            Create the Database first.
+          type: string
+          pattern: "^(?!.*--)[a-z]([a-z0-9-]{0,28}[a-z0-9])?$"
+          maxLength: 30
         costCenter:
           title: Cost center
           type: string
@@ -96,10 +114,21 @@ spec:
       input:
         entityRef: ${{ parameters.team }}
 
+    # The database must already be in the catalog, so a typo stops here,
+    # before the repository is created. The Composition still checks the
+    # Database itself and its cloud.
+    - id: database
+      name: Look up database
+      action: catalog:fetch
+      input:
+        entityRef: resource:default/${{ steps.team.output.entity.metadata.name }}-${{ parameters.database }}
+
     # CODEOWNERS comes from the Group's hasMember relations. User entity
     # names equal GitHub usernames (ADR-0019), so no mapping is needed. The
     # workflow file is copied as is, because its GitHub expressions use the
-    # same delimiters as the scaffolder's templating.
+    # same delimiters as the scaffolder's templating, and so is the reference
+    # app's source (ADR-0029), whose braces are C#, not templating. Only the
+    # README and CODEOWNERS are rendered.
     - id: skeleton
       name: Render repository
       action: fetch:template
@@ -108,6 +137,14 @@ spec:
         targetPath: ./repo
         copyWithoutTemplating:
           - .github/workflows/*
+          - src/**
+          - tests/**
+          - scripts/*
+          - Dockerfile
+          - .dockerignore
+          - .gitignore
+          - global.json
+          - Directory.Build.props
         values:
           org: idp-platform-apps
           repoName: ${{ steps.team.output.entity.metadata.name }}.${{ parameters.name }}
@@ -157,13 +194,18 @@ spec:
           name: ${{ parameters.name }}
           namespace: ${{ steps.team.output.entity.metadata.name }}
           cloud: ${{ steps.team.output.entity.metadata.annotations['platform.jordandesigns.io/default-cloud'] }}
-          image: public.ecr.aws/nginx/nginx-unprivileged@sha256:59678856b05324b7f6371f26eb1520be7fcd8bdc8ab380fc4913db8503e5a842
+          # The platform's reference app v1, built, gated, signed, and
+          # SBOM-attested by idp-platform-apps/platform.reference-app's own CI
+          # on main (run 49021781722), so the first claim passes
+          # verify-image-signatures like any other, with no exemption.
+          image: public.ecr.aws/l1l7k5g9/idp-platform-apps/platform.reference-app@sha256:f4ec80e0c797bcd2448f9a845744a6754be6c14c553655648433ac2a6b31e59a
           port: ${{ parameters.port }}
           healthPath: ${{ parameters.healthPath }}
           size: ${{ parameters.size }}
           visibility: ${{ parameters.visibility }}
           maxInstances: ${{ parameters.maxInstances }}
           environment: ${{ parameters.environment }}
+          database: ${{ parameters.database }}
           costCenter: ${{ parameters.costCenter }}
           owner: ${{ user.ref | parseEntityRef | pick('name') }}
 
@@ -188,7 +230,8 @@ spec:
 
           Repository: https://github.com/idp-platform-apps/${{ steps.team.output.entity.metadata.name }}.${{ parameters.name }}
           Team: ${{ steps.team.output.entity.metadata.name }}
-          Image: the skeleton's base image until the deploy template promotes a built digest
+          Image: the platform's reference app v1 until the deploy template promotes a built digest
+          Database: ${{ parameters.database }}
           Size: ${{ parameters.size }}
           Visibility: ${{ parameters.visibility }}
           Environment: ${{ parameters.environment }}
