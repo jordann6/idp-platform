@@ -30,6 +30,10 @@ spec:
     # Phase 5: the admission policies (ADR-0023).
     - group: policies.kyverno.io
       kind: ValidatingPolicy
+    # Phase 3: verify-image-signatures (ADR-0025, ADR-0029). Without it Argo
+    # refuses the whole platform-policies sync, B6 included.
+    - group: policies.kyverno.io
+      kind: ImageValidatingPolicy
   namespaceResourceWhitelist:
     - group: argoproj.io
       kind: Application
