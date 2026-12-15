@@ -31,6 +31,18 @@ fail() {
   exit 1
 }
 
+# ECR Public can take a few seconds to serve a just-pushed index's child
+# manifests. The first run of team-data.orders-api got "no matching manifest
+# for linux/amd64" two seconds after the push (2026-12-15), so pull with
+# retries before running. A local image (the reference app check) is used as
+# it is.
+i=0
+until docker image inspect "$image" > /dev/null 2>&1 || docker pull -q "$image" > /dev/null 2>&1; do
+  i=$((i + 1))
+  [ "$i" -le 8 ] || fail "cannot pull $image"
+  sleep 15
+done
+
 docker network create "$network" > /dev/null
 docker run -d --name "$run-db" --network "$network" \
   -e POSTGRES_HOST_AUTH_METHOD=trust -e POSTGRES_DB=app "$postgres" > /dev/null
