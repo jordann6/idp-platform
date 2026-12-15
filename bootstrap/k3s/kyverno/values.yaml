@@ -33,6 +33,14 @@ reportsController:
           resources: ["flexibleservers"]
         - apiGroups: ["containerapp.azure.m.upbound.io"]
           resources: ["containerapps"]
+        # Phase 3 (ADR-0029): require-cost-allocation-tags covers the secret
+        # each Database Composition writes into the cloud's store.
+        - apiGroups: ["secretsmanager.aws.m.upbound.io"]
+          resources: ["secrets"]
+        - apiGroups: ["secretmanager.gcp.m.upbound.io"]
+          resources: ["secrets"]
+        - apiGroups: ["keyvault.azure.m.upbound.io"]
+          resources: ["secrets"]
         - apiGroups: ["rbac.authorization.k8s.io"]
           resources: ["rolebindings"]
 
