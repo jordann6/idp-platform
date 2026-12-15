@@ -563,7 +563,7 @@ resource "aws_iam_policy" "app_boundary" {
 data "aws_iam_policy_document" "phase3" {
   statement {
     sid       = "CreateBoundedAppRoles"
-    actions   = ["iam:CreateRole", "iam:PutRolePolicy", "iam:TagRole"]
+    actions   = ["iam:CreateRole", "iam:PutRolePolicy"]
     resources = [local.app_roles]
 
     condition {
@@ -573,11 +573,16 @@ data "aws_iam_policy_document" "phase3" {
     }
   }
 
+  # TagRole takes no iam:PermissionsBoundary key, so it cannot sit with
+  # CreateRole above: the statement would never match, and CreateRole with
+  # tags is also authorized as TagRole. The path scopes it, as for UntagRole,
+  # because no role on that path can exist without the app boundary.
   statement {
     sid = "ManageAppRoles"
     actions = [
       "iam:DeleteRole",
       "iam:GetRole",
+      "iam:TagRole",
       "iam:UntagRole",
       "iam:UpdateAssumeRolePolicy",
       "iam:DeleteRolePolicy",
