@@ -49,3 +49,15 @@ backgroundController:
 
 cleanupController:
   enabled: false
+
+# Only the anonymous registry client. verify-image-signatures matches only
+# public.ecr.aws, which needs no credentials. The chart default also runs the
+# google, amazon, azure, and github helpers on every pull, and on this EC2
+# node the amazon helper waits on the IMDSv2 token PUT, which never answers a
+# pod (hop limit 1, kept on purpose so pods cannot reach the instance role).
+# Each signature check then took about 20s and admission hit its 10s webhook
+# timeout, refusing every WebService (2026-12-15, ADR-0029).
+features:
+  registryClient:
+    credentialHelpers:
+      - default
