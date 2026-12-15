@@ -260,10 +260,6 @@ resource "azurerm_key_vault" "platform" {
   tags                          = local.tags
 }
 
-data "azurerm_role_definition" "kv_secrets_officer" {
-  name = "Key Vault Secrets Officer"
-}
-
 data "azurerm_role_definition" "kv_secrets_user" {
   name = "Key Vault Secrets User"
 }
@@ -276,17 +272,16 @@ locals {
   kv_secrets_user_guid = basename(data.azurerm_role_definition.kv_secrets_user.role_definition_id)
 }
 
-data "azurerm_role_definition" "rbac_admin" {
-  name = "Role Based Access Control Administrator"
-}
-
 # The provider writes, versions, deletes, and purges secrets in this vault
 # only. It cannot read keys or certificates, or change the vault itself.
 resource "azurerm_role_assignment" "provider_kv_secrets" {
-  scope              = azurerm_key_vault.platform.id
-  role_definition_id = data.azurerm_role_definition.kv_secrets_officer.id
-  principal_id       = azurerm_user_assigned_identity.provider.principal_id
-  principal_type     = "ServicePrincipal"
+  scope = azurerm_key_vault.platform.id
+  # By name, like the identity group assignments below: Azure stores the
+  # definition ID with a /subscriptions/<id> prefix, and the unscoped ID from
+  # the data source then forces a replace on every plan.
+  role_definition_name = "Key Vault Secrets Officer"
+  principal_id         = azurerm_user_assigned_identity.provider.principal_id
+  principal_type       = "ServicePrincipal"
 }
 
 # ADR-0029 decision 1: each WebService composes its own identity and a read
@@ -295,12 +290,12 @@ resource "azurerm_role_assignment" "provider_kv_secrets" {
 # and only for service principals, through a delegation condition. It cannot
 # grant itself or anyone else Secrets Officer, or any role elsewhere.
 resource "azurerm_role_assignment" "provider_kv_grant_secrets_user" {
-  scope              = azurerm_key_vault.platform.id
-  role_definition_id = data.azurerm_role_definition.rbac_admin.id
-  principal_id       = azurerm_user_assigned_identity.provider.principal_id
-  principal_type     = "ServicePrincipal"
-  condition_version  = "2.0"
-  condition          = <<-COND
+  scope                = azurerm_key_vault.platform.id
+  role_definition_name = "Role Based Access Control Administrator"
+  principal_id         = azurerm_user_assigned_identity.provider.principal_id
+  principal_type       = "ServicePrincipal"
+  condition_version    = "2.0"
+  condition            = <<-COND
     (
      (
       !(ActionMatches{'Microsoft.Authorization/roleAssignments/write'})
