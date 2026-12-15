@@ -5,7 +5,8 @@
 # every field mirrors a rule in the xwebservice XRD so bad input fails here.
 # Files are named <name>.webservice.yaml so they never collide with a
 # Database of the same name. The image is supplied, not built: repo and
-# pipeline scaffolding is deferred (ADR-0022).
+# pipeline scaffolding is deferred (ADR-0022). An optional database binds the
+# service to a Database the team already has on the same cloud (ADR-0029).
 apiVersion: scaffolder.backstage.io/v1beta3
 kind: Template
 metadata:
@@ -41,7 +42,7 @@ spec:
               kind: Group
         image:
           title: Image
-          description: Fully qualified image pinned by digest, for example registry.example.com/team/app@sha256:<64 hex characters>. Tags are not accepted.
+          description: Fully qualified image pinned by digest, for example registry.example.com/team/app@sha256:<64 hex characters>. Tags are not accepted. Admission accepts only images on public.ecr.aws signed, with a CycloneDX SBOM, by an idp-platform-apps repository's CI on main (ADR-0025).
           type: string
           maxLength: 255
           pattern: "^[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:[0-9]+)?(/[a-z0-9]+([._-][a-z0-9]+)*)+@sha256:[a-f0-9]{64}$"
@@ -80,6 +81,17 @@ spec:
           type: string
           enum: [dev, staging, prod]
           default: dev
+        database:
+          title: Database
+          description: >-
+            Optional. The name of a Database your team already has, as you
+            entered it in the Database template. The service gets DB_HOST,
+            DB_PORT, DB_NAME, DB_USER, DB_SSLMODE, and DB_PASSWORD, read from
+            the cloud secret store with an identity only this service holds.
+            Leave it empty for a service with no database.
+          type: string
+          pattern: "^(?!.*--)[a-z]([a-z0-9-]{0,28}[a-z0-9])?$"
+          maxLength: 30
         costCenter:
           title: Cost center
           type: string
@@ -90,6 +102,16 @@ spec:
       action: catalog:fetch
       input:
         entityRef: ${{ parameters.team }}
+
+    # A named database must already be in the catalog, so a typo stops here
+    # instead of opening a pull request for a service that would stay Pending.
+    # The Composition still checks the Database itself and its cloud.
+    - id: database
+      name: Look up database
+      if: ${{ parameters.database }}
+      action: catalog:fetch
+      input:
+        entityRef: resource:default/${{ steps.team.output.entity.metadata.name }}-${{ parameters.database }}
 
     - id: render
       name: Render claim
@@ -108,6 +130,7 @@ spec:
           visibility: ${{ parameters.visibility }}
           maxInstances: ${{ parameters.maxInstances }}
           environment: ${{ parameters.environment }}
+          database: ${{ parameters.database }}
           costCenter: ${{ parameters.costCenter }}
           owner: ${{ user.ref | parseEntityRef | pick('name') }}
 
@@ -125,6 +148,7 @@ spec:
           cloud: ${{ steps.team.output.entity.metadata.annotations['platform.jordandesigns.io/default-cloud'] }}
           visibility: ${{ parameters.visibility }}
           environment: ${{ parameters.environment }}
+          database: ${{ parameters.database }}
           owner: ${{ user.ref | parseEntityRef | pick('name') }}
 
     - id: pr
@@ -143,6 +167,7 @@ spec:
           Size: ${{ parameters.size }}
           Visibility: ${{ parameters.visibility }}
           Environment: ${{ parameters.environment }}
+          Database: ${{ parameters.database or 'none' }}
           Cost center: ${{ parameters.costCenter }}
 
           Merging this PR lets Argo CD create the WebService and adds it to the catalog. Closing it creates nothing. To tear it down later, remove both files in one pull request.

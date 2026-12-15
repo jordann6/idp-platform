@@ -66,3 +66,67 @@ metadata:
   namespace: team-demo
 spec:
   forProvider: {}
+---
+apiVersion: secretsmanager.aws.m.upbound.io/v1beta1
+kind: Secret
+metadata:
+  name: good-sm
+  namespace: team-demo
+spec:
+  forProvider:
+    region: us-east-1
+    name: idp/team-demo/orders
+    tags:
+      CostCenter: cc-1001
+---
+apiVersion: secretsmanager.aws.m.upbound.io/v1beta1
+kind: Secret
+metadata:
+  name: bad-sm
+  namespace: team-demo
+spec:
+  forProvider:
+    region: us-east-1
+    name: idp/team-demo/orders
+    tags:
+      Project: idp-platform
+---
+apiVersion: secretmanager.gcp.m.upbound.io/v1beta1
+kind: Secret
+metadata:
+  name: good-gsm
+  namespace: team-data
+spec:
+  forProvider:
+    labels:
+      cost-center: cc-1001
+---
+apiVersion: secretmanager.gcp.m.upbound.io/v1beta1
+kind: Secret
+metadata:
+  name: bad-gsm
+  namespace: team-data
+spec:
+  forProvider:
+    labels:
+      project: idp-platform
+---
+apiVersion: keyvault.azure.m.upbound.io/v1beta1
+kind: Secret
+metadata:
+  name: good-kv
+  namespace: team-ops
+spec:
+  forProvider:
+    name: idp-team-ops-orders
+    tags:
+      CostCenter: cc-1001
+---
+apiVersion: keyvault.azure.m.upbound.io/v1beta1
+kind: Secret
+metadata:
+  name: bad-kv
+  namespace: team-ops
+spec:
+  forProvider:
+    name: idp-team-ops-orders

@@ -43,9 +43,11 @@ spec:
                 name: platform-gcp-project
 
     # ADR-0020: the GCP provider has no equivalent of autoGeneratePassword, so
-    # the platform generates the admin password. It is generated once and then
-    # carried forward from the observed Secret on every later reconcile, so it
-    # never rotates by accident.
+    # the platform generates the admin password. It is carried forward from the
+    # observed Secret on every later reconcile, so it never rotates by
+    # accident, and generated again only when spec.credentialGeneration rises
+    # above the generation recorded on the Secret (ADR-0029 decision 3, the
+    # same model as AWS and Azure).
     - step: compose-password
       functionRef:
         name: function-go-templating
@@ -56,7 +58,10 @@ spec:
         inline:
           template: |
             {{- $xr := .observed.composite.resource }}
-            {{- $observed := dig "observed" "resources" "admin-password" "resource" "data" "password" "" . }}
+            {{- $want := dig "spec" "credentialGeneration" 1 $xr | int }}
+            {{- $res := dig "observed" "resources" "admin-password" "resource" dict . }}
+            {{- $have := dig "metadata" "annotations" "platform.jordandesigns.io/credential-generation" "" $res }}
+            {{- $observed := dig "data" "password" "" $res }}
             ---
             apiVersion: v1
             kind: Secret
@@ -65,11 +70,12 @@ spec:
               annotations:
                 gotemplating.fn.crossplane.io/composition-resource-name: admin-password
                 gotemplating.fn.crossplane.io/ready: "True"
+                platform.jordandesigns.io/credential-generation: {{ $want | toString | quote }}
               labels:
                 platform.jordandesigns.io/database: {{ $xr.metadata.name }}
             type: Opaque
             data:
-              password: {{ if $observed }}{{ $observed }}{{ else }}{{ randAlphaNum 32 | b64enc }}{{ end }}
+              password: {{ if and $observed (eq $have ($want | toString)) }}{{ $observed }}{{ else }}{{ randAlphaNum 32 | b64enc }}{{ end }}
 
     - step: compose-cloudsql
       functionRef:
@@ -112,6 +118,19 @@ spec:
                       project: idp-platform
                       managed-by: crossplane
             patches:
+              # ADR-0029: namespaced managed resources have no deletionPolicy.
+              # Retain composes the instance without the Delete management
+              # policy, so deleting the Database leaves it in GCP, where a
+              # Database of the same name adopts it by its deterministic name.
+              - type: FromCompositeFieldPath
+                fromFieldPath: spec.deletionPolicy
+                toFieldPath: spec.managementPolicies
+                transforms:
+                  - type: map
+                    map:
+                      Retain: [Observe, Create, Update, LateInitialize]
+                      Delete: ["*"]
+
               # Deterministic name, which is also the external name. The IAM
               # condition only allows instances with the idp- prefix. Cloud SQL
               # holds a deleted name for about a week (ADR-0015).
@@ -303,6 +322,73 @@ spec:
                     platform.jordandesigns.io/component: {{ $dependent }}
             {{- end }}
 
+    # ADR-0029: the password, and only the password, goes to Secret Manager as
+    # idp-<namespace>-<name>, the prefix the provider's IAM condition allows.
+    # The secret ID is also its external name, so a retained secret is adopted
+    # by name with no lookup. A version's data cannot change in place, and the
+    # provider refuses a replacement (ADR-0022), so each credentialGeneration
+    # composes its own version. Crossplane deletes the previous one, and
+    # deletionPolicy DELETE destroys its data rather than disabling it.
+    - step: compose-secret-store
+      functionRef:
+        name: function-go-templating
+      input:
+        apiVersion: gotemplating.fn.crossplane.io/v1beta1
+        kind: GoTemplate
+        source: Inline
+        inline:
+          template: |
+            {{- $xr := .observed.composite.resource }}
+            {{- $env := index .context "apiextensions.crossplane.io/environment" }}
+            {{- $project := $env.gcpProject.id }}
+            {{- $policies := ternary (list "*") (list "Observe" "Create" "Update" "LateInitialize") (eq (dig "spec" "deletionPolicy" "Retain" $xr) "Delete") }}
+            {{- $gen := dig "spec" "credentialGeneration" 1 $xr | int }}
+            {{- $id := printf "idp-%s-%s" $xr.metadata.namespace $xr.metadata.name }}
+            ---
+            apiVersion: secretmanager.gcp.m.upbound.io/v1beta1
+            kind: Secret
+            metadata:
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: store-secret
+                crossplane.io/external-name: {{ $id }}
+            spec:
+              managementPolicies: {{ toJson $policies }}
+              providerConfigRef:
+                kind: ClusterProviderConfig
+                name: gcp
+              forProvider:
+                project: {{ $project }}
+                deletionProtection: false
+                replication:
+                  userManaged:
+                    replicas:
+                      - location: {{ $env.gcp.region }}
+                labels:
+                  project: idp-platform
+                  managed-by: crossplane
+                  owner: {{ $xr.spec.owner }}
+                  cost-center: {{ $xr.spec.costCenter }}
+                  environment: {{ $xr.spec.environment }}
+                  team: {{ $xr.metadata.namespace }}
+                  database: {{ $xr.metadata.name }}
+            ---
+            apiVersion: secretmanager.gcp.m.upbound.io/v1beta1
+            kind: SecretVersion
+            metadata:
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: {{ printf "store-version-g%d" $gen }}
+            spec:
+              managementPolicies: {{ toJson $policies }}
+              providerConfigRef:
+                kind: ClusterProviderConfig
+                name: gcp
+              forProvider:
+                secret: {{ printf "projects/%s/secrets/%s" $project $id }}
+                deletionPolicy: DELETE
+                secretDataSecretRef:
+                  name: {{ printf "%s-sqluser" $xr.metadata.name }}
+                  key: password
+
     # ADR-0016: the consumer Secret has the same six keys on every cloud. It is
     # always composed but reports ready only once the host exists and the user
     # (and so the password) is live on the instance, so XR Ready implies a
@@ -325,6 +411,11 @@ spec:
             {{- if and (eq .type "Ready") (eq .status "True") }}{{ $userReady = true }}{{ end }}
             {{- end }}
             {{- $complete := and $address $password $userReady }}
+            {{- $gen := dig "spec" "credentialGeneration" 1 $xr | int }}
+            {{- $versionReady := false }}
+            {{- range (dig "observed" "resources" (printf "store-version-g%d" $gen) "resource" "status" "conditions" list .) }}
+            {{- if and (eq .type "Ready") (eq .status "True") }}{{ $versionReady = true }}{{ end }}
+            {{- end }}
             ---
             apiVersion: v1
             kind: Secret
@@ -353,6 +444,13 @@ spec:
             status:
               connectionSecret: {{ $secretName }}
               port: 5432
+              secretReference: {{ printf "idp-%s-%s" $xr.metadata.namespace $xr.metadata.name }}
+              {{- $storedVersion := dig "observed" "resources" (printf "store-version-g%d" $gen) "resource" "status" "atProvider" "version" "" . }}
+              {{- if and $versionReady $storedVersion }}
+              credentialGeneration: {{ $gen }}
+              {{- /* Cloud Run pins this version (ADR-0029); Secret Manager numbers versions itself, so it is not the generation. */}}
+              secretVersion: {{ $storedVersion | quote }}
+              {{- end }}
 
     - step: detect-ready
       functionRef:

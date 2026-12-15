@@ -14,3 +14,4 @@ spec:
   owner: ${{ values.owner }}
   costCenter: ${{ values.costCenter }}
   environment: ${{ values.environment }}
+  deletionPolicy: ${{ values.deletionPolicy }}

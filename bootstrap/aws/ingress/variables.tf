@@ -63,7 +63,7 @@ variable "internal_alb_enabled" {
 }
 
 variable "endpoint_az_count" {
-  description = "How many AZs get the ECR and logs interface endpoints. One keeps the hourly charge down for demos; tasks in the other AZ reach them across AZs."
+  description = "How many AZs get the ECR, logs, and Secrets Manager interface endpoints. One keeps the hourly charge down for demos; tasks in the other AZ reach them across AZs."
   type        = number
   default     = 1
 }

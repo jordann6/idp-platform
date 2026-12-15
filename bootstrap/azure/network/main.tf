@@ -291,6 +291,33 @@ resource "azurerm_network_security_group" "apps" {
     destination_address_prefix = var.storage_service_tag
   }
 
+  # ADR-0029: a Container App bound to a Database reaches the Flexible Server
+  # on 5432 in the postgres subnet, and the environment fetches the app's Key
+  # Vault secret over 443 with the app's identity.
+  security_rule {
+    name                       = "allow-postgres-subnet"
+    priority                   = 160
+    direction                  = "Outbound"
+    access                     = "Allow"
+    protocol                   = "Tcp"
+    source_port_range          = "*"
+    destination_port_range     = "5432"
+    source_address_prefix      = var.apps_subnet_cidr
+    destination_address_prefix = var.postgres_subnet_cidr
+  }
+
+  security_rule {
+    name                       = "allow-key-vault"
+    priority                   = 170
+    direction                  = "Outbound"
+    access                     = "Allow"
+    protocol                   = "Tcp"
+    source_port_range          = "*"
+    destination_port_range     = "443"
+    source_address_prefix      = var.apps_subnet_cidr
+    destination_address_prefix = var.key_vault_service_tag
+  }
+
   security_rule {
     name                       = "deny-all-outbound"
     priority                   = 4096

@@ -1,0 +1,3 @@
+# ADR-0029: the Database reports no stored password (for example mid-rotation),
+# so the running service is held as it is rather than recomposed without it.
+render fail the running service is held as it is

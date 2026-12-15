@@ -1,0 +1,112 @@
+# ADR-0029: the sub-providers that bind a WebService to its Database. They
+# write the connection secret into the cloud's secret store and compose each
+# app's own identity with a read grant on its own secret. Installed with the
+# Database sub-providers by make gcp-provider DATABASE=1 and removed by
+# make gcp-database-remove (ADR-0010 memory budget). crossplane-auth trusts
+# each exact subject, and the offline checks validate the Compositions
+# against these packages.
+apiVersion: pkg.crossplane.io/v1beta1
+kind: DeploymentRuntimeConfig
+metadata:
+  name: provider-gcp-secretmanager
+spec:
+  serviceAccountTemplate:
+    metadata:
+      name: provider-gcp-secretmanager
+  deploymentTemplate:
+    spec:
+      selector: {}
+      template:
+        spec:
+          containers:
+            - name: package-runtime
+              env:
+                - name: GOOGLE_APPLICATION_CREDENTIALS
+                  value: /etc/idp-platform/gcp/credential-config.json
+              resources:
+                requests:
+                  cpu: 50m
+                  memory: 128Mi
+                limits:
+                  memory: 768Mi
+              volumeMounts:
+                - name: gcp-federated-token
+                  mountPath: /var/run/secrets/idp-platform/gcp
+                  readOnly: true
+                - name: gcp-adc
+                  mountPath: /etc/idp-platform/gcp
+                  readOnly: true
+          volumes:
+            - name: gcp-federated-token
+              projected:
+                sources:
+                  - serviceAccountToken:
+                      audience: idp-platform-gcp-wif
+                      expirationSeconds: 3600
+                      path: token
+            - name: gcp-adc
+              configMap:
+                name: idp-gcp-adc
+---
+apiVersion: pkg.crossplane.io/v1
+kind: Provider
+metadata:
+  name: provider-gcp-secretmanager
+spec:
+  package: xpkg.crossplane.io/crossplane-contrib/provider-gcp-secretmanager:v3.0.0
+  skipDependencyResolution: true
+  runtimeConfigRef:
+    name: provider-gcp-secretmanager
+---
+apiVersion: pkg.crossplane.io/v1beta1
+kind: DeploymentRuntimeConfig
+metadata:
+  name: provider-gcp-cloudplatform
+spec:
+  serviceAccountTemplate:
+    metadata:
+      name: provider-gcp-cloudplatform
+  deploymentTemplate:
+    spec:
+      selector: {}
+      template:
+        spec:
+          containers:
+            - name: package-runtime
+              env:
+                - name: GOOGLE_APPLICATION_CREDENTIALS
+                  value: /etc/idp-platform/gcp/credential-config.json
+              resources:
+                requests:
+                  cpu: 50m
+                  memory: 128Mi
+                limits:
+                  memory: 768Mi
+              volumeMounts:
+                - name: gcp-federated-token
+                  mountPath: /var/run/secrets/idp-platform/gcp
+                  readOnly: true
+                - name: gcp-adc
+                  mountPath: /etc/idp-platform/gcp
+                  readOnly: true
+          volumes:
+            - name: gcp-federated-token
+              projected:
+                sources:
+                  - serviceAccountToken:
+                      audience: idp-platform-gcp-wif
+                      expirationSeconds: 3600
+                      path: token
+            - name: gcp-adc
+              configMap:
+                name: idp-gcp-adc
+---
+apiVersion: pkg.crossplane.io/v1
+kind: Provider
+metadata:
+  name: provider-gcp-cloudplatform
+spec:
+  package: xpkg.crossplane.io/crossplane-contrib/provider-gcp-cloudplatform:v3.0.0
+  skipDependencyResolution: true
+  runtimeConfigRef:
+    name: provider-gcp-cloudplatform

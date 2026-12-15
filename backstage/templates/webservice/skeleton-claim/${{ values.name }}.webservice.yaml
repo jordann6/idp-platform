@@ -19,3 +19,6 @@ spec:
   owner: ${{ values.owner }}
   costCenter: ${{ values.costCenter }}
   environment: ${{ values.environment }}
+  # databaseRef is written only when the template was given a database (ADR-0029).{% if values.database %}
+  databaseRef:
+    name: ${{ values.database }}{% endif %}

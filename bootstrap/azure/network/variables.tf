@@ -60,3 +60,9 @@ variable "cost_center" {
     error_message = "cost_center must match cc-NNNN."
   }
 }
+
+variable "key_vault_service_tag" {
+  description = "Regional Key Vault service tag the apps subnet may reach for Container App secret references (ADR-0029). Must match location."
+  type        = string
+  default     = "AzureKeyVault.EastUS2"
+}

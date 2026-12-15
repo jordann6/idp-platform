@@ -69,6 +69,7 @@ spec:
           visibility: ${{ steps.svc.output.entity.metadata.annotations['platform.jordandesigns.io/visibility'] }}
           maxInstances: ${{ steps.svc.output.entity.metadata.annotations['platform.jordandesigns.io/max-instances'] }}
           environment: ${{ steps.svc.output.entity.metadata.annotations['platform.jordandesigns.io/environment'] }}
+          database: ${{ steps.svc.output.entity.metadata.annotations['platform.jordandesigns.io/database'] }}
           costCenter: ${{ steps.svc.output.entity.metadata.annotations['platform.jordandesigns.io/cost-center'] }}
           owner: ${{ steps.svc.output.entity.metadata.annotations['platform.jordandesigns.io/requested-by'] }}
 

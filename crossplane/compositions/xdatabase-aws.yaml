@@ -1,7 +1,9 @@
 # xdatabase on AWS: RDS for PostgreSQL, smallest tier by default, private only.
-# Pipeline: load the platform region entry, compose the RDS instance and patch
-# its endpoint back to the XR, compose the uniform connection Secret, then mark
-# readiness. The network attachment comes from bootstrap (ADR-0008, ADR-0014).
+# Pipeline: load the platform region entry, compose the platform password,
+# compose the RDS instance and patch its endpoint back to the XR, write the
+# password to Secrets Manager, compose the uniform connection Secret, then
+# mark readiness. The network attachment comes from bootstrap (ADR-0008,
+# ADR-0014). The password model and the secret store are ADR-0029.
 apiVersion: apiextensions.crossplane.io/v1
 kind: Composition
 metadata:
@@ -31,6 +33,40 @@ spec:
                   - key: platform.jordandesigns.io/region
                     type: FromCompositeFieldPath
                     valueFromFieldPath: spec.region
+
+    # ADR-0029 decision 3: the platform owns the password on every cloud, as
+    # GCP always did (ADR-0020). It is generated when the Secret is first
+    # composed and again only when spec.credentialGeneration rises above the
+    # generation recorded on the Secret, so a reviewed bump is the only way to
+    # rotate. Replaces autoGeneratePassword, which generates once.
+    - step: compose-password
+      functionRef:
+        name: function-go-templating
+      input:
+        apiVersion: gotemplating.fn.crossplane.io/v1beta1
+        kind: GoTemplate
+        source: Inline
+        inline:
+          template: |
+            {{- $xr := .observed.composite.resource }}
+            {{- $want := dig "spec" "credentialGeneration" 1 $xr | int }}
+            {{- $observed := dig "observed" "resources" "admin-password" "resource" dict . }}
+            {{- $have := dig "metadata" "annotations" "platform.jordandesigns.io/credential-generation" "" $observed }}
+            {{- $password := dig "data" "password" "" $observed }}
+            ---
+            apiVersion: v1
+            kind: Secret
+            metadata:
+              name: {{ $xr.metadata.name }}-master
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: admin-password
+                gotemplating.fn.crossplane.io/ready: "True"
+                platform.jordandesigns.io/credential-generation: {{ $want | toString | quote }}
+              labels:
+                platform.jordandesigns.io/database: {{ $xr.metadata.name }}
+            type: Opaque
+            data:
+              password: {{ if and $password (eq $have ($want | toString)) }}{{ $password }}{{ else }}{{ randAlphaNum 32 | b64enc }}{{ end }}
 
     - step: compose-rds
       functionRef:
@@ -66,14 +102,25 @@ spec:
                   copyTagsToSnapshot: true
                   dbName: app
                   username: app_admin
-                  autoGeneratePassword: true
                   passwordSecretRef:
                     key: password
                   tags:
                     Project: idp-platform
                     ManagedBy: crossplane
-                writeConnectionSecretToRef: {}
             patches:
+              # ADR-0029: namespaced managed resources have no deletionPolicy.
+              # Retain composes the instance without the Delete management
+              # policy, so deleting the Database leaves it in AWS for a
+              # Database of the same name to adopt (ADR-0017 lookup).
+              - type: FromCompositeFieldPath
+                fromFieldPath: spec.deletionPolicy
+                toFieldPath: spec.managementPolicies
+                transforms:
+                  - type: map
+                    map:
+                      Retain: [Observe, Create, Update, LateInitialize]
+                      Delete: ["*"]
+
               # Deterministic identifier. The provider's external name for RDS
               # is the AWS-assigned resource ID, not this identifier, so
               # re-adoption after a control plane rebuild is a lookup step
@@ -123,8 +170,8 @@ spec:
                       medium: 50
                       large: 100
 
-              # Provider-owned Secrets, internal to the Composition. Consumers
-              # read the composed <name>-conn Secret instead.
+              # The platform password Secret, internal to the Composition.
+              # Consumers read the composed <name>-conn Secret instead.
               - type: FromCompositeFieldPath
                 fromFieldPath: metadata.name
                 toFieldPath: spec.forProvider.passwordSecretRef.name
@@ -133,14 +180,6 @@ spec:
                     string:
                       type: Format
                       fmt: "%s-master"
-              - type: FromCompositeFieldPath
-                fromFieldPath: metadata.name
-                toFieldPath: spec.writeConnectionSecretToRef.name
-                transforms:
-                  - type: string
-                    string:
-                      type: Format
-                      fmt: "%s-rds"
 
               # Required tags (require-tags control).
               - type: FromCompositeFieldPath
@@ -167,6 +206,75 @@ spec:
                 fromFieldPath: status.atProvider.port
                 toFieldPath: status.port
 
+    # ADR-0029: the password, and only the password, goes to Secrets Manager
+    # under idp/<namespace>/<name>, the prefix the provider role may write.
+    # Host, port, user, and database name are not secret and reach a bound
+    # service as plain values. The version is written through the write-only
+    # pair, so the value stays out of the provider's state, and a new
+    # credentialGeneration is what makes the provider write it again. The
+    # SecretVersion waits for the secret's ARN (ADR-0022: references are ARNs
+    # read from observed resources, never selectors).
+    - step: compose-secret-store
+      functionRef:
+        name: function-go-templating
+      input:
+        apiVersion: gotemplating.fn.crossplane.io/v1beta1
+        kind: GoTemplate
+        source: Inline
+        inline:
+          template: |
+            {{- $xr := .observed.composite.resource }}
+            {{- $env := index .context "apiextensions.crossplane.io/environment" }}
+            {{- $policies := ternary (list "*") (list "Observe" "Create" "Update" "LateInitialize") (eq (dig "spec" "deletionPolicy" "Retain" $xr) "Delete") }}
+            {{- $gen := dig "spec" "credentialGeneration" 1 $xr | int }}
+            {{- $arn := dig "observed" "resources" "store-secret" "resource" "status" "atProvider" "arn" "" . }}
+            ---
+            apiVersion: secretsmanager.aws.m.upbound.io/v1beta1
+            kind: Secret
+            metadata:
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: store-secret
+            spec:
+              managementPolicies: {{ toJson $policies }}
+              providerConfigRef:
+                kind: ClusterProviderConfig
+                name: aws
+              forProvider:
+                region: {{ $env.aws.region }}
+                name: {{ printf "idp/%s/%s" $xr.metadata.namespace $xr.metadata.name }}
+                description: {{ printf "Password of Database %s/%s (idp-platform, ADR-0029)" $xr.metadata.namespace $xr.metadata.name | quote }}
+                # A deleted secret keeps its name for its recovery window, which
+                # would block a Database of the same name. 0 deletes at once.
+                recoveryWindowInDays: 0
+                tags:
+                  Project: idp-platform
+                  ManagedBy: crossplane
+                  Owner: {{ $xr.spec.owner }}
+                  CostCenter: {{ $xr.spec.costCenter }}
+                  Environment: {{ $xr.spec.environment }}
+                  Team: {{ $xr.metadata.namespace }}
+                  Database: {{ $xr.metadata.name }}
+            {{- if $arn }}
+            ---
+            apiVersion: secretsmanager.aws.m.upbound.io/v1beta1
+            kind: SecretVersion
+            metadata:
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: store-version
+            spec:
+              managementPolicies: {{ toJson $policies }}
+              providerConfigRef:
+                kind: ClusterProviderConfig
+                name: aws
+              forProvider:
+                region: {{ $env.aws.region }}
+                secretId: {{ $arn }}
+                secretStringWoSecretRef:
+                  name: {{ $xr.metadata.name }}-master
+                  key: password
+                secretStringWoVersion: {{ $gen }}
+            {{- end }}
+
     # ADR-0009: the consumer Secret has the same keys on every cloud (host,
     # port, username, password, dbname, sslmode), in the XR's namespace. It is
     # always composed but reports ready only once the host and password exist,
@@ -185,9 +293,11 @@ spec:
             {{- $rds := dig "observed" "resources" "rds-instance" dict . }}
             {{- $address := dig "resource" "status" "atProvider" "address" "" $rds }}
             {{- $port := dig "resource" "status" "atProvider" "port" "" $rds }}
-            {{- $cd := dig "connectionDetails" dict $rds }}
+            {{- $password := dig "observed" "resources" "admin-password" "resource" "data" "password" "" . }}
+            {{- $store := dig "observed" "resources" "store-secret" "resource" "status" "atProvider" "arn" "" . }}
+            {{- $version := dig "observed" "resources" "store-version" "resource" dict . }}
             {{- $complete := false }}
-            {{- if and $address $port (hasKey $cd "password") }}
+            {{- if and $address $port $password }}
             {{- $complete = true }}
             {{- end }}
             ---
@@ -211,14 +321,22 @@ spec:
               {{- if $port }}
               port: {{ $port | toString | b64enc }}
               {{- end }}
-              {{- if hasKey $cd "password" }}
-              password: {{ index $cd "password" }}
+              {{- if $password }}
+              password: {{ $password }}
               {{- end }}
             ---
             apiVersion: {{ $xr.apiVersion }}
             kind: {{ $xr.kind }}
             status:
               connectionSecret: {{ $secretName }}
+              {{- if $store }}
+              secretReference: {{ $store }}
+              {{- end }}
+              {{- range (dig "status" "conditions" list $version) }}
+              {{- if and (eq .type "Ready") (eq .status "True") }}
+              credentialGeneration: {{ dig "spec" "forProvider" "secretStringWoVersion" 0 $version }}
+              {{- end }}
+              {{- end }}
 
     - step: detect-ready
       functionRef:

@@ -84,8 +84,11 @@ for (const user of [...catalog.values()].filter((e) => e.kind === "User")) {
 }
 
 // Render a step input like NunjucksWorkflowRunner.render: every string is
-// rendered as a value, so a whole expression keeps its type.
-function renderInput(input, ctx, where) {
+// rendered as a value, so a whole expression keeps its type. A value that
+// resolves to nothing fails, except the bare expression for an optional field
+// the form left empty (unset): Backstage passes undefined, and the skeleton
+// gates on it with {% if %}.
+function renderInput(input, ctx, where, unset = new Set()) {
   return JSON.parse(JSON.stringify(input), (key, value) => {
     if (typeof value !== "string") return value;
     let out;
@@ -95,13 +98,16 @@ function renderInput(input, ctx, where) {
       error(where, `${key}: ${e.message}`);
       return value;
     }
+    const bare = /^\$\{\{ *parameters\.([A-Za-z0-9_]+) *\}\}$/.exec(value);
+    if (out === undefined && bare && unset.has(bare[1])) return out;
     if (out === undefined || out === null || out === "") error(where, `${key} resolved to nothing from ${value}`);
     return out;
   });
 }
 
 // The form: defaults, then type, enum, pattern, and bounds per field.
-function formValues(template, given, where) {
+// Optional fields left empty are recorded in unset.
+function formValues(template, given, where, unset) {
   const values = { ...given };
   for (const page of [].concat(template.spec.parameters ?? [])) {
     for (const [name, field] of Object.entries(page.properties ?? {})) {
@@ -109,6 +115,7 @@ function formValues(template, given, where) {
       const v = values[name];
       if (v === undefined) {
         if ((page.required ?? []).includes(name)) error(where, `required parameter ${name} missing`);
+        else unset.add(name);
         continue;
       }
       if (field.type === "integer" && !Number.isInteger(v)) error(where, `${name} must be an integer`);
@@ -122,9 +129,11 @@ function formValues(template, given, where) {
   return values;
 }
 
-// copyWithoutTemplating globs here are directory/* patterns.
+// copyWithoutTemplating globs here are exact paths, directory/* (files
+// directly in it), and directory/** (everything under it).
 const copiedAsIs = (rel, patterns) =>
-  (patterns ?? []).some((p) => (p.endsWith("/*") ? dirname(rel) === p.slice(0, -2) : rel === p));
+  (patterns ?? []).some((p) =>
+    p.endsWith("/**") ? rel.startsWith(p.slice(0, -2)) : p.endsWith("/*") ? dirname(rel) === p.slice(0, -2) : rel === p);
 
 function renderSkeleton(src, dest, values, copyOnly, where) {
   const ctx = renderer.prepareContext({ values });
@@ -171,14 +180,21 @@ while (pending.length) {
   if (spec.catalogFrom) {
     addEntities(loadYamlFiles(join(outRoot, spec.catalogFrom, "out/backstage/catalog/resources")));
   }
+  const unset = new Set();
   const context = {
-    parameters: formValues(template, spec.parameters ?? {}, name),
+    parameters: formValues(template, spec.parameters ?? {}, name, unset),
     user: { ref: spec.user, entity: catalog.get(String(spec.user).toLowerCase()) },
     steps: {},
   };
   for (const step of template.spec.steps) {
     const where = `${name} step ${step.id}`;
-    const input = renderInput(step.input ?? {}, renderer.prepareContext(context), where);
+    // A step whose if renders falsy is skipped and leaves no output, as in
+    // the scaffolder. Only the bare optional-field form is allowed to be empty.
+    if (step.if !== undefined) {
+      const cond = renderInput({ if: step.if }, renderer.prepareContext(context), where, unset).if;
+      if (!cond) continue;
+    }
+    const input = renderInput(step.input ?? {}, renderer.prepareContext(context), where, unset);
     if (step.action === "catalog:fetch") {
       const ref = parseEntityRef(input.entityRef, { defaultKind: "Component" });
       const entity = catalog.get(`${ref.kind}:${ref.namespace}/${ref.name}`.toLowerCase());

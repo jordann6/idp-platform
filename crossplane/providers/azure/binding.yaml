@@ -1,0 +1,138 @@
+# ADR-0029: the sub-providers that bind a WebService to its Database. They
+# write the connection secret into the cloud's secret store and compose each
+# app's own identity with a read grant on its own secret. Installed with the
+# Database sub-providers by make azure-provider DATABASE=1 and removed by
+# make azure-database-remove (ADR-0010 memory budget). crossplane-auth trusts
+# each exact subject, and the offline checks validate the Compositions
+# against these packages.
+apiVersion: pkg.crossplane.io/v1beta1
+kind: DeploymentRuntimeConfig
+metadata:
+  name: provider-azure-keyvault
+spec:
+  serviceAccountTemplate:
+    metadata:
+      name: provider-azure-keyvault
+  deploymentTemplate:
+    spec:
+      selector: {}
+      template:
+        spec:
+          containers:
+            - name: package-runtime
+              resources:
+                requests:
+                  cpu: 50m
+                  memory: 128Mi
+                limits:
+                  memory: 768Mi
+              volumeMounts:
+                - name: azure-federated-token
+                  mountPath: /var/run/secrets/idp-platform/azure
+                  readOnly: true
+          volumes:
+            - name: azure-federated-token
+              projected:
+                sources:
+                  - serviceAccountToken:
+                      audience: api://AzureADTokenExchange
+                      expirationSeconds: 3600
+                      path: token
+---
+apiVersion: pkg.crossplane.io/v1
+kind: Provider
+metadata:
+  name: provider-azure-keyvault
+spec:
+  package: xpkg.crossplane.io/crossplane-contrib/provider-azure-keyvault:v2.7.0
+  skipDependencyResolution: true
+  runtimeConfigRef:
+    name: provider-azure-keyvault
+---
+apiVersion: pkg.crossplane.io/v1beta1
+kind: DeploymentRuntimeConfig
+metadata:
+  name: provider-azure-managedidentity
+spec:
+  serviceAccountTemplate:
+    metadata:
+      name: provider-azure-managedidentity
+  deploymentTemplate:
+    spec:
+      selector: {}
+      template:
+        spec:
+          containers:
+            - name: package-runtime
+              resources:
+                requests:
+                  cpu: 50m
+                  memory: 128Mi
+                limits:
+                  memory: 768Mi
+              volumeMounts:
+                - name: azure-federated-token
+                  mountPath: /var/run/secrets/idp-platform/azure
+                  readOnly: true
+          volumes:
+            - name: azure-federated-token
+              projected:
+                sources:
+                  - serviceAccountToken:
+                      audience: api://AzureADTokenExchange
+                      expirationSeconds: 3600
+                      path: token
+---
+apiVersion: pkg.crossplane.io/v1
+kind: Provider
+metadata:
+  name: provider-azure-managedidentity
+spec:
+  package: xpkg.crossplane.io/crossplane-contrib/provider-azure-managedidentity:v2.7.0
+  skipDependencyResolution: true
+  runtimeConfigRef:
+    name: provider-azure-managedidentity
+---
+apiVersion: pkg.crossplane.io/v1beta1
+kind: DeploymentRuntimeConfig
+metadata:
+  name: provider-azure-authorization
+spec:
+  serviceAccountTemplate:
+    metadata:
+      name: provider-azure-authorization
+  deploymentTemplate:
+    spec:
+      selector: {}
+      template:
+        spec:
+          containers:
+            - name: package-runtime
+              resources:
+                requests:
+                  cpu: 50m
+                  memory: 128Mi
+                limits:
+                  memory: 768Mi
+              volumeMounts:
+                - name: azure-federated-token
+                  mountPath: /var/run/secrets/idp-platform/azure
+                  readOnly: true
+          volumes:
+            - name: azure-federated-token
+              projected:
+                sources:
+                  - serviceAccountToken:
+                      audience: api://AzureADTokenExchange
+                      expirationSeconds: 3600
+                      path: token
+---
+apiVersion: pkg.crossplane.io/v1
+kind: Provider
+metadata:
+  name: provider-azure-authorization
+spec:
+  package: xpkg.crossplane.io/crossplane-contrib/provider-azure-authorization:v2.7.0
+  skipDependencyResolution: true
+  runtimeConfigRef:
+    name: provider-azure-authorization

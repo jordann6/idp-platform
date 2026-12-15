@@ -1,0 +1,9 @@
+# ADR-0029: the ready revision carries generation 2, so the binding is Bound.
+xr field status.binding.state Bound
+xr field status.binding.credentialGeneration 2
+# ADR-0029 deletion order: the account and its grant outlive the service.
+resource usage-app-account present
+resource usage-secret-reader present
+field usage-app-account spec.of.kind ServiceAccount
+field usage-secret-reader spec.of.kind SecretIAMMember
+field usage-secret-reader spec.by.kind V2Service

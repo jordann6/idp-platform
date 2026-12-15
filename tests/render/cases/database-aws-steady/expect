@@ -1,0 +1,12 @@
+# Steady state at generation 1: the password is reused, never regenerated, and
+# the version references the secret by its observed ARN (ADR-0022) through the
+# write-only pair (ADR-0029). The status names the secret, never its value.
+differs admin-password data.password absent
+field admin-password data.password YWFhYWFhYWFhYWFh
+field connection-secret data.password YWFhYWFhYWFhYWFh
+field store-version spec.forProvider.secretId arn:aws:secretsmanager:us-east-1:ACCOUNT_ID:secret:idp/team-demo/orders-AbCdEf
+field store-version spec.forProvider.secretStringWoSecretRef.name orders-master
+field store-version spec.forProvider.secretStringWoSecretRef.key password
+field store-version spec.forProvider.secretStringWoVersion 1
+field store-version spec.forProvider.secretString absent
+field store-version spec.forProvider.secretStringSecretRef absent

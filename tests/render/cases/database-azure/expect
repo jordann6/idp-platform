@@ -11,3 +11,18 @@ xr ready False
 # same name and observes the server that exists.
 annotation flexible-server crossplane.io/external-name idp-team-ops-orders-97ef9bcc
 annotation flexible-server-database crossplane.io/external-name app
+# ADR-0029: platform password (no autoGeneratePassword), Retain by default,
+# and the password in the platform Key Vault through valueSecretRef, never
+# valueWo, which would put it in the spec as plain text.
+field flexible-server spec.forProvider.autoGeneratePassword absent
+field flexible-server spec.forProvider.administratorPasswordSecretRef.name orders-pgadmin
+field flexible-server spec.managementPolicies ["Observe","Create","Update","LateInitialize"]
+annotation admin-password platform.jordandesigns.io/credential-generation 1
+field store-secret spec.forProvider.name idp-team-ops-orders
+field store-secret spec.forProvider.keyVaultId /subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-idp-platform-identity/providers/Microsoft.KeyVault/vaults/kv-idp-00000000
+field store-secret spec.forProvider.valueSecretRef.name orders-pgadmin
+field store-secret spec.forProvider.valueWo absent
+field store-secret spec.forProvider.value absent
+field store-secret spec.forProvider.tags.CostCenter cc-1001
+field store-secret spec.forProvider.tags.CredentialGeneration 1
+field store-secret spec.managementPolicies ["Observe","Create","Update","LateInitialize"]

@@ -1,0 +1,4 @@
+# ADR-0029: deletionPolicy Delete composes the server and its secret with
+# every management policy, so deleting the Database deletes both.
+field flexible-server spec.managementPolicies ["*"]
+field store-secret spec.managementPolicies ["*"]

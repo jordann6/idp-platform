@@ -1,0 +1,4 @@
+# ADR-0029: deletionPolicy Delete composes the instance and its secret with
+# every management policy, so deleting the Database deletes both.
+field sql-instance spec.managementPolicies ["*"]
+field store-secret spec.managementPolicies ["*"]

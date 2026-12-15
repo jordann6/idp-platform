@@ -55,6 +55,7 @@ variable "services" {
     "logging.googleapis.com",
     "orgpolicy.googleapis.com",
     "run.googleapis.com",
+    "secretmanager.googleapis.com",
     "servicenetworking.googleapis.com",
     "serviceusage.googleapis.com",
     "sqladmin.googleapis.com",

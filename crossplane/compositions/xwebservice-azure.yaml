@@ -54,6 +54,81 @@ spec:
             - type: Reference
               ref:
                 name: platform-azure-apps
+            # Subscription ID and the platform Key Vault, for per-app identities
+            # and secret-scoped grants (ADR-0029). Applied by make azure-provider.
+            - type: Reference
+              ref:
+                name: platform-azure-subscription
+
+    # ADR-0029: resolve spec.databaseRef. The Database is requested by name in
+    # this XR's own namespace (function-go-templating v0.12 and later carry
+    # the namespace), and is checked again here, so a reference can never
+    # reach another team's Database whatever the lookup returns. A Database
+    # on another cloud, or one that does not exist once the lookup has run,
+    # stops the pipeline: Crossplane then keeps every composed resource as it
+    # was, so a bad reference can neither delete a running service nor start
+    # it without its credentials. The resolved values, none of them secret,
+    # go to later steps through the context.
+    - step: resolve-binding
+      functionRef:
+        name: function-go-templating
+      input:
+        apiVersion: gotemplating.fn.crossplane.io/v1beta1
+        kind: GoTemplate
+        source: Inline
+        inline:
+          template: |
+            {{- $xr := .observed.composite.resource }}
+            {{- $ref := dig "spec" "databaseRef" "name" "" $xr }}
+            {{- $binding := dict }}
+            {{- if $ref }}
+            {{- range $k, $_ := (default dict $xr.spec.env) }}
+            {{- if hasPrefix "DB_" $k }}{{ fail (printf "with databaseRef set, env names starting with DB_ are reserved for the Database binding, got %s (ADR-0029)" $k) }}{{ end }}
+            {{- end }}
+            ---
+            apiVersion: meta.gotemplating.fn.crossplane.io/v1alpha1
+            kind: ExtraResources
+            requirements:
+              database:
+                apiVersion: platform.jordandesigns.io/v1alpha1
+                kind: Database
+                matchName: {{ $ref }}
+                namespace: {{ $xr.metadata.namespace }}
+            {{- $fetched := dig "extraResources" "database" dict . }}
+            {{- if not (hasKey (default dict .extraResources) "database") }}
+            {{- $binding = dict "database" $ref "state" "Pending" "reason" "Looking up the Database." }}
+            {{- else }}
+            {{- $db := dict }}
+            {{- range (dig "items" list $fetched) }}
+            {{- if eq (dig "resource" "metadata" "namespace" "" .) $xr.metadata.namespace }}{{ $db = .resource }}{{ end }}
+            {{- end }}
+            {{- if not $db }}
+            {{- fail (printf "databaseRef: no Database %s in namespace %s (ADR-0029)" $ref $xr.metadata.namespace) }}
+            {{- end }}
+            {{- $dbCloud := dig "spec" "crossplane" "compositionSelector" "matchLabels" "platform.jordandesigns.io/cloud" "" $db }}
+            {{- if ne $dbCloud "azure" }}
+            {{- fail (printf "databaseRef: Database %s is on %s, this WebService is on azure (ADR-0029)" $ref (default "no cloud" $dbCloud)) }}
+            {{- end }}
+            {{- $endpoint := dig "status" "endpoint" "" $db }}
+            {{- $store := dig "status" "secretReference" "" $db }}
+            {{- $gen := dig "status" "credentialGeneration" 0 $db | int }}
+            {{- /* Cloud Run pins a version, so on GCP the stored version is part of being ready. */}}
+            {{- $version := dig "status" "secretVersion" "" $db }}
+            {{- if and $endpoint $store (gt $gen 0) (or $version (ne "azure" "gcp")) }}
+            {{- $binding = dict "database" $ref "state" "Resolved" "host" $endpoint "port" (dig "status" "port" 5432 $db | int) "secretReference" $store "secretVersion" $version "credentialGeneration" $gen }}
+            {{- else if dig "observed" "resources" "app" "resource" "metadata" "name" "" . }}
+            {{- /* A running service is never recomposed without its credentials: hold everything as it is until the Database reports them again, for example while a rotation writes its new version. */}}
+            {{- fail (printf "databaseRef: Database %s has no endpoint or stored password right now; the running service is held as it is until it does (ADR-0029)" $ref) }}
+            {{- else }}
+            {{- $binding = dict "database" $ref "state" "Pending" "reason" (printf "Database %s has no endpoint or stored password yet." $ref) }}
+            {{- end }}
+            {{- end }}
+            {{- end }}
+            ---
+            apiVersion: meta.gotemplating.fn.crossplane.io/v1alpha1
+            kind: Context
+            data:
+              platform.jordandesigns.io/binding: {{ toJson $binding }}
 
     - step: compose-webservice
       functionRef:
@@ -96,6 +171,95 @@ spec:
             {{- /* T-shirt sizes to Consumption CPU and memory pairs. */}}
             {{- $cpu := dict "small" 0.25 "medium" 0.5 "large" 1 }}
             {{- $mem := dict "small" "0.5Gi" "medium" "1Gi" "large" "2Gi" }}
+            {{- /*
+              ADR-0029: a bound app gets its own user-assigned identity in the
+              app identities group, and a Key Vault Secrets User assignment
+              scoped to its Database's one secret, the only role the provider's
+              delegation condition lets it assign. The container app references
+              the versionless secret through that identity and injects it as
+              DB_PASSWORD; the generation is part of the template, so a rotation
+              rolls a new revision.
+            */}}
+            {{- $bind := default dict (index .context "platform.jordandesigns.io/binding") }}
+            {{- $wantsDb := dig "databaseRef" "name" "" $spec }}
+            {{- $bound := eq (dig "state" "" $bind) "Resolved" }}
+            {{- $sub := (index $env "azureSubscription") }}
+            {{- $identityName := printf "id-%s" $app }}
+            {{- $identityId := printf "/subscriptions/%s/resourceGroups/%s/providers/Microsoft.ManagedIdentity/userAssignedIdentities/%s" $sub.id $azure.appIdentitiesResourceGroup $identityName }}
+            {{- $principal := dig "observed" "resources" "app-identity" "resource" "status" "atProvider" "principalId" "" $ }}
+            {{- $grantReady := false }}
+            {{- range (dig "observed" "resources" "secret-reader" "resource" "status" "conditions" list $) }}
+            {{- if and (eq .type "Ready") (eq .status "True") }}{{ $grantReady = true }}{{ end }}
+            {{- end }}
+            {{- if $bound }}
+            {{- $secretName := last (splitList "/" (trimSuffix "/" $bind.secretReference)) }}
+            {{- $scope := printf "%s/secrets/%s" $sub.keyVaultId $secretName }}
+            ---
+            apiVersion: managedidentity.azure.m.upbound.io/v1beta1
+            kind: UserAssignedIdentity
+            metadata:
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: app-identity
+                crossplane.io/external-name: {{ $identityName }}
+              labels:
+                platform.jordandesigns.io/component: app-identity
+            spec:
+              providerConfigRef:
+                kind: ClusterProviderConfig
+                name: azure
+              forProvider:
+                name: {{ $identityName }}
+                location: {{ $azure.region }}
+                resourceGroupName: {{ $azure.appIdentitiesResourceGroup }}
+                tags:
+                  Project: idp-platform
+                  ManagedBy: crossplane
+                  Owner: {{ $spec.owner }}
+                  CostCenter: {{ $spec.costCenter }}
+                  Environment: {{ $spec.environment }}
+                  Team: {{ $ns }}
+                  WebService: {{ $name }}
+            {{- if $principal }}
+            {{- /* Role assignment names are GUIDs; one derived from the scope and principal keeps it deterministic, so a retry finds the same assignment instead of adding one. */}}
+            {{- $h := printf "%s|%s" $scope $principal | sha256sum }}
+            ---
+            apiVersion: authorization.azure.m.upbound.io/v1beta1
+            kind: RoleAssignment
+            metadata:
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: secret-reader
+              labels:
+                platform.jordandesigns.io/component: secret-reader
+            spec:
+              providerConfigRef:
+                kind: ClusterProviderConfig
+                name: azure
+              forProvider:
+                name: {{ printf "%s-%s-%s-%s-%s" (substr 0 8 $h) (substr 8 12 $h) (substr 12 16 $h) (substr 16 20 $h) (substr 20 32 $h) }}
+                scope: {{ $scope }}
+                # The one role the delegation condition allows. By name, which the
+                # provider resolves to the built-in role's ID in this scope.
+                roleDefinitionName: Key Vault Secrets User
+                principalId: {{ $principal }}
+                principalType: ServicePrincipal
+                # A new identity may not have replicated yet; the type is given, so the check is not needed.
+                skipServicePrincipalAadCheck: true
+            {{- end }}
+            ---
+            apiVersion: v1
+            kind: Secret
+            metadata:
+              name: {{ printf "%s-webservice-secret-names" $name }}
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: secret-names
+                gotemplating.fn.crossplane.io/ready: "True"
+            type: Opaque
+            data:
+              # Container app secret names are sensitive in the provider, so
+              # the name is passed by reference. Not a credential.
+              db-password: {{ "db-password" | b64enc }}
+            {{- end }}
+            {{- if and (not (and $wantsDb (not $bound))) (or (not $bound) $grantReady) }}
             ---
             apiVersion: containerapp.azure.m.upbound.io/v1beta1
             kind: ContainerApp
@@ -128,6 +292,17 @@ spec:
                   type: UserAssigned
                   identityIds:
                     - {{ $apps.runtimeIdentityId }}
+                    {{- if $bound }}
+                    - {{ $identityId }}
+                    {{- end }}
+                {{- if $bound }}
+                secret:
+                  - nameSecretRef:
+                      name: {{ printf "%s-webservice-secret-names" $name }}
+                      key: db-password
+                    identity: {{ $identityId }}
+                    keyVaultSecretId: {{ $bind.secretReference }}
+                {{- end }}
                 registry:
                   - server: {{ $apps.cacheRegistry }}
                     identity: {{ $apps.runtimeIdentityId }}
@@ -152,11 +327,27 @@ spec:
                       image: {{ $image }}
                       cpu: {{ index $cpu $spec.size }}
                       memory: {{ index $mem $spec.size }}
-                      {{- with $spec.env }}
+                      {{- if or $spec.env $bound }}
                       env:
-                        {{- range $k, $v := . }}
+                        {{- range $k, $v := (default dict $spec.env) }}
                         - name: {{ $k }}
                           value: {{ $v | quote }}
+                        {{- end }}
+                        {{- if $bound }}
+                        - name: DB_HOST
+                          value: {{ $bind.host | quote }}
+                        - name: DB_PORT
+                          value: {{ $bind.port | toString | quote }}
+                        - name: DB_NAME
+                          value: app
+                        - name: DB_USER
+                          value: app_admin
+                        - name: DB_SSLMODE
+                          value: require
+                        - name: DB_CREDENTIAL_GENERATION
+                          value: {{ $bind.credentialGeneration | toString | quote }}
+                        - name: DB_PASSWORD
+                          secretName: db-password
                         {{- end }}
                       {{- end }}
                       startupProbe:
@@ -165,6 +356,7 @@ spec:
                           port: {{ $spec.port }}
                           intervalSeconds: 5
                           failureCountThreshold: 10
+            {{- end }}
             ---
             {{- $fqdn := dig "observed" "resources" "app" "resource" "status" "atProvider" "ingress" "fqdn" "" $ }}
             apiVersion: {{ $xr.apiVersion }}
@@ -173,6 +365,73 @@ spec:
               {{- if $fqdn }}
               url: {{ printf "https://%s" $fqdn }}
               {{- end }}
+              {{- if $wantsDb }}
+              {{- /* Bound once Azure reports the app Ready on a template that carries this generation. */}}
+              {{- $obs := dig "observed" "resources" "app" "resource" dict $ }}
+              {{- $runningGen := "" }}
+              {{- range (dig "status" "atProvider" "template" "container" list $obs) }}{{ range (default list .env) }}{{ if eq .name "DB_CREDENTIAL_GENERATION" }}{{ $runningGen = .value }}{{ end }}{{ end }}{{ end }}
+              {{- $appReady := false }}
+              {{- range (dig "status" "conditions" list $obs) }}{{ if and (eq .type "Ready") (eq .status "True") }}{{ $appReady = true }}{{ end }}{{ end }}
+              binding:
+                database: {{ $wantsDb }}
+                {{- if and $bound $appReady (eq $runningGen (toString (dig "credentialGeneration" 0 $bind))) }}
+                state: Bound
+                credentialGeneration: {{ $bind.credentialGeneration }}
+                {{- else }}
+                state: Pending
+                reason: {{ ternary (printf "Rolling out credential generation %v." (dig "credentialGeneration" 0 $bind)) (dig "reason" "Waiting for the binding." $bind) $bound | quote }}
+                {{- end }}
+              {{- end }}
+
+    # ADR-0029 deletion order. The app identity and its read grant must
+    # outlive the runtime that uses them: when the XR is deleted every composed
+    # resource is deleted at once, and replicas still running read the secret as the identity.
+    # Each Usage needs both sides observed, and the identity or grant still
+    # desired, so an unbind (databaseRef removed) is not held forever by a
+    # service that stays. replayDeletion retries the held delete (ADR-0020).
+    - step: compose-binding-usages
+      functionRef:
+        name: function-go-templating
+      input:
+        apiVersion: gotemplating.fn.crossplane.io/v1beta1
+        kind: GoTemplate
+        source: Inline
+        inline:
+          template: |
+            {{- $ofs := list }}
+            {{- $ofs = append $ofs (list "app-identity" "managedidentity.azure.m.upbound.io/v1beta1" "UserAssignedIdentity") }}
+            {{- $ofs = append $ofs (list "secret-reader" "authorization.azure.m.upbound.io/v1beta1" "RoleAssignment") }}
+            {{- if dig "observed" "resources" "app" "resource" "metadata" "name" "" . }}
+            {{- range $of := $ofs }}
+            {{- $name := index $of 0 }}
+            {{- if and (dig "observed" "resources" $name "resource" "metadata" "name" "" $) (dig "desired" "resources" $name "resource" "kind" "" $) }}
+            ---
+            apiVersion: protection.crossplane.io/v1beta1
+            kind: Usage
+            metadata:
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: {{ printf "usage-%s" $name }}
+                gotemplating.fn.crossplane.io/ready: "True"
+            spec:
+              replayDeletion: true
+              reason: {{ printf "The %s must outlive the app that runs as it (ADR-0029)." $name | quote }}
+              of:
+                apiVersion: {{ index $of 1 }}
+                kind: {{ index $of 2 }}
+                resourceSelector:
+                  matchControllerRef: true
+                  matchLabels:
+                    platform.jordandesigns.io/component: {{ $name }}
+              by:
+                apiVersion: containerapp.azure.m.upbound.io/v1beta1
+                kind: ContainerApp
+                resourceSelector:
+                  matchControllerRef: true
+                  matchLabels:
+                    platform.jordandesigns.io/component: app
+            {{- end }}
+            {{- end }}
+            {{- end }}
 
     - step: detect-ready
       functionRef:

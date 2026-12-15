@@ -46,12 +46,16 @@ data:
     # identity IDs embed the subscription and come from the bootstrap-only
     # platform-azure-apps EnvironmentConfig.
     appsResourceGroup: rg-idp-platform-us-east-apps
+    # Per-app identities (ADR-0029), bootstrap/azure/crossplane-auth app_identities_resource_group.
+    appIdentitiesResourceGroup: rg-idp-platform-app-identities
   # Outputs of bootstrap/gcp/network. The project ID is not here: it lives in
   # the platform-gcp-project EnvironmentConfig that make gcp-adc applies from
   # Terraform outputs, so this synced file carries no GCP account identifier.
   gcp:
     region: us-east1
     networkName: idp-platform-us-east
+    # Direct VPC egress for bound Cloud Run services (ADR-0029), bootstrap/gcp/network subnet_name.
+    subnetName: idp-platform-us-east
     allocatedIpRange: idp-platform-us-east-psa
     # Web services (ADR-0022), outputs of bootstrap/gcp/web. Names only; the
     # Composition adds the project from platform-gcp-project.

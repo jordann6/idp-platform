@@ -9,9 +9,9 @@
 #   the external name, so a rebuilt control plane re-adopts them from the XRs
 #   in git with no lookup step. FlexibleServerConfiguration is
 #   IdentifierFromProvider, which is one reason this Composition composes none.
-# - Password. FlexibleServer supports autoGeneratePassword like RDS, writing
-#   the generated password to the administratorPasswordSecretRef Secret, so
-#   no platform password step is needed (unlike GCP, ADR-0020).
+# - Password. FlexibleServer supports autoGeneratePassword like RDS, but it
+#   generates once, so since ADR-0029 the platform generates the password on
+#   every cloud and rotates it on a reviewed credentialGeneration bump.
 # - Connection details. The provider publishes endpoint (the FQDN), port 5432,
 #   password, and username as login@servername, the retired Single Server
 #   format. Flexible Server rejects that form, so the consumer Secret sets the
@@ -65,6 +65,30 @@ spec:
             {{- $sub := $env.azureSubscription.id }}
             {{- $ns := $xr.metadata.namespace }}
             {{- $name := $xr.metadata.name }}
+            {{- $policies := ternary (list "*") (list "Observe" "Create" "Update" "LateInitialize") (eq (dig "spec" "deletionPolicy" "Retain" $xr) "Delete") }}
+            {{- /*
+              ADR-0029 decision 3: the platform password, generated again only
+              when spec.credentialGeneration rises above the generation on the
+              Secret, the same model as AWS and GCP.
+            */}}
+            {{- $want := dig "spec" "credentialGeneration" 1 $xr | int }}
+            {{- $pw := dig "observed" "resources" "admin-password" "resource" dict $ }}
+            {{- $have := dig "metadata" "annotations" "platform.jordandesigns.io/credential-generation" "" $pw }}
+            {{- $password := dig "data" "password" "" $pw }}
+            ---
+            apiVersion: v1
+            kind: Secret
+            metadata:
+              name: {{ printf "%s-pgadmin" $name }}
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: admin-password
+                gotemplating.fn.crossplane.io/ready: "True"
+                platform.jordandesigns.io/credential-generation: {{ $want | toString | quote }}
+              labels:
+                platform.jordandesigns.io/database: {{ $name }}
+            type: Opaque
+            data:
+              password: {{ if and $password (eq $have ($want | toString)) }}{{ $password }}{{ else }}{{ randAlphaNum 32 | b64enc }}{{ end }}
             {{- /*
               ADR-0015: Flexible Server names are global DNS labels under
               postgres.database.azure.com, 3 to 63 characters. idp-<ns>-<name>
@@ -90,6 +114,10 @@ spec:
               labels:
                 platform.jordandesigns.io/component: flexible-server
             spec:
+              # ADR-0029: Retain composes the server without the Delete
+              # management policy, so it survives the Database and a Database
+              # of the same name adopts it by its deterministic name.
+              managementPolicies: {{ toJson $policies }}
               providerConfigRef:
                 kind: ClusterProviderConfig
                 name: azure
@@ -116,7 +144,6 @@ spec:
                   passwordAuthEnabled: true
                   activeDirectoryAuthEnabled: false
                 administratorLogin: app_admin
-                autoGeneratePassword: true
                 administratorPasswordSecretRef:
                   name: {{ printf "%s-pgadmin" $name }}
                   key: password
@@ -129,10 +156,39 @@ spec:
                   Environment: {{ $xr.spec.environment }}
                   Team: {{ $ns }}
                   Database: {{ $name }}
-              # Provider-owned Secret, internal to the Composition. Consumers
-              # read the composed <name>-conn Secret instead.
-              writeConnectionSecretToRef:
-                name: {{ printf "%s-pgfs" $name }}
+            ---
+            # ADR-0029: the password, and only the password, goes to the
+            # platform Key Vault as idp-<namespace>-<name>. valueSecretRef, not
+            # valueWo, which is a plain string in the spec. A changed value
+            # writes a new version, and the CredentialGeneration tag is how
+            # the status knows which generation the vault holds. Container
+            # Apps read the versionless ID, so they follow new versions.
+            apiVersion: keyvault.azure.m.upbound.io/v1beta1
+            kind: Secret
+            metadata:
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: store-secret
+            spec:
+              managementPolicies: {{ toJson $policies }}
+              providerConfigRef:
+                kind: ClusterProviderConfig
+                name: azure
+              forProvider:
+                name: {{ printf "idp-%s-%s" $ns $name }}
+                keyVaultId: {{ $env.azureSubscription.keyVaultId }}
+                contentType: password
+                valueSecretRef:
+                  name: {{ printf "%s-pgadmin" $name }}
+                  key: password
+                tags:
+                  Project: idp-platform
+                  ManagedBy: crossplane
+                  Owner: {{ $xr.spec.owner }}
+                  CostCenter: {{ $xr.spec.costCenter }}
+                  Environment: {{ $xr.spec.environment }}
+                  Team: {{ $ns }}
+                  Database: {{ $name }}
+                  CredentialGeneration: {{ $want | toString | quote }}
             ---
             # RDS creates the application database inside the instance; Flexible
             # Server, like Cloud SQL, models it as a separate resource.
@@ -220,12 +276,19 @@ spec:
             {{- $secretName := printf "%s-conn" $xr.metadata.name }}
             {{- $server := dig "observed" "resources" "flexible-server" dict . }}
             {{- $fqdn := dig "resource" "status" "atProvider" "fqdn" "" $server }}
-            {{- $cd := dig "connectionDetails" dict $server }}
+            {{- $password := dig "observed" "resources" "admin-password" "resource" "data" "password" "" . }}
+            {{- $store := dig "observed" "resources" "store-secret" "resource" dict . }}
+            {{- $storeId := dig "status" "atProvider" "versionlessId" "" $store }}
+            {{- $storeGen := dig "status" "atProvider" "tags" "CredentialGeneration" "" $store }}
+            {{- $storeReady := false }}
+            {{- range (dig "status" "conditions" list $store) }}
+            {{- if and (eq .type "Ready") (eq .status "True") }}{{ $storeReady = true }}{{ end }}
+            {{- end }}
             {{- $dbReady := false }}
             {{- range (dig "observed" "resources" "flexible-server-database" "resource" "status" "conditions" list .) }}
             {{- if and (eq .type "Ready") (eq .status "True") }}{{ $dbReady = true }}{{ end }}
             {{- end }}
-            {{- $complete := and $fqdn (hasKey $cd "password") $dbReady }}
+            {{- $complete := and $fqdn $password $dbReady }}
             ---
             apiVersion: v1
             kind: Secret
@@ -245,14 +308,20 @@ spec:
               {{- if $fqdn }}
               host: {{ $fqdn | b64enc }}
               {{- end }}
-              {{- if hasKey $cd "password" }}
-              password: {{ index $cd "password" }}
+              {{- if $password }}
+              password: {{ $password }}
               {{- end }}
             ---
             apiVersion: {{ $xr.apiVersion }}
             kind: {{ $xr.kind }}
             status:
               connectionSecret: {{ $secretName }}
+              {{- if $storeId }}
+              secretReference: {{ $storeId }}
+              {{- end }}
+              {{- if and $storeReady $storeGen }}
+              credentialGeneration: {{ $storeGen }}
+              {{- end }}
 
     - step: detect-ready
       functionRef:

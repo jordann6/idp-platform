@@ -30,6 +30,11 @@ claim_value() {
   sed -n "s/^  $2: *//p" "$1" | head -n 1
 }
 
+# claim_database <file>: name under spec.databaseRef (ADR-0029).
+claim_database() {
+  sed -n '/^  databaseRef:$/{n;s/^    name: *//p;}' "$1" | head -n 1
+}
+
 # claim_label <file>: the cloud label under compositionSelector.
 claim_label() {
   sed -n 's/^ *platform\.jordandesigns\.io\/cloud: *//p' "$1" | head -n 1
@@ -60,6 +65,7 @@ check_values() {
   compare "$entity" environment "$(annotation "$entity" environment)" "$(claim_value "$claim" environment)"
   compare "$entity" costCenter "$(annotation "$entity" cost-center)" "$(claim_value "$claim" costCenter)"
   compare "$entity" owner "$(annotation "$entity" requested-by)" "$(claim_value "$claim" owner)"
+  compare "$entity" databaseRef "$(annotation "$entity" database)" "$(claim_database "$claim")"
   compare "$entity" cloud "$(annotation "$entity" cloud)" "$(claim_label "$claim")"
   compare "$entity" namespace "$(annotation "$entity" team)" "$(claim_value "$claim" namespace)"
 }

@@ -34,6 +34,9 @@ spec:
         - name: ENDPOINT
           type: string
           jsonPath: .status.endpoint
+        - name: DELETION
+          type: string
+          jsonPath: .spec.deletionPolicy
       schema:
         openAPIV3Schema:
           type: object
@@ -86,6 +89,30 @@ spec:
                   description: Chargeback code, carried to the CostCenter cloud tag.
                   type: string
                   pattern: "^cc-[0-9]{4}$"
+                deletionPolicy:
+                  description: >-
+                    What deleting this Database does in the cloud. Retain
+                    keeps the database server and its secret, so a Database
+                    created again with the same name adopts them. Delete
+                    removes both with no final snapshot. Demo databases set
+                    Delete explicitly (ADR-0029).
+                  type: string
+                  enum: [Retain, Delete]
+                  default: Retain
+                credentialGeneration:
+                  description: >-
+                    Raise by one in a reviewed change to rotate the database
+                    password. The platform generates the password, writes it
+                    to the database and the cloud secret store, and restarts
+                    bound services so they read it (ADR-0029). It can only go
+                    up.
+                  type: integer
+                  minimum: 1
+                  maximum: 1000
+                  default: 1
+                  x-kubernetes-validations:
+                    - rule: self >= oldSelf
+                      message: credentialGeneration can only increase; raise it by one to rotate.
             status:
               type: object
               properties:
@@ -97,4 +124,20 @@ spec:
                   type: integer
                 connectionSecret:
                   description: Name of the Secret in this namespace holding host, port, username, password, and dbname.
+                  type: string
+                credentialGeneration:
+                  description: The credentialGeneration the cloud secret store holds. Equal to spec.credentialGeneration once a rotation has reached the store.
+                  type: integer
+                secretVersion:
+                  description: >-
+                    The secret store version that holds status.credentialGeneration,
+                    set only where a bound runtime pins a version (GCP Secret
+                    Manager, for Cloud Run). An identifier only (ADR-0029).
+                  type: string
+                secretReference:
+                  description: >-
+                    Identifier of the cloud secret that holds the password,
+                    which a bound WebService reads (an AWS ARN, an Azure Key
+                    Vault secret ID, or a Secret Manager secret name). An
+                    identifier only, never a value (ADR-0029).
                   type: string

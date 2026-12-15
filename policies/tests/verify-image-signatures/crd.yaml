@@ -1,0 +1,23 @@
+# The kyverno CLI needs a CRD for the claim kind to evaluate an
+# ImageValidatingPolicy on it; in the cluster Crossplane provides one.
+# Test-only stand-in for the CRD Crossplane generates from crossplane/xrds/xwebservice.yaml.
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: webservices.platform.jordandesigns.io
+spec:
+  group: platform.jordandesigns.io
+  scope: Namespaced
+  names:
+    kind: WebService
+    plural: webservices
+    singular: webservice
+    listKind: WebServiceList
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      schema:
+        openAPIV3Schema:
+          type: object
+          x-kubernetes-preserve-unknown-fields: true

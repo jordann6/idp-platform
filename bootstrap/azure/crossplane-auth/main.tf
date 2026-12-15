@@ -225,3 +225,119 @@ resource "azurerm_role_assignment" "assign_runtime_identity" {
   principal_id       = azurerm_user_assigned_identity.provider.principal_id
   principal_type     = "ServicePrincipal"
 }
+
+# ADR-0029 decision 2: one Key Vault for the environment, in RBAC mode, that
+# every Database Composition writes its connection secret into. Microsoft
+# prefers a vault per application, but a vault per claim would need a
+# globally unique name per claim, held for days by soft delete after every
+# teardown. Purge protection stays off and retention at the 7 day minimum so
+# a deleted claim's secret name can be purged and reused (ADR-0010 names).
+# The name carries a hash of the subscription, never the ID itself.
+#
+# Public network access stays on. Crossplane writes secret values through the
+# data plane from the EC2 control plane, whose egress address changes every
+# session (ADR-0027), and Container Apps reads through the AzureKeyVault
+# service tag from the apps subnet. RBAC is the gate, with no access policy
+# and no shared key. A private endpoint would also need its DNS zone and a
+# standing charge, and would still leave the control plane outside.
+#trivy:ignore:AZU-0013
+#trivy:ignore:AZU-0016
+resource "azurerm_key_vault" "platform" {
+  #checkov:skip=CKV_AZURE_42:Soft delete is always on; purge protection is off so deleted claims' secret names can be reused (ADR-0029).
+  #checkov:skip=CKV_AZURE_110:Purge protection off by design, see above (ADR-0029).
+  #checkov:skip=CKV_AZURE_109:No IP firewall; the control plane's egress address changes per session (ADR-0027). RBAC is the gate.
+  #checkov:skip=CKV_AZURE_189:Public network access needed by the off-Azure control plane, see above (ADR-0029).
+  #checkov:skip=CKV2_AZURE_32:No private endpoint, see above (ADR-0029).
+  name                          = "kv-idp-${substr(sha256(data.azurerm_subscription.current.subscription_id), 0, 8)}"
+  resource_group_name           = azurerm_resource_group.identity.name
+  location                      = local.network.location
+  tenant_id                     = data.azurerm_subscription.current.tenant_id
+  sku_name                      = "standard"
+  rbac_authorization_enabled    = true
+  purge_protection_enabled      = false
+  soft_delete_retention_days    = 7
+  public_network_access_enabled = true
+  tags                          = local.tags
+}
+
+data "azurerm_role_definition" "kv_secrets_officer" {
+  name = "Key Vault Secrets Officer"
+}
+
+data "azurerm_role_definition" "kv_secrets_user" {
+  name = "Key Vault Secrets User"
+}
+
+data "azurerm_role_definition" "rbac_admin" {
+  name = "Role Based Access Control Administrator"
+}
+
+# The provider writes, versions, deletes, and purges secrets in this vault
+# only. It cannot read keys or certificates, or change the vault itself.
+resource "azurerm_role_assignment" "provider_kv_secrets" {
+  scope              = azurerm_key_vault.platform.id
+  role_definition_id = data.azurerm_role_definition.kv_secrets_officer.id
+  principal_id       = azurerm_user_assigned_identity.provider.principal_id
+  principal_type     = "ServicePrincipal"
+}
+
+# ADR-0029 decision 1: each WebService composes its own identity and a read
+# grant on its own secret. The provider may create or delete role assignments
+# on this vault (and so on secrets below it) only for Key Vault Secrets User
+# and only for service principals, through a delegation condition. It cannot
+# grant itself or anyone else Secrets Officer, or any role elsewhere.
+resource "azurerm_role_assignment" "provider_kv_grant_secrets_user" {
+  scope              = azurerm_key_vault.platform.id
+  role_definition_id = data.azurerm_role_definition.rbac_admin.id
+  principal_id       = azurerm_user_assigned_identity.provider.principal_id
+  principal_type     = "ServicePrincipal"
+  condition_version  = "2.0"
+  condition          = <<-COND
+    (
+     (
+      !(ActionMatches{'Microsoft.Authorization/roleAssignments/write'})
+     )
+     OR
+     (
+      @Request[Microsoft.Authorization/roleAssignments:RoleDefinitionId] ForAnyOfAnyValues:GuidEquals {${data.azurerm_role_definition.kv_secrets_user.role_definition_id}}
+      AND
+      @Request[Microsoft.Authorization/roleAssignments:PrincipalType] ForAnyOfAnyValues:StringEqualsIgnoreCase {'ServicePrincipal'}
+     )
+    )
+    AND
+    (
+     (
+      !(ActionMatches{'Microsoft.Authorization/roleAssignments/delete'})
+     )
+     OR
+     (
+      @Resource[Microsoft.Authorization/roleAssignments:RoleDefinitionId] ForAnyOfAnyValues:GuidEquals {${data.azurerm_role_definition.kv_secrets_user.role_definition_id}}
+     )
+    )
+  COND
+}
+
+# Per-app identities live in their own group, so the provider's create,
+# delete, and assign rights cover only identities it composed, never its own
+# (rg-idp-platform-identity) or the shared runtime identity.
+resource "azurerm_resource_group" "app_identities" {
+  name     = "rg-idp-platform-app-identities"
+  location = local.network.location
+  tags     = local.tags
+}
+
+resource "azurerm_role_assignment" "provider_app_identities_contributor" {
+  scope                = azurerm_resource_group.app_identities.id
+  role_definition_name = "Managed Identity Contributor"
+  principal_id         = azurerm_user_assigned_identity.provider.principal_id
+  principal_type       = "ServicePrincipal"
+}
+
+# Attaching an identity to a container app is assign on that identity
+# (above), granted here on the per-app group only.
+resource "azurerm_role_assignment" "provider_app_identities_operator" {
+  scope                = azurerm_resource_group.app_identities.id
+  role_definition_name = "Managed Identity Operator"
+  principal_id         = azurerm_user_assigned_identity.provider.principal_id
+  principal_type       = "ServicePrincipal"
+}

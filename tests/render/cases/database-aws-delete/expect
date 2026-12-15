@@ -1,0 +1,5 @@
+# ADR-0029: deletionPolicy Delete composes the instance and its secret with
+# every management policy, so deleting the Database deletes both.
+field rds-instance spec.managementPolicies ["*"]
+field store-secret spec.managementPolicies ["*"]
+field rds-instance spec.forProvider.skipFinalSnapshot true

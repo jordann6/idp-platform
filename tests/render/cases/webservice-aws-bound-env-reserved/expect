@@ -1,0 +1,2 @@
+# ADR-0029: a bound service cannot shadow the injected connection values.
+render fail env names starting with DB_ are reserved

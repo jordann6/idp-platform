@@ -48,6 +48,9 @@ spec:
           properties:
             spec:
               type: object
+              x-kubernetes-validations:
+                - rule: "!has(self.databaseRef) || !has(self.env) || self.env.all(k, !k.startsWith('DB_'))"
+                  message: with databaseRef set, env names starting with DB_ are reserved for the Database binding (ADR-0029).
               required:
                 - image
                 - owner
@@ -136,6 +139,23 @@ spec:
                   description: Chargeback code, carried to the CostCenter cloud tag.
                   type: string
                   pattern: "^cc-[0-9]{4}$"
+                databaseRef:
+                  description: >-
+                    A Database in this namespace for the service to use. The
+                    service gets its own identity that can read only that
+                    database's password. It receives DB_HOST, DB_PORT,
+                    DB_NAME, DB_USER, and DB_SSLMODE as plain values and
+                    DB_PASSWORD from the cloud secret store, never from git
+                    (ADR-0029). Omit it for a service with no database.
+                  type: object
+                  required:
+                    - name
+                  properties:
+                    name:
+                      type: string
+                      x-kubernetes-validations:
+                        - rule: "self.matches('^[a-z]([a-z0-9-]{0,28}[a-z0-9])?$') && !self.contains('--')"
+                          message: databaseRef.name must name a Database in this namespace.
             status:
               type: object
               properties:
@@ -145,3 +165,23 @@ spec:
                     an internal service it resolves only inside the platform
                     network.
                   type: string
+                binding:
+                  description: >-
+                    State of the databaseRef binding. Never carries a
+                    credential, only whether the service can read one and why
+                    not.
+                  type: object
+                  properties:
+                    database:
+                      description: The Database the service is bound to.
+                      type: string
+                    state:
+                      description: Bound when the running service has its own identity, a read grant on the Database's secret, and the password of the Database's current credentialGeneration. Pending while any of them is being created or rolled out. A reference that cannot be resolved (no such Database in this namespace, or one on another cloud) is not a state here; it stops the pipeline and shows as Synced False with the reason, and the service keeps running as it was.
+                      type: string
+                      enum: [Bound, Pending]
+                    reason:
+                      description: Why the binding is not Bound, for example that the Database does not exist in this namespace or is on another cloud.
+                      type: string
+                    credentialGeneration:
+                      description: The Database credentialGeneration the running service was started with.
+                      type: integer

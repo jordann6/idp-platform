@@ -1,0 +1,12 @@
+# ADR-0029: the grant is ready, so a running unbound service moves to its own
+# account, pins version 3 of the secret (generation 2), and gains Direct VPC
+# egress to the private Cloud SQL address, private ranges only.
+resource service present
+field service spec.forProvider.template.vpcAccess.egress PRIVATE_RANGES_ONLY
+field service spec.forProvider.template.vpcAccess.networkInterfaces.0.subnetwork idp-platform-us-east
+field service spec.forProvider.template.containers.0.env.6.name DB_PASSWORD
+field service spec.forProvider.template.containers.0.env.6.valueSource.secretKeyRef.secret idp-team-data-orders
+field service spec.forProvider.template.containers.0.env.6.valueSource.secretKeyRef.version 3
+field service spec.forProvider.template.containers.0.env.6.value absent
+xr field status.binding.state Pending
+xr field status.binding.reason Rolling out credential generation 2.

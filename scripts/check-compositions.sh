@@ -3,11 +3,13 @@
 # tests/render/cases/<case>/:
 #
 #   1. crossplane render runs the case's XR (xr.yaml, plus observed.yaml when
-#      the case needs provider state) through the Composition its kind and
+#      the case needs provider state and required.yaml when its pipeline asks
+#      for a resource by name, such as a bound Database) through the
+#      Composition its kind and
 #      cloud label select, with the real functions and EnvironmentConfigs.
 #   2. crossplane resource validate checks the XR and every composed resource
 #      against the XRDs and the CRDs of the providers make installs
-#      (crossplane/providers/*/providers.yaml and database.yaml), including
+#      (crossplane/providers/*/providers.yaml, database.yaml, and binding.yaml), including
 #      unknown fields; a kind with no schema fails the check. This is the gap
 #      that let the Cloud Run ports bug through (ADR-0022).
 #   3. tests/render/activation.mjs checks that every composed type is
@@ -50,7 +52,7 @@ awk 'BEGIN { RS = "\n---\n" } /\nkind: Function\n/ { printf "---\n%s\n", $0 }' \
 # provider is in no manifest fails as a missing schema.
 mkdir -p "$work/schemas"
 cp crossplane/xrds/*.yaml "$work/schemas/"
-for manifest in crossplane/providers/*/providers.yaml crossplane/providers/*/database.yaml; do
+for manifest in crossplane/providers/*/providers.yaml crossplane/providers/*/database.yaml crossplane/providers/*/binding.yaml; do
   awk 'BEGIN { RS = "\n---\n" } /\nkind: Provider\n/ { printf "---\n%s\n", $0 }' "$manifest"
 done > "$work/schemas/providers.yaml"
 
@@ -75,7 +77,12 @@ for template in crossplane/providers/*/platform-*.yaml; do
 done
 
 userinfo=policies/tests/require-review-source/argocd/userinfo.yaml
-policies=(policies/*.yaml)
+# Image signature policies verify against registries and Rekor, so they are
+# left to scripts/check-image-policy.sh; everything else here is offline.
+policies=()
+for policy in policies/*.yaml; do
+  grep -q '^kind: ImageValidatingPolicy$' "$policy" || policies+=("$policy")
+done
 
 count=0
 for dir in tests/render/cases/*/; do
@@ -92,6 +99,9 @@ for dir in tests/render/cases/*/; do
 
   observed=()
   [ -f "$dir/observed.yaml" ] && observed=(-o "$dir/observed.yaml")
+  # ADR-0029: resources the pipeline asks for by name, such as the Database a
+  # WebService binds to, mocked per case.
+  [ -f "$dir/required.yaml" ] && observed+=(-e "$dir/required.yaml")
 
   render() {
     crossplane render "$xr" "$composition" "$work/functions.yaml" \

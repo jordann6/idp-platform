@@ -1,0 +1,7 @@
+# Rotation (ADR-0029 decision 3): credentialGeneration 2 over a password at
+# generation 1 generates a new password and asks the provider to write a new
+# version. The connection Secret keeps the old value until the new one is
+# observed, so nothing reads a password the database has not received.
+annotation admin-password platform.jordandesigns.io/credential-generation 2
+differs admin-password data.password YWFhYWFhYWFhYWFh
+field store-version spec.forProvider.secretStringWoVersion 2

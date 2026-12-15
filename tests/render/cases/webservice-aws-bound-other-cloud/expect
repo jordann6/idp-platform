@@ -1,0 +1,2 @@
+# ADR-0029: a Database on another cloud is refused, and the running service is kept as it is.
+render fail Database orders is on gcp, this WebService is on aws

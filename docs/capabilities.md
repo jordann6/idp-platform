@@ -39,7 +39,7 @@ The repository was deleted and recreated on 2026-10-07 to remove pull request re
 | Service template that makes a repository, a pipeline, a claim and an entity | backstage/templates/service | Previously shown | ADR-0024 build step 5 on all three clouds |
 | Deploy template that promotes a built digest | backstage/templates/deploy | Previously shown | ADR-0024, PRs #68, #71, #74 |
 | Rollback through the deploy template with a previous digest | backstage/templates/deploy | Implemented | The design states it (ADR-0024). It has never been run |
-| Claim and entity pairing check, eleven fields compared | scripts/check-claim-entities.sh | Newly verified | Passes on a clean checkout. Planted failures shown in ADR-0024 build step 4 |
+| Claim and entity pairing check, twelve fields compared (database added by ADR-0029) | scripts/check-claim-entities.sh | Newly verified | Passes on a clean checkout. Planted failures shown in ADR-0024 build step 4 |
 | Orphan check across GitHub, ECR Public and the catalog | scripts/check-scaffolded-repos.sh | Previously shown | ADR-0024, zero in all three after build step 5 |
 | The cloud comes from the team, never from a form field | groups.yaml annotation, templates | Previously shown | ADR-0012 as built |
 | GitHub sign-in limited to catalog Users | backstage/app, users.yaml | Previously shown | ADR-0019 (refusal and acceptance) |

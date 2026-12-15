@@ -220,22 +220,34 @@ crossplane-install:
 
 # Sub-providers installed for the current phase; must match providers.yaml.
 # DATABASE=1 adds the Database sub-providers from database.yaml on AWS and
-# Azure (GCP's sql is always installed); they stay out by default for the
-# memory budget (ADR-0010) and are removed with <cloud>-database-remove.
+# Azure (GCP's sql is always installed), and on all three clouds the binding
+# sub-providers from binding.yaml (ADR-0029: cloud secret store, per-app
+# identity). They stay out by default for the memory budget (ADR-0010) and
+# are removed with <cloud>-database-remove.
 DATABASE ?= 0
 AWS_SUBPROVIDERS := provider-aws-ecs provider-aws-elbv2
+AWS_BINDING_KINDS := secrets.secretsmanager.aws.m.upbound.io secretversions.secretsmanager.aws.m.upbound.io roles.iam.aws.m.upbound.io rolepolicies.iam.aws.m.upbound.io
 ifeq ($(DATABASE),1)
-AWS_SUBPROVIDERS += provider-aws-rds
+AWS_SUBPROVIDERS += provider-aws-rds provider-aws-secretsmanager provider-aws-iam
 endif
+
+# Refuse when any managed resource of the given kinds exists: deleting their
+# provider would leave the cloud resources without a controller. A kind whose
+# CRD is already gone counts as zero.
+define refuse_if_managed
+	@n=$$( for k in $(1); do $(KCTL) get $$k -A -o name 2>/dev/null; done | grep -c . || true); if [ "$$n" != "0" ]; then echo "Refusing: $$n $(2) resources still exist. Delete the Database and WebService XRs first."; exit 1; fi
+endef
 INGRESS_TF       := ../aws/ingress
 
 aws-provider:
 	$(KCTL) apply -f ../../crossplane/providers/aws/runtime-config.yaml
 	$(KCTL) apply -f ../../crossplane/providers/aws/providers.yaml
 	$(if $(filter 1,$(DATABASE)),$(KCTL) apply -f ../../crossplane/providers/aws/database.yaml)
+	$(if $(filter 1,$(DATABASE)),$(KCTL) apply -f ../../crossplane/providers/aws/binding.yaml)
 	$(KCTL) wait provider.pkg.crossplane.io/provider-family-aws $(addprefix provider.pkg.crossplane.io/,$(AWS_SUBPROVIDERS)) --for=condition=Healthy=True --timeout=600s
 	$(KCTL) apply -f ../../crossplane/providers/aws/mrap.yaml
 	$(if $(filter 1,$(DATABASE)),$(KCTL) apply -f ../../crossplane/providers/aws/mrap-database.yaml)
+	$(if $(filter 1,$(DATABASE)),$(KCTL) apply -f ../../crossplane/providers/aws/mrap-binding.yaml)
 	for p in $(AWS_SUBPROVIDERS); do until $(KCTL) -n crossplane-system get pod -l pkg.crossplane.io/provider=$$p -o name | grep -q .; do sleep 2; done; $(KCTL) -n crossplane-system wait pod -l pkg.crossplane.io/provider=$$p --for=condition=Ready --timeout=600s || exit 1; done
 	$(call wait_config_settled,clusterproviderconfig.aws.m.upbound.io/aws)
 	@arn=$$(terraform -chdir=$(AUTH_TF) output -raw provider_role_arn) && test -n "$$arn" && sed "s|__PROVIDER_ROLE_ARN__|$$arn|" ../../crossplane/providers/aws/cluster-provider-config.yaml | $(KCTL) apply -f -
@@ -280,12 +292,24 @@ aws-ingress-clean:
 # back from RDS, so push the new one; otherwise the connection Secret holds a
 # password RDS never received. The password reaches the AWS CLI through a
 # private temporary file, removed on exit, never on the command line.
+# ADR-0029: a retained Secrets Manager secret is the same kind of leak. Its
+# external name is its ARN, which ends in a random suffix, so the new MR's
+# CreateSecret fails with ResourceExistsException until the ARN is looked up
+# by the secret's fixed name and set. Its new SecretVersion then writes the
+# rebuilt password, the same one pushed to RDS below. A Database whose secret
+# was deleted (deletionPolicy Delete) has nothing to adopt; the step says so.
 .PHONY: rds-readopt
 rds-readopt:
 	@test -n "$(NS)" && test -n "$(NAME)" || { echo "usage: make rds-readopt NS=<namespace> NAME=<database>"; exit 1; }
 	@id=$$(aws rds describe-db-instances --region us-east-1 --db-instance-identifier idp-$(NS)-$(NAME) --query 'DBInstances[0].DbiResourceId' --output text) && test -n "$$id" && \
 	mr=$$($(KCTL) -n $(NS) get instance.rds.aws.m.upbound.io -l crossplane.io/composite=$(NAME) -o name) && test -n "$$mr" && \
 	$(KCTL) -n $(NS) annotate $$mr crossplane.io/external-name=$$id --overwrite
+	@err=$$(mktemp) && trap 'rm -f '$$err EXIT && \
+	if arn=$$(aws secretsmanager describe-secret --region us-east-1 --secret-id idp/$(NS)/$(NAME) --query ARN --output text 2> $$err); then :; \
+	elif grep -q ResourceNotFoundException $$err; then arn=; else cat $$err >&2; exit 1; fi && \
+	if [ -z "$$arn" ]; then echo "no retained secret idp/$(NS)/$(NAME); the Composition creates one"; else \
+	mr=$$($(KCTL) -n $(NS) get secret.secretsmanager.aws.m.upbound.io -l crossplane.io/composite=$(NAME) -o name) && test -n "$$mr" && \
+	$(KCTL) -n $(NS) annotate $$mr crossplane.io/external-name=$$arn --overwrite; fi
 	@until $(KCTL) -n $(NS) get secret $(NAME)-master >/dev/null 2>&1; do sleep 5; done
 	@req=$$(mktemp) && chmod 600 $$req && trap 'rm -f '$$req EXIT && \
 	$(KCTL) -n $(NS) get secret $(NAME)-master -o jsonpath='{.data.password}' | python3 -c 'import base64,json,sys; print(json.dumps({"DBInstanceIdentifier": sys.argv[1], "MasterUserPassword": base64.b64decode(sys.stdin.read()).decode(), "ApplyImmediately": True}))' idp-$(NS)-$(NAME) > $$req && \
@@ -296,19 +320,26 @@ rds-readopt:
 # the cloud resource without a controller.
 aws-database-remove:
 	@n=$$($(KCTL) get instances.rds.aws.m.upbound.io -A -o name 2>/dev/null | grep -c . || true); if [ "$$n" != "0" ]; then echo "Refusing: $$n RDS instances still exist. Delete the Database XRs first."; exit 1; fi
+	$(call refuse_if_managed,$(AWS_BINDING_KINDS),secret or app identity)
 	$(KCTL) delete -f ../../crossplane/providers/aws/mrap-database.yaml --ignore-not-found
+	$(KCTL) delete -f ../../crossplane/providers/aws/mrap-binding.yaml --ignore-not-found
 	$(KCTL) delete provider.pkg.crossplane.io/provider-aws-rds --ignore-not-found
+	$(KCTL) delete -f ../../crossplane/providers/aws/binding.yaml --ignore-not-found
 
 azure-database-remove:
 	@n=$$( { $(KCTL) get flexibleservers.dbforpostgresql.azure.m.upbound.io -A -o name 2>/dev/null; $(KCTL) get flexibleserverdatabases.dbforpostgresql.azure.m.upbound.io -A -o name 2>/dev/null; } | grep -c . || true); if [ "$$n" != "0" ]; then echo "Refusing: $$n Flexible Server resources still exist. Delete the Database XRs first."; exit 1; fi
+	$(call refuse_if_managed,$(AZURE_BINDING_KINDS),secret or app identity)
 	$(KCTL) delete -f ../../crossplane/providers/azure/mrap-database.yaml --ignore-not-found
+	$(KCTL) delete -f ../../crossplane/providers/azure/mrap-binding.yaml --ignore-not-found
 	$(KCTL) delete -f ../../crossplane/providers/azure/database.yaml --ignore-not-found
+	$(KCTL) delete -f ../../crossplane/providers/azure/binding.yaml --ignore-not-found
 
 # Sub-providers installed for the current phase; must match providers.yaml.
 AZURE_SUBPROVIDERS := provider-azure-containerapp
 ifeq ($(DATABASE),1)
-AZURE_SUBPROVIDERS += provider-azure-dbforpostgresql
+AZURE_SUBPROVIDERS += provider-azure-dbforpostgresql provider-azure-keyvault provider-azure-managedidentity provider-azure-authorization
 endif
+AZURE_BINDING_KINDS := secrets.keyvault.azure.m.upbound.io userassignedidentities.managedidentity.azure.m.upbound.io roleassignments.authorization.azure.m.upbound.io
 AZURE_APPS_TF      := ../azure/apps
 
 .PHONY: azure-provider azure-verify azure-verify-delete azure-apps azure-apps-clean
@@ -317,14 +348,16 @@ azure-provider:
 	$(KCTL) apply -f ../../crossplane/providers/azure/runtime-config.yaml
 	$(KCTL) apply -f ../../crossplane/providers/azure/providers.yaml
 	$(if $(filter 1,$(DATABASE)),$(KCTL) apply -f ../../crossplane/providers/azure/database.yaml)
+	$(if $(filter 1,$(DATABASE)),$(KCTL) apply -f ../../crossplane/providers/azure/binding.yaml)
 	$(KCTL) wait provider.pkg.crossplane.io/provider-family-azure $(addprefix provider.pkg.crossplane.io/,$(AZURE_SUBPROVIDERS)) --for=condition=Healthy=True --timeout=600s
 	$(KCTL) apply -f ../../crossplane/providers/azure/mrap.yaml
 	$(if $(filter 1,$(DATABASE)),$(KCTL) apply -f ../../crossplane/providers/azure/mrap-database.yaml)
+	$(if $(filter 1,$(DATABASE)),$(KCTL) apply -f ../../crossplane/providers/azure/mrap-binding.yaml)
 	$(call wait_provider_pod,provider-family-azure)
 	for p in $(AZURE_SUBPROVIDERS); do until $(KCTL) -n crossplane-system get pod -l pkg.crossplane.io/provider=$$p -o name | grep -q .; do sleep 2; done; $(KCTL) -n crossplane-system wait pod -l pkg.crossplane.io/provider=$$p --for=condition=Ready --timeout=600s || exit 1; done
 	$(call wait_config_settled,clusterproviderconfig.azure.m.upbound.io/azure)
 	@client=$$(terraform -chdir=$(AZURE_AUTH_TF) output -raw client_id) && tenant=$$(terraform -chdir=$(AZURE_AUTH_TF) output -raw tenant_id) && sub=$$(terraform -chdir=$(AZURE_AUTH_TF) output -raw subscription_id) && test -n "$$client" && test -n "$$tenant" && test -n "$$sub" && sed -e "s|__AZURE_CLIENT_ID__|$$client|" -e "s|__AZURE_TENANT_ID__|$$tenant|" -e "s|__AZURE_SUBSCRIPTION_ID__|$$sub|" ../../crossplane/providers/azure/cluster-provider-config.yaml | $(KCTL) apply -f -
-	@sub=$$(terraform -chdir=$(AZURE_AUTH_TF) output -raw subscription_id) && test -n "$$sub" && sed "s|__AZURE_SUBSCRIPTION_ID__|$$sub|" ../../crossplane/providers/azure/platform-azure-subscription.yaml | $(KCTL) apply -f -
+	@sub=$$(terraform -chdir=$(AZURE_AUTH_TF) output -raw subscription_id) && kv=$$(terraform -chdir=$(AZURE_AUTH_TF) output -raw key_vault_id) && test -n "$$sub" && test -n "$$kv" && sed -e "s|__AZURE_SUBSCRIPTION_ID__|$$sub|" -e "s|__AZURE_KEY_VAULT_ID__|$$kv|" ../../crossplane/providers/azure/platform-azure-subscription.yaml | $(KCTL) apply -f -
 
 azure-verify:
 	$(KCTL) apply -f ../../crossplane/verify/azure-resource-group.yaml
@@ -347,8 +380,12 @@ azure-apps-clean:
 
 # Sub-providers installed for the current phase; must match providers.yaml.
 GCP_SUBPROVIDERS := provider-gcp-cloudrun provider-gcp-sql
+GCP_BINDING_KINDS := secrets.secretmanager.gcp.m.upbound.io secretversions.secretmanager.gcp.m.upbound.io secretiammembers.secretmanager.gcp.m.upbound.io serviceaccounts.cloudplatform.gcp.m.upbound.io
+ifeq ($(DATABASE),1)
+GCP_SUBPROVIDERS += provider-gcp-secretmanager provider-gcp-cloudplatform
+endif
 
-.PHONY: gcp-provider gcp-adc gcp-verify gcp-verify-delete
+.PHONY: gcp-provider gcp-adc gcp-verify gcp-verify-delete gcp-database-remove
 
 # ADR-0001: the external_account config holds no key material, so it is a
 # ConfigMap, generated from crossplane-auth outputs and never committed. The
@@ -361,11 +398,19 @@ gcp-adc:
 gcp-provider: gcp-adc
 	$(KCTL) apply -f ../../crossplane/providers/gcp/runtime-config.yaml
 	$(KCTL) apply -f ../../crossplane/providers/gcp/providers.yaml
+	$(if $(filter 1,$(DATABASE)),$(KCTL) apply -f ../../crossplane/providers/gcp/binding.yaml)
 	$(KCTL) wait provider.pkg.crossplane.io/provider-family-gcp $(addprefix provider.pkg.crossplane.io/,$(GCP_SUBPROVIDERS)) --for=condition=Healthy=True --timeout=600s
 	$(KCTL) apply -f ../../crossplane/providers/gcp/mrap.yaml
+	$(if $(filter 1,$(DATABASE)),$(KCTL) apply -f ../../crossplane/providers/gcp/mrap-binding.yaml)
 	for p in $(GCP_SUBPROVIDERS); do until $(KCTL) -n crossplane-system get pod -l pkg.crossplane.io/provider=$$p -o name | grep -q .; do sleep 2; done; $(KCTL) -n crossplane-system wait pod -l pkg.crossplane.io/provider=$$p --for=condition=Ready --timeout=600s || exit 1; done
 	$(call wait_config_settled,clusterproviderconfig.gcp.m.upbound.io/gcp)
 	@project=$$(terraform -chdir=$(GCP_AUTH_TF) output -raw project_id) && test -n "$$project" && sed "s|__GCP_PROJECT_ID__|$$project|" ../../crossplane/providers/gcp/cluster-provider-config.yaml | $(KCTL) apply -f -
+
+# GCP's sql provider is always installed, so only the binding set comes off.
+gcp-database-remove:
+	$(call refuse_if_managed,$(GCP_BINDING_KINDS),secret or app identity)
+	$(KCTL) delete -f ../../crossplane/providers/gcp/mrap-binding.yaml --ignore-not-found
+	$(KCTL) delete -f ../../crossplane/providers/gcp/binding.yaml --ignore-not-found
 
 # The verify sub-provider is installed here and removed by gcp-verify-delete,
 # so it never stays in the memory budget (crossplane/providers/gcp/verify.yaml).

@@ -1,0 +1,13 @@
+# ADR-0029: AWS runs the bound task definition, so the binding is Bound at
+# generation 1, and nothing else changes.
+count TaskDefinition 1
+field service spec.forProvider.taskDefinition arn:aws:ecs:us-east-1:ACCOUNT_ID:task-definition/idp-team-demo-web-a:2
+xr field status.binding.state Bound
+xr field status.binding.credentialGeneration 1
+xr ready True
+# ADR-0029 deletion order: the role and its policy outlive the Service.
+resource usage-execution-role present
+resource usage-execution-role-policy present
+field usage-execution-role spec.of.kind Role
+field usage-execution-role spec.by.kind Service
+field usage-execution-role-policy spec.of.kind RolePolicy

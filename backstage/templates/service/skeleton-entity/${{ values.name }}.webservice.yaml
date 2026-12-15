@@ -23,6 +23,7 @@ metadata:
     platform.jordandesigns.io/visibility: ${{ values.visibility }}
     platform.jordandesigns.io/max-instances: "${{ values.maxInstances }}"
     platform.jordandesigns.io/environment: ${{ values.environment }}
+    platform.jordandesigns.io/database: ${{ values.database }}
     platform.jordandesigns.io/cost-center: ${{ values.costCenter }}
     platform.jordandesigns.io/requested-by: ${{ values.owner }}
   links:
@@ -36,3 +37,5 @@ spec:
   lifecycle: ${{ values.environment }}
   owner: group:default/${{ values.namespace }}
   system: webservices
+  dependsOn:
+    - resource:default/${{ values.namespace }}-${{ values.database }}

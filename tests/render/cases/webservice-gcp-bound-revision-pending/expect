@@ -1,0 +1,2 @@
+# ADR-0029: the new revision exists but is not ready yet, so not Bound.
+xr field status.binding.state Pending

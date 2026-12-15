@@ -5,6 +5,6 @@ user: user:default/jordann6
 parameters:
   name: web-b
   team: group:default/team-demo
-  image: public.ecr.aws/nginx/nginx-unprivileged@sha256:59678856b05324b7f6371f26eb1520be7fcd8bdc8ab380fc4913db8503e5a842
+  image: public.ecr.aws/l1l7k5g9/idp-platform-apps/platform.reference-app@sha256:f4ec80e0c797bcd2448f9a845744a6754be6c14c553655648433ac2a6b31e59a
   visibility: public
   costCenter: cc-1001
