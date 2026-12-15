@@ -240,24 +240,30 @@ resource "google_project_iam_member" "app_identities" {
   member  = google_service_account.provider.member
 }
 
-# Running a Cloud Run service as an account is actAs on that account. Granted
-# at project level, it would cover the provider's own account, so it is
-# conditioned on the per-app prefix. Whether IAM evaluates resource.name for
-# actAs is not documented; if it does not, the condition denies every call,
-# which fails closed and shows on the first live deploy (ADR-0029 live list).
+# Running a Cloud Run service as an account is actAs on that account. It was
+# conditioned on resource.name starting with the idp-app- prefix, but IAM
+# supplies no resource attributes for service accounts, so the condition was
+# never true and every Cloud Run create was refused (live, 2026-12-15,
+# ADR-0029). It is now a role holding only actAs, unconditioned, in a project
+# whose only accounts are the provider, the per-app accounts, the shared
+# runtime account, and the default compute account, and only the provider
+# holds a project role. The leak: the provider could run a service as itself.
+# Only the Composition names the runtime account (idp-app-<hash>); a claim
+# cannot. serviceAccountUser is not used because it also carries get and list.
+resource "google_project_iam_custom_role" "act_as_app_identities" {
+  role_id     = "idpCrossplaneActAsAppIdentities"
+  title       = "idp-platform Crossplane actAs on runtime accounts"
+  description = "Run Cloud Run services as per-app runtime accounts for xwebservice-gcp (ADR-0029)."
+  permissions = ["iam.serviceAccounts.actAs"]
+}
+
 #trivy:ignore:GCP-0011
 resource "google_project_iam_member" "act_as_app_identities" {
-  #checkov:skip=CKV_GCP_41:Conditioned on the idp-app- account prefix; a per-account grant would need project-wide setIamPolicy on accounts, a wider right (ADR-0029).
-  #checkov:skip=CKV_GCP_49:Same condition and reason as CKV_GCP_41 (ADR-0029).
+  #checkov:skip=CKV_GCP_41:IAM gives service accounts no resource attributes, so actAs cannot be conditioned per account; a per-account grant needs project-wide setIamPolicy on accounts, a wider right (ADR-0029).
+  #checkov:skip=CKV_GCP_49:Same reason as CKV_GCP_41 (ADR-0029).
   project = local.project_id
-  role    = "roles/iam.serviceAccountUser"
+  role    = google_project_iam_custom_role.act_as_app_identities.id
   member  = google_service_account.provider.member
-
-  condition {
-    title       = "idp-app-accounts-only"
-    description = "actAs only on per-app runtime accounts, never on the provider's own (ADR-0029)."
-    expression  = "resource.name.startsWith(\"projects/-/serviceAccounts/idp-app-\")"
-  }
 }
 
 # Secret Manager supplies resource.name to IAM conditions, so the secret
