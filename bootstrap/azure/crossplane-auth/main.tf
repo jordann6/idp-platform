@@ -268,6 +268,14 @@ data "azurerm_role_definition" "kv_secrets_user" {
   name = "Key Vault Secrets User"
 }
 
+# GuidEquals in an ABAC condition takes the bare GUID, as in Microsoft's
+# delegation examples. The data source's role_definition_id is the full
+# /providers/Microsoft.Authorization/roleDefinitions/<guid> path, which would
+# make the condition invalid or never match.
+locals {
+  kv_secrets_user_guid = basename(data.azurerm_role_definition.kv_secrets_user.role_definition_id)
+}
+
 data "azurerm_role_definition" "rbac_admin" {
   name = "Role Based Access Control Administrator"
 }
@@ -299,7 +307,7 @@ resource "azurerm_role_assignment" "provider_kv_grant_secrets_user" {
      )
      OR
      (
-      @Request[Microsoft.Authorization/roleAssignments:RoleDefinitionId] ForAnyOfAnyValues:GuidEquals {${data.azurerm_role_definition.kv_secrets_user.role_definition_id}}
+      @Request[Microsoft.Authorization/roleAssignments:RoleDefinitionId] ForAnyOfAnyValues:GuidEquals {${local.kv_secrets_user_guid}}
       AND
       @Request[Microsoft.Authorization/roleAssignments:PrincipalType] ForAnyOfAnyValues:StringEqualsIgnoreCase {'ServicePrincipal'}
      )
@@ -311,7 +319,7 @@ resource "azurerm_role_assignment" "provider_kv_grant_secrets_user" {
      )
      OR
      (
-      @Resource[Microsoft.Authorization/roleAssignments:RoleDefinitionId] ForAnyOfAnyValues:GuidEquals {${data.azurerm_role_definition.kv_secrets_user.role_definition_id}}
+      @Resource[Microsoft.Authorization/roleAssignments:RoleDefinitionId] ForAnyOfAnyValues:GuidEquals {${local.kv_secrets_user_guid}}
      )
     )
   COND
