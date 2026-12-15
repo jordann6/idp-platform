@@ -1,7 +1,7 @@
 # ADR-0027: import the laptop-built Backstage image into the EC2 control
 # plane's containerd. The aws_ssm connection carries the tar through the
 # transfer bucket, whose objects expire after a day, so no registry or pull
-# credential is involved (as with the Lima import in ADR-0019).
+# credential is involved (the same pullPolicy Never model as ADR-0019).
 - name: Import the Backstage image into K3s
   hosts: idp-control-plane
   become: true

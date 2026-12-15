@@ -41,7 +41,7 @@ Three defects surfaced, all in the tooling around the restore, none in the resto
 
 ## ADR-0027: The control plane moves to one private EC2 instance, reached through SSM, with egress through a per-session NAT gateway
 
-Status: Proposed (2026-12-09). v2 Phase 2. Supersedes the host choice in ADR-0010; its stop guard and its memory lessons carry over. Amends ADR-0008, whose network had no internet gateway, and ADR-0022, whose ingress root created it. Costed in docs/cost-estimate-phase2.md before anything was built. Nothing in this ADR exists in a cloud yet.
+Status: Accepted (P1 to P5 passed live 2026-12-09). Proposed 2026-12-09. v2 Phase 2. Supersedes the host choice in ADR-0010; its stop guard and its memory lessons carry over. Amends ADR-0008, whose network had no internet gateway, and ADR-0022, whose ingress root created it. Costed in docs/cost-estimate-phase2.md before anything was built.
 
 Context. The Lima VM on the MacBook (ADR-0010) had no standing cost, but reconciliation stopped whenever the laptop slept, Backstage was not reachable as a service, and 4 GiB never held all three provider sets at once. v2 needs every cloud reconciling together for the blocking scenarios and an identity-preserving restore onto a new machine. The platform VPC from bootstrap/aws/network is private with no route to the internet (ADR-0008), while the control plane must reach the Azure and GCP APIs, GitHub, ECR Public, the Crossplane and Helm registries, and Sigstore. AWS interface endpoints cannot reach any of those. The session ingress root (ADR-0022) owns the VPC's only internet gateway and promises that the shared private route table never gets an internet route, because ECS tasks and the database subnets use it.
 
@@ -60,7 +60,7 @@ Decision.
 - Recovery groundwork, decided here because it shapes the first install. K3s runs with --cluster-init so k3s etcd-snapshot can write snapshots to S3, and with --secrets-encryption so Secrets are encrypted in etcd. The server token, the service account signing key and the cluster CA material are backed up to the backup bucket under the KMS key, never to Git. The first install on EC2 generates a new signing key and republishes the discovery documents once (make discovery-docs). From then on every restore places the backed-up key before K3s first starts, using K3s's support for pre-created CA and key files, so the issuer and JWKS never change again. The restore procedure itself is ADR-0028.
 - Backups. A dedicated S3 bucket with versioning, public access blocked, object ownership enforced (no ACLs), TLS-only access, and default SSE-KMS with a customer managed key with rotation on ($1 a month).
 - Session model and cost controls. The instance runs only during a session and is stopped between sessions. Stopping keeps the existing guard, which refuses while any managed resource exists. A session is at most 8 hours. A scheduled check in this repository uses a read-only role through GitHub OIDC and fails when the instance is running or the NAT gateway exists past that window. It covers AWS in Phase 2 because that is where the hourly pieces are, and it extends to Azure and GCP in Phase 3 when workloads exist there. The per-cloud budgets in bootstrap/*/budget stay in place.
-- The Lima definition stays in bootstrap/k3s/lima until P5 passes on EC2, then it is removed.
+- The Lima definition stays in bootstrap/k3s/lima until P5 passes on EC2, then it is removed. Done 2026-12-12 after P5 passed (ADR-0028). The definition, the vm-up, vm-stop and vm-destroy targets, the Lima inventory host, and the K3S_HOST switch are gone, and the EC2 instance is the only host.
 
 Consequences.
 
@@ -596,7 +596,7 @@ Azure, Phase 3. provider-azure-dbforpostgresql reconciles FlexibleServer and Fle
 
 ## ADR-0010: Control plane runs in a Lima VM on the MacBook
 
-Status: Accepted (validated 2026-09-30). Amends ADR-0007.
+Status: Superseded by ADR-0027 for the host (2026-12-09); the Lima definition was removed on 2026-12-12. Accepted (validated 2026-09-30). Amends ADR-0007. The stop guard, the deterministic external names, and the memory lessons below still apply on EC2.
 
 Context. ADR-0007 assumes an always-on K3s control plane. No always-on host is available yet, and a cloud VM would add standing cost and put the platform brain inside one of the clouds it manages. The available host is an Apple M1 MacBook with 8 GB of RAM and limited free disk, which sleeps.
 
@@ -653,7 +653,7 @@ Amended for web ingress, 2026-10-01 (ADR-0022). A public web service needs an in
 
 ## ADR-0007: Control plane stays on K3s; EKS is a provisioned type, not the platform brain
 
-Status: Accepted. Amended by ADR-0010 (K3s host is a Lima VM on the laptop, not always on).
+Status: Accepted. Amended by ADR-0010 (K3s host is a Lima VM on the laptop, not always on), whose host choice ADR-0027 replaced (one private EC2 instance, run per session).
 
 Context. EKS was considered as the control plane that runs Backstage, Argo, and Crossplane. It is the most production-like option but has a standing control-plane cost of roughly $73/month per cluster that cannot be paused. The deeper problem is that the control plane is the platform brain: Crossplane's record of every cloud resource it provisioned lives inside the cluster as Kubernetes objects. Destroying that cluster while claims are live orphans billed cloud resources with no controller left to clean them up. It also forces a full Phase 0 re-bootstrap on every demo and leaves nothing running between demos.
 

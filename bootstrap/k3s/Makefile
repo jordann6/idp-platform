@@ -1,4 +1,3 @@
-VM            := idp-k3s
 KUBECONFIG    := $(HOME)/.kube/idp-k3s.yaml
 KCTL          := kubectl --kubeconfig $(KUBECONFIG) --context idp-k3s
 ISSUER_TF     := ../aws/oidc-issuer
@@ -11,17 +10,15 @@ DISCOVERY_DIR := $(ISSUER_TF)/discovery
 CP_TF         := ../aws/control-plane
 EGRESS_TF     := ../aws/egress
 
-# ADR-0027: the EC2 control plane is the default host. K3S_HOST=idp-k3s targets
-# the Lima VM (ADR-0010), kept until P5 passes on EC2. Both serve the API on
-# 127.0.0.1:6443 on the Mac (Lima by its port forward, EC2 by make cp-tunnel),
-# so the kubeconfig and every kubectl target work unchanged.
-K3S_HOST      ?= idp-control-plane
+# ADR-0027: the control plane is the EC2 instance, the only Ansible host. make
+# cp-tunnel serves its API on 127.0.0.1:6443 on the Mac, so the kubeconfig and
+# every kubectl target point there. The Lima VM (ADR-0010) was removed after
+# P5 passed.
 # macOS kills Ansible's forked workers once the aws_ssm connection has loaded
 # botocore ("A worker was found in a dead state"). No effect on Linux.
 export OBJC_DISABLE_INITIALIZE_FORK_SAFETY := YES
 CP_ID          = $$(terraform -chdir=$(CP_TF) output -raw instance_id)
 CP_VARS        = -e cp_instance_id=$$(terraform -chdir=../$(CP_TF) output -raw instance_id) -e cp_transfer_bucket=$$(terraform -chdir=../$(CP_TF) output -raw transfer_bucket) -e cp_backup_bucket=$$(terraform -chdir=../$(CP_TF) output -raw backup_bucket) -e cp_kms_key_arn=$$(terraform -chdir=../$(CP_TF) output -raw backup_kms_key_arn)
-HOST_VARS      = $(if $(filter idp-control-plane,$(K3S_HOST)),$(CP_VARS))
 
 # Provider Healthy can read True before the runtime pod exists, so also wait
 # for the provider pod itself to be Ready. Crossplane v2 keeps a provider's
@@ -40,22 +37,13 @@ define wait_config_settled
 	@if $(KCTL) get $(1) -o jsonpath='{.metadata.deletionTimestamp}' 2>/dev/null | grep -q .; then echo "waiting for terminating $(1)"; $(KCTL) wait --for=delete $(1) --timeout=300s; fi
 endef
 
-.PHONY: vm-up vm-stop vm-destroy k3s k3s-check verify discovery-docs guard-no-managed
-
-vm-up:
-	if limactl list -q | grep -qx $(VM); then limactl start $(VM); else limactl start --name=$(VM) --tty=false lima/idp-k3s.yaml; fi
-
-vm-stop: guard-no-managed
-	limactl stop $(VM)
-
-vm-destroy: guard-no-managed
-	limactl delete --force $(VM)
+.PHONY: k3s k3s-check verify discovery-docs guard-no-managed
 
 k3s:
-	cd ansible && ansible-playbook k3s.yml --limit $(K3S_HOST) -e issuer_url=$$(terraform -chdir=../$(ISSUER_TF) output -raw issuer_url) $(HOST_VARS)
+	cd ansible && ansible-playbook k3s.yml --limit idp-control-plane -e issuer_url=$$(terraform -chdir=../$(ISSUER_TF) output -raw issuer_url) $(CP_VARS)
 
 k3s-check:
-	cd ansible && ansible-playbook k3s.yml --limit $(K3S_HOST) --check --diff -e issuer_url=$$(terraform -chdir=../$(ISSUER_TF) output -raw issuer_url) $(HOST_VARS)
+	cd ansible && ansible-playbook k3s.yml --limit idp-control-plane --check --diff -e issuer_url=$$(terraform -chdir=../$(ISSUER_TF) output -raw issuer_url) $(CP_VARS)
 
 # ADR-0027 session order: terraform apply bootstrap/aws/egress, make cp-start,
 # make cp-tunnel (its own terminal), work, make cp-stop, terraform destroy
@@ -91,7 +79,7 @@ SNAPSHOT_NAME ?= session
 cp-snapshot:
 	cd ansible && ansible idp-control-plane --become -m ansible.builtin.command -a "/usr/local/bin/k3s etcd-snapshot save --name $(SNAPSHOT_NAME)" $(CP_VARS)
 
-# Same guard as vm-stop (ADR-0010): stopping with live managed resources
+# The ADR-0010 stop guard, carried over by ADR-0027: stopping with live managed resources
 # leaves billed cloud resources with no controller. A snapshot goes to S3
 # first, so the latest state survives the stop.
 cp-stop: guard-no-managed cp-snapshot
@@ -207,10 +195,11 @@ discovery-docs:
 	@grep -q "$$(terraform -chdir=$(ISSUER_TF) output -raw issuer_url)" $(DISCOVERY_DIR)/openid-configuration.json || (echo "issuer in discovery doc does not match Terraform output" && exit 1)
 	@echo "Wrote discovery docs to $(DISCOVERY_DIR)"
 
-# ADR-0010: stopping or deleting the VM with live managed resources leaves
-# billed cloud resources with no controller reconciling them.
+# ADR-0010, carried over by ADR-0027: stopping or replacing the control plane
+# with live managed resources leaves billed cloud resources with no controller
+# reconciling them.
 guard-no-managed:
-	@$(KCTL) get --raw /readyz >/dev/null 2>&1 || (echo "Refusing: cluster unreachable, so live managed resources cannot be ruled out. Start the control plane (make cp-start and make cp-tunnel, or make vm-up for Lima) first." && exit 1)
+	@$(KCTL) get --raw /readyz >/dev/null 2>&1 || (echo "Refusing: cluster unreachable, so live managed resources cannot be ruled out. Start the control plane (make cp-start and make cp-tunnel) first." && exit 1)
 	@# A fresh discovery cache: a cached copy that still lists a provider's
 	@# just-deleted kinds makes the managed category query fail (2026-12-09).
 	@d=$$(mktemp -d) && trap 'rm -rf "$$d"' EXIT && \
@@ -498,9 +487,9 @@ backstage-oauth:
 
 # ADR-0019: build the platform's Backstage image from the committed app, tagged
 # with the app's git tree hash so the tag changes exactly when the code does.
-# Docker Desktop cannot run beside the 4 GiB VM on this Mac (ADR-0010), so
-# this runs with the VM stopped, and saves the image to a tar for
-# backstage-image. Needs Node 22 (brew install node@22).
+# Builds on the Mac (arm64, for the t4g instance) and saves the image to a tar
+# for backstage-image, which carries it to the instance through the transfer
+# bucket (ADR-0027). Needs Node 22 (brew install node@22) and Docker.
 backstage-build:
 	@test -n "$(BACKSTAGE_IMAGE_TAG)" || (echo "backstage/app is not committed, so there is no image tag. Commit it first." && exit 1)
 	@test -z "$$(git status --porcelain -- $(BACKSTAGE_APP))" || (echo "backstage/app has uncommitted changes; the tag would not match the image." && exit 1)
@@ -515,13 +504,7 @@ backstage-build:
 # with pullPolicy Never and no registry or pull credential is involved.
 backstage-image:
 	@test -s $(BACKSTAGE_IMAGE_TAR) || (echo "Missing $(BACKSTAGE_IMAGE_TAR). Run make backstage-build first." && exit 1)
-ifeq ($(K3S_HOST),idp-control-plane)
 	cd ansible && ansible-playbook backstage-image.yml -e image_tar=$(BACKSTAGE_IMAGE_TAR) $(CP_VARS)
-else
-	limactl copy $(BACKSTAGE_IMAGE_TAR) $(VM):/tmp/idp-backstage.tar
-	limactl shell $(VM) sudo k3s ctr images import /tmp/idp-backstage.tar
-	limactl shell $(VM) rm -f /tmp/idp-backstage.tar
-endif
 
 backstage-install:
 	helm repo add backstage https://backstage.github.io/charts --force-update
