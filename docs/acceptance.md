@@ -155,7 +155,7 @@ Required outcome. Both hashes match the values recorded before the restore. Ever
 
 ## Blocking scenarios (Phase 6 exit, AWS, GCP and Azure)
 
-Each runs once per cloud, through the reference app (v1, v2 with an additive column, and v2-broken) built in Phase 3. The app serves POST /rows, GET /rows/{id}, /healthz for liveness and /readyz for readiness.
+Each runs once per cloud, through the reference app (v1, v2 with an additive column, and v2-broken) built in Phase 3. The app serves POST /items with a name, GET /items/{id}, /healthz/live for liveness and /healthz/ready for readiness. v2 adds an optional note.
 
 ### B1. Create app and database
 
@@ -170,8 +170,8 @@ kubectl get providers.pkg.crossplane.io provider-aws-rds provider-azure-dbforpos
 Steps. Run the service template for one team per cloud with a database. Merge the claim pull request. Let CI build, sign and publish. Merge the deploy pull request. Write a row and read it back.
 
 ```
-curl -fsS -X POST "$URL/rows" -H 'content-type: application/json' -d '{"note":"b1"}'
-curl -fsS "$URL/rows/$ID"
+curl -fsS -X POST "$URL/items" -H 'content-type: application/json' -d '{"name":"b1"}'
+curl -fsS "$URL/items/$ID"
 kubectl -n $NS get policyreports -o custom-columns=NAME:.metadata.name,PASS:.summary.pass,FAIL:.summary.fail
 ```
 
@@ -301,7 +301,7 @@ for c in $(kubectl get deploymentruntimeconfig -o name); do kubectl patch $c --t
 make -C bootstrap/k3s rds-readopt NS=$NS NAME=$DB
 kubectl get events -A --field-selector reason=CreatedExternalResource
 kubectl get managed -A
-curl -fsS -X POST "$URL/rows" -H 'content-type: application/json' -d '{"note":"after-restore"}'
+curl -fsS -X POST "$URL/items" -H 'content-type: application/json' -d '{"name":"after-restore"}'
 ```
 
 Then repeat the before commands into after files and diff each pair.
