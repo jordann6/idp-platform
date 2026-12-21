@@ -238,7 +238,7 @@ kind: RolePolicy
 metadata:
   annotations:
     crossplane.io/composition-resource-name: execution-role-policy
-    crossplane.io/external-name: idp-team-demo-web-a-1634adf0:pull-log-and-read-secret
+    crossplane.io/external-name: pull-log-and-read-secret
   name: web-a-6a7b8c9d0e1f
   namespace: team-demo
 spec:
