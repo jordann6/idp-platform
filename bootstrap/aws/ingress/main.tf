@@ -231,6 +231,26 @@ resource "aws_vpc_security_group_ingress_rule" "endpoints_from_tasks" {
   referenced_security_group_id = aws_security_group.tasks.id
 }
 
+# Private DNS on the interface endpoints applies to the whole VPC, so the
+# control plane, which shares it, resolves Secrets Manager (and ECR and logs)
+# to these endpoints too, not through NAT. Without this rule Crossplane's
+# CreateSecret for a Database times out (AWS live session 2026-12-20). The
+# control plane's group is looked up by name because it is owned by the
+# control-plane root, which has no output for it.
+data "aws_security_group" "control_plane" {
+  vpc_id = local.vpc_id
+  name   = "${local.name}-control-plane"
+}
+
+resource "aws_vpc_security_group_ingress_rule" "endpoints_from_control_plane" {
+  security_group_id            = aws_security_group.endpoints.id
+  description                  = "HTTPS from the control plane, which resolves these endpoints through private DNS"
+  ip_protocol                  = "tcp"
+  from_port                    = 443
+  to_port                      = 443
+  referenced_security_group_id = data.aws_security_group.control_plane.id
+}
+
 # Image pulls without NAT (ADR-0008): ECR API and registry, plus CloudWatch
 # Logs for the awslogs driver, plus Secrets Manager, which ECS reads with the
 # task's execution role when a container starts (ADR-0029). Image layers come
