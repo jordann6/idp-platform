@@ -618,13 +618,17 @@ data "aws_iam_policy_document" "phase3" {
     }
   }
 
-  # GetSecretValue is here because the provider reads a secret version back
-  # to observe it. The value it reads is one it wrote.
+  # GetSecretValue and ListSecretVersionIds are here because the provider
+  # reads a secret version back to observe it: it lists the version IDs to
+  # find its own, then reads that value, which is one it wrote. Without
+  # ListSecretVersionIds the SecretVersion never turns Ready (AWS live
+  # session 2026-12-20).
   statement {
     sid = "ManagePlatformSecrets"
     actions = [
       "secretsmanager:DescribeSecret",
       "secretsmanager:GetSecretValue",
+      "secretsmanager:ListSecretVersionIds",
       "secretsmanager:PutSecretValue",
       "secretsmanager:UpdateSecret",
       "secretsmanager:UpdateSecretVersionStage",
