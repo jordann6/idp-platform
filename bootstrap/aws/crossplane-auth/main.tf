@@ -104,6 +104,14 @@ data "aws_iam_policy_document" "boundary" {
     resources = [local.app_roles]
   }
 
+  # The ceiling for ObserveAppRolesBeforeCreate in phase3: without it the
+  # boundary caps that read-only grant at the path too.
+  statement {
+    sid       = "ObserveAppRolesBeforeCreate"
+    actions   = ["iam:GetRole", "iam:GetRolePolicy"]
+    resources = [local.app_roles_unpathed]
+  }
+
   statement {
     sid    = "KeepBoundaries"
     effect = "Deny"
