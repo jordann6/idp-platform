@@ -284,7 +284,8 @@ spec:
             metadata:
               annotations:
                 gotemplating.fn.crossplane.io/composition-resource-name: execution-role-policy
-                crossplane.io/external-name: {{ printf "%s:pull-log-and-read-secret" $roleName }}
+                {{- /* provider-aws-iam v2 builds the ID as <role>:<external name>, so the external name is the policy name alone (AWS live session 2026-12-20). */}}
+                crossplane.io/external-name: pull-log-and-read-secret
               labels:
                 platform.jordandesigns.io/component: execution-role-policy
             spec:

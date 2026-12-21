@@ -6,6 +6,7 @@ resource execution-role-policy present
 count TaskDefinition 0
 resource service absent
 annotation execution-role crossplane.io/external-name idp-team-demo-web-a-1634adf0
+annotation execution-role-policy crossplane.io/external-name pull-log-and-read-secret
 field execution-role spec.forProvider.path /idp-apps/
 field execution-role spec.forProvider.permissionsBoundary arn:aws:iam::ACCOUNT_ID:policy/idp-app-boundary
 xr field status.binding.database orders

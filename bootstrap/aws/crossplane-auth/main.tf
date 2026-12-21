@@ -11,11 +11,14 @@ data "terraform_remote_state" "issuer" {
 }
 
 locals {
-  app_roles   = "arn:aws:iam::${data.aws_caller_identity.current.account_id}:role${var.app_role_path}*"
-  app_secrets = "arn:aws:secretsmanager:${var.region}:${data.aws_caller_identity.current.account_id}:secret:${var.secret_name_prefix}*"
-  issuer_url  = data.terraform_remote_state.issuer.outputs.issuer_url
-  issuer_host = trimprefix(local.issuer_url, "https://")
-  subjects    = [for sa in var.provider_service_accounts : "system:serviceaccount:${var.crossplane_namespace}:${sa}"]
+  app_roles = "arn:aws:iam::${data.aws_caller_identity.current.account_id}:role${var.app_role_path}*"
+  # The same roles as IAM names them before they exist: no path (see
+  # ObserveAppRolesBeforeCreate). Composed names are idp-<namespace>-<name>-<hash>.
+  app_roles_unpathed = "arn:aws:iam::${data.aws_caller_identity.current.account_id}:role/idp-team-*"
+  app_secrets        = "arn:aws:secretsmanager:${var.region}:${data.aws_caller_identity.current.account_id}:secret:${var.secret_name_prefix}*"
+  issuer_url         = data.terraform_remote_state.issuer.outputs.issuer_url
+  issuer_host        = trimprefix(local.issuer_url, "https://")
+  subjects           = [for sa in var.provider_service_accounts : "system:serviceaccount:${var.crossplane_namespace}:${sa}"]
 }
 
 # AWS side of ADR-0001: trust the K3s service account issuer. STS fetches the
@@ -592,6 +595,18 @@ data "aws_iam_policy_document" "phase3" {
       "iam:ListInstanceProfilesForRole",
     ]
     resources = [local.app_roles]
+  }
+
+  # IAM authorizes GetRole and GetRolePolicy on a role that does not exist yet
+  # against its ARN without the path, so the path-scoped statements above
+  # cannot match the provider's first observe and it gets AccessDenied, not
+  # NoSuchEntity, and never creates the role (AWS live session 2026-12-20).
+  # Read-only, by the app role name prefix; create, pass and the boundary
+  # stay scoped to the path.
+  statement {
+    sid       = "ObserveAppRolesBeforeCreate"
+    actions   = ["iam:GetRole", "iam:GetRolePolicy"]
+    resources = [local.app_roles_unpathed]
   }
 
   statement {
