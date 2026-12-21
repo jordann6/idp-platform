@@ -14,3 +14,5 @@ spec:
   costCenter: cc-1001
   environment: dev
   credentialGeneration: 2
+status:
+  passwordGeneration: 1

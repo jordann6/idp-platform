@@ -1,0 +1,9 @@
+# B3. The provider took revision 2 (Synced at the MR's generation), so the
+# release is latched and Update is dropped for its duration: whatever ECS
+# does, the provider cannot call UpdateService with revision 2 again. Not
+# Ready: ECS has not reached steady state on revision 2.
+annotation service platform.jordandesigns.io/released-task-definition arn:aws:ecs:us-east-1:ACCOUNT_ID:task-definition/idp-team-demo-web-a:2
+annotation service platform.jordandesigns.io/release-baseline none
+field service spec.managementPolicies ["Observe","Create","Delete","LateInitialize"]
+xr ready False
+xr condition ReleaseReady False RollingOut

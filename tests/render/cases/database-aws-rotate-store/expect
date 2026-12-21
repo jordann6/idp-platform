@@ -1,0 +1,12 @@
+# Rotation step 3, B8. RDS reports tag 2, so it took the new password. A new
+# SecretVersion is composed for generation 2 (the create path, which calls
+# PutSecretValue) instead of raising secretStringWoVersion on the old one,
+# which recorded 2 and wrote nothing live on 2026-12-21. The status does not
+# claim generation 2 from the desired spec or from Ready alone: AWS has not
+# returned a version ID for it yet.
+resource store-version-g2 present
+resource store-version-g1 absent
+field store-version-g2 spec.forProvider.secretStringWoVersion 2
+field store-version-g2 spec.forProvider.secretStringWoSecretRef.name orders-master
+field store-version-g2 spec.forProvider.secretId arn:aws:secretsmanager:us-east-1:ACCOUNT_ID:secret:idp/team-demo/orders-AbCdEf
+xr field status.credentialGeneration absent

@@ -1,0 +1,6 @@
+# Rotation step 4, B8. AWS returned a version ID for generation 2, so the
+# status reports 2 and bound services roll onto the stored password.
+resource store-version-g2 present
+resource store-version-g1 absent
+field rds-instance spec.forProvider.tags.CredentialGeneration 2
+xr field status.credentialGeneration 2

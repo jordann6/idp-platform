@@ -7,7 +7,9 @@ resource usage-target-group-listener-rule present
 resource usage-target-group-service present
 field service spec.forProvider.taskDefinition arn:aws:ecs:us-east-1:ACCOUNT_ID:task-definition/idp-team-demo-web-a:1
 field service spec.forProvider.taskDefinitionSelector absent
-field listener-rule spec.forProvider.action.0.targetGroupArn arn:aws:elasticloadbalancing:us-east-1:ACCOUNT_ID:targetgroup/idp-team-demo-web-a/0000000000000001
+field listener-rule spec.forProvider.action.0.forward.targetGroup.0.arn arn:aws:elasticloadbalancing:us-east-1:ACCOUNT_ID:targetgroup/idp-team-demo-web-a/0000000000000001
+field listener-rule spec.forProvider.action.0.targetGroupArn absent
+field listener-rule spec.managementPolicies ["Observe","Create","Update","Delete"]
 field listener-rule spec.forProvider.action.0.targetGroupArnSelector absent
 xr condition IngressReady True Routed
 xr ready True

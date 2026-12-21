@@ -21,5 +21,7 @@ field store-secret spec.forProvider.name idp/team-demo/orders
 field store-secret spec.forProvider.recoveryWindowInDays 0
 field store-secret spec.forProvider.tags.CostCenter cc-1001
 field store-secret spec.managementPolicies ["Observe","Create","Update","LateInitialize"]
-resource store-version absent
+resource store-version-g1 absent
+field rds-instance spec.forProvider.tags.CredentialGeneration absent
+xr field status.passwordGeneration absent
 xr ready False

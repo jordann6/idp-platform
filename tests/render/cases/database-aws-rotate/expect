@@ -1,7 +1,13 @@
-# Rotation (ADR-0029 decision 3): credentialGeneration 2 over a password at
-# generation 1 generates a new password and asks the provider to write a new
-# version. The connection Secret keeps the old value until the new one is
-# observed, so nothing reads a password the database has not received.
+# Rotation step 1, ADR-0029 decision 3, B8. credentialGeneration 2 over a
+# password at generation 1 generates a new password. Nothing else moves yet:
+# RDS keeps tag 1 (status.passwordGeneration is read from the observed
+# Secret, still 1), the store keeps the generation 1 version, and the status
+# still reports 1, so a bound service is not rolled onto a password that
+# exists nowhere but the control plane.
 annotation admin-password platform.jordandesigns.io/credential-generation 2
 differs admin-password data.password YWFhYWFhYWFhYWFh
-field store-version spec.forProvider.secretStringWoVersion 2
+xr field status.passwordGeneration 1
+field rds-instance spec.forProvider.tags.CredentialGeneration 1
+resource store-version-g1 present
+resource store-version-g2 absent
+xr field status.credentialGeneration 1

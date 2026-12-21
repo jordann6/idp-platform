@@ -1,0 +1,11 @@
+# B3, 2026-12-21. The circuit breaker rolled back to revision 1. The XR is
+# not Ready, the claim says why (ARNs and the account stripped), and Update
+# stays dropped, so the provider does not redeploy revision 2 (the ~10 minute
+# loop seen live). The spec keeps revision 2: the approved digest is not
+# silently replaced, and a new deploy is the way forward.
+field service spec.forProvider.taskDefinition arn:aws:ecs:us-east-1:ACCOUNT_ID:task-definition/idp-team-demo-web-a:2
+field service spec.managementPolicies ["Observe","Create","Delete","LateInitialize"]
+xr ready False
+xr condition ReleaseReady False RolloutFailed
+xr message ReleaseReady the release of task definition idp-team-demo-web-a:2 failed and is not retried; ECS runs idp-team-demo-web-a:1.
+xr message ReleaseReady Provider: ECS Deployment Circuit Breaker was triggered

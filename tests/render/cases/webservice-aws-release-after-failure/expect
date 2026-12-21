@@ -1,0 +1,7 @@
+# B4 after B3. The failure of revision 2 is still on the Service (upjet keeps
+# it until an apply succeeds), but it predates this release's baseline, so
+# revision 3 reads as rolling out, not failed. Update stays dropped while it
+# is in flight.
+field service spec.managementPolicies ["Observe","Create","Delete","LateInitialize"]
+xr ready False
+xr condition ReleaseReady False RollingOut

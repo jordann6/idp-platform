@@ -1,0 +1,6 @@
+# B3. ECS is at steady state on revision 2, so the Service is Ready and
+# Update is allowed again, so drift outside a release is corrected.
+field service spec.managementPolicies absent
+annotation service platform.jordandesigns.io/released-task-definition arn:aws:ecs:us-east-1:ACCOUNT_ID:task-definition/idp-team-demo-web-a:2
+xr ready True
+xr condition ReleaseReady True Released

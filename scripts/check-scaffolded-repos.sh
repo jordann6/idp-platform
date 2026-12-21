@@ -19,10 +19,14 @@ org=idp-platform-apps
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
-gh repo list "$org" --limit 1000 --json name --jq '.[].name' | sort -u > "$tmp/github"
+# Each listing goes to a file before it is filtered. In a pipeline a failed
+# gh or aws call (an expired SSO session, say) would leave an empty list and
+# report every service as missing that half, instead of stopping here.
+gh repo list "$org" --limit 1000 --json name --jq '.[].name' > "$tmp/github.raw"
+sort -u "$tmp/github.raw" > "$tmp/github"
 
-aws ecr-public describe-repositories --region us-east-1 --query 'repositories[].repositoryName' --output text \
-  | tr '\t' '\n' | sed -n "s|^$org/||p" | sort -u > "$tmp/ecr"
+aws ecr-public describe-repositories --region us-east-1 --query 'repositories[].repositoryName' --output text > "$tmp/ecr.raw"
+tr '\t' '\n' < "$tmp/ecr.raw" | sed -n "s|^$org/||p" | sort -u > "$tmp/ecr"
 
 for entity in backstage/catalog/resources/*/*.webservice.yaml; do
   [ -e "$entity" ] || continue
