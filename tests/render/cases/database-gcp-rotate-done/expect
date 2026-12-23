@@ -1,0 +1,6 @@
+# Secret Manager returned a number for the new version, so the status names it
+# and the previous version is dropped, which destroys its data (DELETE).
+resource store-version-g2 present
+resource store-version-g1 absent
+xr field status.credentialGeneration 2
+xr field status.secretVersion 2

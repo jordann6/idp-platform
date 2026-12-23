@@ -1,0 +1,12 @@
+# The Secret holds generation 2 and the database still has generation 1 (the
+# password the provider last applied). The User is told to reconcile, and
+# neither the store nor consumers see the new password before the database has it.
+annotation sql-user platform.jordandesigns.io/credential-generation 2
+field sql-user spec.writeConnectionSecretToRef.name orders-sqluser-applied
+resource store-version-g2 absent
+resource store-version-g1 present
+field store-version-g1 spec.managementPolicies ["Observe"]
+field connection-secret data.password b2xk
+xr field status.credentialGeneration 1
+xr field status.secretVersion 1
+xr ready False

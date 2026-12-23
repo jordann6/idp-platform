@@ -1,0 +1,5 @@
+# The provider's operation is running, so atProvider still describes the
+# previous release, ready and healthy. That must not read as this one done.
+xr condition ReleaseReady False RollingOut
+xr field status.binding.state Pending
+xr ready False

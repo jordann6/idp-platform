@@ -1,0 +1,3 @@
+# Cloud Run has the new template and its revision is still starting.
+xr condition ReleaseReady False RollingOut
+xr ready False

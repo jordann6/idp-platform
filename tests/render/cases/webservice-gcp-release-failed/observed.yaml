@@ -1,0 +1,95 @@
+---
+apiVersion: secretmanager.gcp.m.upbound.io/v1beta1
+kind: SecretIAMMember
+metadata:
+  annotations:
+    crossplane.io/composition-resource-name: secret-reader
+  name: web-a-5d6e7f8a9b0c
+  namespace: team-data
+spec:
+  forProvider:
+    role: roles/secretmanager.secretAccessor
+status:
+  atProvider:
+    id: projects/idp-platform-test/secrets/idp-team-data-orders/roles/secretmanager.secretAccessor/serviceAccount:x
+  conditions:
+  - type: Ready
+    status: 'True'
+    reason: Available
+    lastTransitionTime: '2024-01-01T00:00:00Z'
+  - type: Synced
+    status: 'True'
+    reason: ReconcileSuccess
+    lastTransitionTime: '2024-01-01T00:00:00Z'
+---
+apiVersion: cloudrun.gcp.m.upbound.io/v1beta1
+kind: V2Service
+metadata:
+  annotations:
+    crossplane.io/composition-resource-name: service
+    crossplane.io/external-name: idp-team-data-web-a
+  name: web-a-1a2b3c4d5e6f
+  namespace: team-data
+spec:
+  forProvider:
+    location: us-east1
+status:
+  atProvider:
+    uri: https://idp-team-data-web-a-abcdefghij-ue.a.run.app
+    latestCreatedRevision: idp-team-data-web-a-00003-def
+    latestReadyRevision: idp-team-data-web-a-00002-abc
+    template:
+      containers:
+      - name: app
+        image: us-east1-docker.pkg.dev/idp-platform-test/ecr-public/nginx/nginx-unprivileged@sha256:59678856b05324b7f6371f26eb1520be7fcd8bdc8ab380fc4913db8503e5a842
+        env:
+        - name: DB_HOST
+          value: 10.80.0.3
+        - name: DB_CREDENTIAL_GENERATION
+          value: '2'
+        - name: DB_PASSWORD
+          valueSource:
+            secretKeyRef:
+              secret: idp-team-data-orders
+              version: '3'
+        resources:
+          limits:
+            cpu: '1'
+            memory: 512Mi
+    reconciling: false
+    terminalCondition:
+    - type: Ready
+      state: CONDITION_FAILED
+      message: 'Revision ''idp-team-data-web-a-00003-def'' is not ready and cannot
+        serve traffic. The user-provided container failed the configured startup probe
+        checks. Logs for this revision might contain more information. Logs URL: https://console.cloud.google.com/logs/viewer?project=idp-platform-test&resource=cloud_run_revision'
+  conditions:
+  - type: Ready
+    status: 'True'
+    reason: Available
+    lastTransitionTime: '2024-01-01T00:00:00Z'
+  - type: Synced
+    status: 'True'
+    reason: ReconcileSuccess
+    lastTransitionTime: '2024-01-01T00:00:00Z'
+---
+apiVersion: cloudplatform.gcp.m.upbound.io/v1beta1
+kind: ServiceAccount
+metadata:
+  annotations:
+    crossplane.io/composition-resource-name: app-account
+  name: web-a-6f7a8b9c0d1e
+  namespace: team-data
+spec:
+  forProvider:
+    project: idp-platform-test
+status:
+  conditions:
+  - type: Ready
+    status: 'True'
+    reason: Available
+    lastTransitionTime: '2024-01-01T00:00:00Z'
+  - type: Synced
+    status: 'True'
+    reason: ReconcileSuccess
+    lastTransitionTime: '2024-01-01T00:00:00Z'

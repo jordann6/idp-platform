@@ -27,8 +27,5 @@ annotation admin-password platform.jordandesigns.io/credential-generation 1
 annotation store-secret crossplane.io/external-name idp-team-data-orders
 field store-secret spec.forProvider.labels.cost-center cc-1001
 field store-secret spec.managementPolicies ["Observe","Create","Update","LateInitialize"]
-field store-version-g1 spec.forProvider.secret projects/idp-platform-test/secrets/idp-team-data-orders
-field store-version-g1 spec.forProvider.deletionPolicy DELETE
-field store-version-g1 spec.forProvider.secretDataSecretRef.name orders-sqluser
-field store-version-g1 spec.forProvider.secretDataSecretRef.key password
-field store-version-g1 spec.forProvider.secretData absent
+# The version waits until the database has the password (database-gcp-applied).
+resource store-version-g1 absent

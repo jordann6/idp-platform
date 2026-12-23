@@ -1,3 +1,4 @@
+---
 apiVersion: secretmanager.gcp.m.upbound.io/v1beta1
 kind: SecretIAMMember
 metadata:
@@ -13,13 +14,13 @@ status:
     id: projects/idp-platform-test/secrets/idp-team-data-orders/roles/secretmanager.secretAccessor/serviceAccount:x
   conditions:
   - type: Ready
-    status: "True"
+    status: 'True'
     reason: Available
-    lastTransitionTime: "2024-01-01T00:00:00Z"
+    lastTransitionTime: '2024-01-01T00:00:00Z'
   - type: Synced
-    status: "True"
+    status: 'True'
     reason: ReconcileSuccess
-    lastTransitionTime: "2024-01-01T00:00:00Z"
+    lastTransitionTime: '2024-01-01T00:00:00Z'
 ---
 apiVersion: cloudrun.gcp.m.upbound.io/v1beta1
 kind: V2Service
@@ -35,20 +36,37 @@ spec:
 status:
   atProvider:
     uri: https://idp-team-data-web-a-abcdefghij-ue.a.run.app
-    latestCreatedRevision: idp-team-data-web-a-00002-abc
-    latestReadyRevision: idp-team-data-web-a-00001-xyz
+    latestCreatedRevision: idp-team-data-web-a-00003-def
+    latestReadyRevision: idp-team-data-web-a-00002-abc
     template:
       containers:
       - name: app
+        image: us-east1-docker.pkg.dev/idp-platform-test/ecr-public/nginx/nginx-unprivileged@sha256:59678856b05324b7f6371f26eb1520be7fcd8bdc8ab380fc4913db8503e5a842
         env:
+        - name: DB_HOST
+          value: 10.80.0.3
         - name: DB_CREDENTIAL_GENERATION
-          value: "2"
+          value: '2'
+        - name: DB_PASSWORD
+          valueSource:
+            secretKeyRef:
+              secret: idp-team-data-orders
+              version: '3'
+        resources:
+          limits:
+            cpu: '1'
+            memory: 512Mi
+    reconciling: true
+    terminalCondition:
+    - type: Ready
+      state: CONDITION_RECONCILING
+      message: ''
   conditions:
   - type: Ready
-    status: "True"
+    status: 'True'
     reason: Available
-    lastTransitionTime: "2024-01-01T00:00:00Z"
+    lastTransitionTime: '2024-01-01T00:00:00Z'
   - type: Synced
-    status: "True"
+    status: 'True'
     reason: ReconcileSuccess
-    lastTransitionTime: "2024-01-01T00:00:00Z"
+    lastTransitionTime: '2024-01-01T00:00:00Z'
