@@ -1,0 +1,6 @@
+# Step 3: Azure reports generation 2 on the server, the copy has followed, and
+# the vault is asked for it. The status waits for the vault.
+field store-password data.password YmJiYmJiYmJiYmJi
+field store-secret spec.forProvider.valueSecretRef.name orders-pgstore
+field store-secret spec.forProvider.tags.CredentialGeneration 2
+xr field status.credentialGeneration 1

@@ -1,0 +1,8 @@
+# Step 2: the password Secret holds generation 2, so the server's tag asks for
+# it. The vault still reads the old password, the one the server accepts.
+field admin-password data.password YmJiYmJiYmJiYmJi
+field flexible-server spec.forProvider.tags.CredentialGeneration 2
+annotation store-password platform.jordandesigns.io/credential-generation 1
+field store-password data.password YWFhYWFhYWFhYWFh
+field store-secret spec.forProvider.tags.CredentialGeneration 1
+xr field status.credentialGeneration 1

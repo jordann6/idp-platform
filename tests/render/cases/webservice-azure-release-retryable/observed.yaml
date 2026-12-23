@@ -1,0 +1,29 @@
+apiVersion: containerapp.azure.m.upbound.io/v1beta1
+kind: ContainerApp
+metadata:
+  annotations:
+    crossplane.io/composition-resource-name: app
+    crossplane.io/external-name: idp-team-ops-web-a
+    platform.jordandesigns.io/release: "ea815373f321"
+    platform.jordandesigns.io/release-baseline: "2024-01-01T00:00:00Z"
+  name: web-a-9f8e7d6c5b4a
+  namespace: team-ops
+spec:
+  forProvider:
+    revisionMode: Single
+status:
+  atProvider:
+    tags:
+      Release: aaaaaaaaaaaa
+    ingress:
+      fqdn: idp-team-ops-web-a.example.eastus2.azurecontainerapps.io
+  conditions:
+  - type: Ready
+    status: "True"
+    reason: Available
+    lastTransitionTime: "2024-01-01T00:00:00Z"
+  - type: LastAsyncOperation
+    status: "False"
+    reason: AsyncUpdateFailure
+    message: 'async update failed: failed to update the resource: [{0 updating /subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-idp-platform-us-east-apps/providers/Microsoft.App/containerApps/idp-team-ops-web-a: Failed to provision revision for container app web-a. Error details: unable to fetch secret db-password with the managed identity.  []}]'
+    lastTransitionTime: "2024-01-01T00:20:00Z"

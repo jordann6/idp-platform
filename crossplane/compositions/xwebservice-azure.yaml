@@ -259,7 +259,71 @@ spec:
               # the name is passed by reference. Not a credential.
               db-password: {{ "db-password" | b64enc }}
             {{- end }}
-            {{- if and (not (and $wantsDb (not $bound))) (or (not $bound) $grantReady) }}
+            {{- /*
+              Release state (ADR-0022 amendment of 2026-12-23, B3). The provider
+              marks the app Ready whenever it exists, so Ready alone says
+              nothing about a rollout. The Release tag is a hash of what makes a
+              release, sent in the same update as the template. While an update
+              runs the provider does not refresh atProvider, so the tag observed
+              there changes only once the update has ended.
+              Azure ends the update with an error when the new revision never
+              passes its probes ("Operation expired"), but it keeps the new
+              template on the app. The provider's next read, a second or more
+              later, finds no drift and clears the failed LastAsyncOperation.
+              So the failure is latched in an annotation while it shows.
+              v2.7.0 exposes no latestReadyRevisionName, so a failure that no
+              reconcile saw could not be told from a release.
+            */}}
+            {{- $release := dict "image" $image "port" $spec.port "healthPath" $spec.healthPath "size" $spec.size "visibility" $spec.visibility "maxInstances" $spec.maxInstances "env" (default dict $spec.env) "database" $wantsDb "generation" (dig "credentialGeneration" 0 $bind) | toJson | sha256sum | trunc 12 }}
+            {{- $obsApp := dig "observed" "resources" "app" "resource" dict $ }}
+            {{- $annRelease := "platform.jordandesigns.io/release" }}
+            {{- $annBaseline := "platform.jordandesigns.io/release-baseline" }}
+            {{- $annFailed := "platform.jordandesigns.io/release-failed" }}
+            {{- $annReason := "platform.jordandesigns.io/release-failure" }}
+            {{- $obsAnn := dig "metadata" "annotations" dict $obsApp }}
+            {{- $runningRelease := dig "status" "atProvider" "tags" "Release" "" $obsApp }}
+            {{- $lastOp := dict }}
+            {{- range (dig "status" "conditions" list $obsApp) }}
+            {{- if eq .type "LastAsyncOperation" }}{{ $lastOp = . }}{{ end }}
+            {{- end }}
+            {{- $lastOpAt := dig "lastTransitionTime" "none" $lastOp }}
+            {{- /* The operation that was last reported when this release was first composed belongs to an earlier one. */}}
+            {{- $baseline := $lastOpAt }}
+            {{- $failedAt := "" }}
+            {{- $why := "" }}
+            {{- if eq (dig $annRelease "" $obsAnn) $release }}
+            {{- $baseline = dig $annBaseline "none" $obsAnn }}
+            {{- $failedAt = dig $annFailed "" $obsAnn }}
+            {{- $why = dig $annReason "" $obsAnn }}
+            {{- end }}
+            {{- /*
+              The latch holds the release Azure reported when the failure was
+              seen. If Azure then reports a third release, the failed update was
+              an earlier one still running when this release was merged, so the
+              latch is dropped and this release gets its own update.
+            */}}
+            {{- if and $failedAt (ne $runningRelease $release) (ne (default "none" $runningRelease) $failedAt) }}
+            {{- $failedAt = "" }}
+            {{- $why = "" }}
+            {{- $baseline = $lastOpAt }}
+            {{- end }}
+            {{- $opFailed := and (eq (dig "status" "" $lastOp) "False") (ne $lastOpAt $baseline) }}
+            {{- if and $opFailed (not $failedAt) }}
+            {{- /* Keep Azure's reason, without the resource and subscription IDs around it. */}}
+            {{- $why = dig "message" "" $lastOp }}
+            {{- $why = regexReplaceAll "(https?://|/subscriptions/)[^ )\"']*" $why "<id>" }}
+            {{- $why = regexReplaceAll "[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}" $why "<id>" }}
+            {{- $why = regexReplaceAll "(?s)^.*(Failed to provision revision)" $why "${1}" }}
+            {{- $why = regexReplaceAll "\\s+" $why " " | trunc 300 }}
+            {{- /* Only a revision that expired is final. Any other error, a grant that has not propagated for example, is retried by the provider. */}}
+            {{- if and (ne $runningRelease $release) (contains "Operation expired" (dig "message" "" $lastOp)) }}
+            {{- $failedAt = default "none" $runningRelease }}
+            {{- end }}
+            {{- end }}
+            {{- $failed := or $opFailed (ne $failedAt "") }}
+            {{- $composeApp := and (not (and $wantsDb (not $bound))) (or (not $bound) $grantReady) }}
+            {{- $released := and $composeApp (eq $runningRelease $release) (not $failed) (ne (dig "status" "" $lastOp) "False") }}
+            {{- if $composeApp }}
             ---
             apiVersion: containerapp.azure.m.upbound.io/v1beta1
             kind: ContainerApp
@@ -267,12 +331,25 @@ spec:
               annotations:
                 gotemplating.fn.crossplane.io/composition-resource-name: app
                 crossplane.io/external-name: {{ $app }}
+                {{ $annRelease }}: {{ $release | quote }}
+                {{ $annBaseline }}: {{ $baseline | quote }}
+                {{- if $failedAt }}
+                {{ $annFailed }}: {{ $failedAt | quote }}
+                {{ $annReason }}: {{ $why | quote }}
+                {{- end }}
+                {{- if not $released }}
+                gotemplating.fn.crossplane.io/ready: "False"
+                {{- end }}
               labels:
                 platform.jordandesigns.io/component: app
             spec:
               providerConfigRef:
                 kind: ClusterProviderConfig
                 name: azure
+              {{- if $failedAt }}
+              # A failed release is not sent again, whatever Azure reports next.
+              managementPolicies: [Observe, Create, Delete, LateInitialize]
+              {{- end }}
               forProvider:
                 resourceGroupName: {{ $azure.appsResourceGroup }}
                 containerAppEnvironmentId: {{ $apps.environmentId }}
@@ -286,6 +363,7 @@ spec:
                   Environment: {{ $spec.environment }}
                   Team: {{ $ns }}
                   WebService: {{ $name }}
+                  Release: {{ $release | quote }}
                 # The role-less runtime identity, used only to pull from the
                 # cache; attaching it is the one identity the provider may assign.
                 identity:
@@ -366,15 +444,13 @@ spec:
               url: {{ printf "https://%s" $fqdn }}
               {{- end }}
               {{- if $wantsDb }}
-              {{- /* Bound once Azure reports the app Ready on a template that carries this generation. */}}
+              {{- /* Bound once the release that carries this generation is out. */}}
               {{- $obs := dig "observed" "resources" "app" "resource" dict $ }}
               {{- $runningGen := "" }}
               {{- range (dig "status" "atProvider" "template" "container" list $obs) }}{{ range (default list .env) }}{{ if eq .name "DB_CREDENTIAL_GENERATION" }}{{ $runningGen = .value }}{{ end }}{{ end }}{{ end }}
-              {{- $appReady := false }}
-              {{- range (dig "status" "conditions" list $obs) }}{{ if and (eq .type "Ready") (eq .status "True") }}{{ $appReady = true }}{{ end }}{{ end }}
               binding:
                 database: {{ $wantsDb }}
-                {{- if and $bound $appReady (eq $runningGen (toString (dig "credentialGeneration" 0 $bind))) }}
+                {{- if and $bound $released (eq $runningGen (toString (dig "credentialGeneration" 0 $bind))) }}
                 state: Bound
                 credentialGeneration: {{ $bind.credentialGeneration }}
                 {{- else }}
@@ -382,6 +458,28 @@ spec:
                 reason: {{ ternary (printf "Rolling out credential generation %v." (dig "credentialGeneration" 0 $bind)) (dig "reason" "Waiting for the binding." $bind) $bound | quote }}
                 {{- end }}
               {{- end }}
+            {{- if $obsApp }}
+            ---
+            # The release outcome on the claim, the same contract as AWS (ADR-0022).
+            apiVersion: meta.gotemplating.fn.crossplane.io/v1alpha1
+            kind: ClaimConditions
+            conditions:
+              - type: ReleaseReady
+                {{- if $released }}
+                status: "True"
+                reason: Released
+                message: {{ printf "Azure finished the update to release %s without an error" $release | quote }}
+                {{- else if $failed }}
+                status: "False"
+                reason: RolloutFailed
+                message: {{ printf "the update to release %s failed%s Provider: %s" $release (ternary " and is not retried; Azure keeps traffic on the previous ready revision. Deploy another digest to recover." "; the provider retries it." (ne $failedAt "")) $why | quote }}
+                {{- else }}
+                status: "False"
+                reason: RollingOut
+                message: {{ printf "Azure is rolling out release %s" $release | quote }}
+                {{- end }}
+                target: CompositeAndClaim
+            {{- end }}
 
     # ADR-0029 deletion order. The app identity and its read grant must
     # outlive the runtime that uses them: when the XR is deleted every composed

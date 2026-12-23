@@ -1,0 +1,11 @@
+# ADR-0029: the password reaches the platform Key Vault through
+# valueSecretRef, never valueWo, which would put it in the spec as plain text.
+field store-secret spec.forProvider.name idp-team-ops-orders
+field store-secret spec.forProvider.keyVaultId /subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-idp-platform-identity/providers/Microsoft.KeyVault/vaults/kv-idp-00000000
+field store-secret spec.forProvider.valueSecretRef.name orders-pgstore
+field store-secret spec.forProvider.valueWo absent
+field store-secret spec.forProvider.value absent
+field store-secret spec.forProvider.tags.CostCenter cc-1001
+field store-secret spec.forProvider.tags.CredentialGeneration 1
+field store-secret spec.managementPolicies ["Observe","Create","Update","LateInitialize"]
+xr field status.credentialGeneration 1
