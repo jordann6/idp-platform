@@ -58,6 +58,8 @@ spec:
     revisionMode: Single
 status:
   atProvider:
+    tags:
+      Release: dd2c763faa0a
     ingress:
       fqdn: idp-team-ops-web-a.example.eastus2.azurecontainerapps.io
     template:

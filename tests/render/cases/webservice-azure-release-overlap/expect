@@ -1,0 +1,8 @@
+# The failure that was latched belonged to an earlier update still running
+# when this release was merged: Azure now reports that other release. The
+# latch is dropped and this release gets its own update.
+xr ready False
+xr condition ReleaseReady False RollingOut
+annotation app platform.jordandesigns.io/release-failed undefined
+annotation app platform.jordandesigns.io/release-baseline 2024-01-01T00:20:00Z
+field app spec.managementPolicies absent

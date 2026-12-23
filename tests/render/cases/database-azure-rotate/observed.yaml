@@ -1,6 +1,27 @@
+# Passwords here are fixture values, not real ones.
+apiVersion: keyvault.azure.m.upbound.io/v1beta1
+kind: Secret
+metadata:
+  annotations:
+    crossplane.io/composition-resource-name: store-secret
+  name: orders-6f5e4d3c2b1a
+  namespace: team-ops
+spec:
+  forProvider:
+    name: idp-team-ops-orders
+    tags:
+      CredentialGeneration: "1"
+status:
+  atProvider:
+    versionlessId: https://kv-idp-00000000.vault.azure.net/secrets/idp-team-ops-orders
+    tags:
+      CredentialGeneration: "1"
+  conditions:
+  - type: Ready
+    status: "True"
+    reason: Available
+    lastTransitionTime: "2024-01-01T00:00:00Z"
 ---
-# The password Secret at generation 1, before a rotation to generation 2. The
-# password is a fixture value, not a real one.
 apiVersion: v1
 kind: Secret
 metadata:
@@ -8,6 +29,40 @@ metadata:
     crossplane.io/composition-resource-name: admin-password
     platform.jordandesigns.io/credential-generation: "1"
   name: orders-pgadmin
+  namespace: team-ops
+type: Opaque
+data:
+  password: YWFhYWFhYWFhYWFh
+---
+apiVersion: dbforpostgresql.azure.m.upbound.io/v1beta1
+kind: FlexibleServer
+metadata:
+  annotations:
+    crossplane.io/composition-resource-name: flexible-server
+    crossplane.io/external-name: idp-team-ops-orders-97ef9bcc
+  name: orders-0a1b2c3d4e5f
+  namespace: team-ops
+spec:
+  forProvider:
+    location: eastus2
+status:
+  atProvider:
+    fqdn: idp-team-ops-orders-97ef9bcc.postgres.database.azure.com
+    tags:
+      CredentialGeneration: "1"
+  conditions:
+  - type: Ready
+    status: "True"
+    reason: Available
+    lastTransitionTime: "2024-01-01T00:00:00Z"
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  annotations:
+    crossplane.io/composition-resource-name: store-password
+    platform.jordandesigns.io/credential-generation: "1"
+  name: orders-pgstore
   namespace: team-ops
 type: Opaque
 data:

@@ -1,0 +1,4 @@
+# Step 4: the vault reports generation 2, so the status does, and a bound
+# service rolls.
+field store-secret spec.forProvider.tags.CredentialGeneration 2
+xr field status.credentialGeneration 2

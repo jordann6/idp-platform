@@ -1,0 +1,7 @@
+# Azure refused the update for another reason, here a grant that has not
+# propagated. The provider retries it, so nothing is latched.
+xr ready False
+xr condition ReleaseReady False RolloutFailed
+xr message ReleaseReady the provider retries it.
+annotation app platform.jordandesigns.io/release-failed undefined
+field app spec.managementPolicies absent

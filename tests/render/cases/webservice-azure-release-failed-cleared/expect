@@ -1,0 +1,8 @@
+# After the failure Azure reports the new template and the provider has
+# cleared LastAsyncOperation. This looks like webservice-azure-release-done
+# apart from the latch, and it must not read as Released.
+xr ready False
+xr condition ReleaseReady False RolloutFailed
+xr message ReleaseReady Operation expired
+annotation app platform.jordandesigns.io/release-failed aaaaaaaaaaaa
+field app spec.managementPolicies ["Observe","Create","Delete","LateInitialize"]
