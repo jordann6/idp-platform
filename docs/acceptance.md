@@ -167,6 +167,8 @@ make -C bootstrap/k3s azure-provider DATABASE=1
 kubectl get providers.pkg.crossplane.io provider-aws-rds provider-azure-dbforpostgresql -o custom-columns=NAME:.metadata.name,HEALTHY:.status.conditions[?(@.type==\"Healthy\")].status
 ```
 
+Backstage's startup probe allows 30 x 10s (PR #35), because on AWS on 2026-12-20 a cold boot restarted the pod four times at 3 x 10s. A running control plane picks the change up only through make -C bootstrap/k3s backstage-install.
+
 Steps. Run the service template for one team per cloud with a database. Merge the claim pull request. Let CI build, sign and publish. Merge the deploy pull request. Write a row and read it back.
 
 ```
@@ -175,7 +177,7 @@ curl -fsS "$URL/items/$ID"
 kubectl -n $NS get policyreports -o custom-columns=NAME:.metadata.name,PASS:.summary.pass,FAIL:.summary.fail
 ```
 
-Required outcome. The repository, pipeline, catalog entry and claims exist, the new repository has push protection, and CI published through idp-ci-publish. The Database and WebService are Ready and Synced in the region the region map names. The connection Secret has its six keys and the cloud secret store holds the credentials, which the app reads through its own identity. The row round trips. PolicyReports on every composed resource show zero failures on all three clouds, Azure included.
+Required outcome. The repository, pipeline, catalog entry and claims exist, the new repository has push protection, and CI published through idp-ci-publish. The Database and WebService are Ready and Synced in the region the region map names. The connection Secret has its six keys and the cloud secret store holds the credentials, which the app reads through its own identity. On AWS that identity is the per-app ECS execution role, which ECS uses to inject DB_PASSWORD when the task starts, and the task role is empty. The row round trips. PolicyReports on every composed resource show zero failures on all three clouds, Azure included.
 
 ### B2. Healthy deploy
 
@@ -186,6 +188,8 @@ Required outcome. The XR is Ready False until the runtime is on the change. The 
 ### B3. Broken release
 
 Steps. Promote v2-broken, whose readiness endpoint fails, through the deploy template.
+
+Order. v2-broken's migration is 0003_require_item_note (PR #35). It adds the note column if it is missing and sets it NOT NULL, so it fails with 23502 after v1 or after v2, and B3 can run after B2. Before PR #35 it shared the name 0002_add_item_note with v2, the migrator skipped it after v2, and B3 had to run straight from v1, which is how the AWS run on 2026-12-21 went.
 
 Required outcome. The pipeline's health gate fails and the deploy is not reported successful anywhere. The XR is not Ready True while the running digest differs from the claim's. The service page shows the failure with a sanitized reason. The previous digest keeps serving. On AWS the circuit breaker rolls the service back to the previous task definition.
 
@@ -207,6 +211,8 @@ az containerapp revision list -n idp-$NS-$NAME -g rg-idp-platform-us-east-apps -
 
 Record also, over 15 minutes after the rollback, how many ECS deployments the provider starts. ADR-0022 leaves open whether the provider reasserts the broken task definition after ECS rolls back. A loop is recorded as a finding with an ADR amendment, and does not by itself fail the scenario.
 
+AWS run, 2026-12-21, partial (ADR-0029). The circuit breaker rolled back and v1 kept serving, but the WebService stayed Ready=True through the failure, and the provider reapplied the broken task definition twice in the 15 minutes after the rollback. The fixes are in the ADR-0022 amendment of 2026-12-21 (PR #35). The re-run must also show the claim's ReleaseReady condition reading RolloutFailed with a sanitized reason, no UpdateService by idp-crossplane after the rollback, and no ModifyRule loop on the listener rule.
+
 ### B4. Rollback
 
 Steps. Promote the previous digest through the deploy template.
@@ -227,19 +233,33 @@ Steps. Run scripts/validate-claim, then a server dry run, on each of the followi
 kubectl -n $NS patch webservice $NAME --type merge -p '{"spec":{"image":"docker.io/library/nginx:1.27"}}' --dry-run=server
 ```
 
-Required outcome. scripts/validate-claim and admission each refuse every request, and the denial names the policy. The other-registry update never reaches the XR, so the running digest is unchanged. The internal AWS request is refused at admission and, if forced past it, by the Composition's fatal result. The cross-cloud claim needs the namespace to cloud binding, which is Not built today (ADR-0012) and must ship before this scenario can pass.
+Required outcome. scripts/validate-claim and admission each refuse every request, and the denial names the policy. The other-registry update never reaches the XR, so the running digest is unchanged. The internal AWS request is refused at admission and, if forced past it, by the Composition's fatal result. The cross-cloud claim is refused by restrict-team-clouds (ADR-0029).
+
+Gap. scripts/validate-claim does not exist yet. On AWS on 2026-12-21 only the admission half ran, and every request was refused naming its policy (ADR-0029). B6 cannot pass in full until the script is built.
 
 ### B7. Unsigned image
 
 Steps. Submit claims naming an unsigned image, an image signed by another workflow, and a properly signed image.
 
-Required outcome. The first two are denied by the ImageValidatingPolicy (ADR-0025). The signed image is admitted, and its SBOM attestation verifies with cosign.
+Required outcome. The first two are denied by the ImageValidatingPolicy (ADR-0025). The signed image is admitted, and its SBOM attestation verifies with cosign. With one verification endpoint unreachable from the admission controller, a claim on a signed image is refused (fail closed), and it is admitted again once the endpoint is back.
+
+Fail-closed note. The AWS run on 2026-12-21 passed the refusals and was inconclusive on fail-closed (ADR-0029). Kyverno 1.19.1 caches successful image verifications for 60 minutes by default (`--imageVerifyCacheEnabled`, `--imageVerifyCacheTTLDuration=60m`), keyed by policy, attestors and image, and the digest used had already been verified that session. Re-test with the control plane up and the NAT untouched.
+
+1. With no policy in place, run a busybox ephemeral container in the admission controller pod (kubectl debug with `--target=kyverno`) and fetch https://public.ecr.aws/v2/. Any HTTP answer, 401 included, is the baseline.
+2. Apply the temporary egress NetworkPolicy b7-failclosed-temp (DNS, the API service and the node's 6443 only) and repeat step 1. It must time out. If it still answers, k3s is not enforcing the policy, so record that and stop.
+3. Restart the admission controller (kubectl -n kyverno rollout restart deploy/kyverno-admission-controller) and wait for Ready, which clears the cache and any connection opened before the policy.
+4. Server dry run a WebService on a signed digest. It must be refused by verify-image-signatures. Record the message and how long it took.
+5. Delete the NetworkPolicy and repeat step 4. It must be admitted.
+
+If ephemeral containers are blocked, run the test with `--imageVerifyCacheEnabled=false` set through the Helm values instead, then revert.
 
 ### B8. Credential rotation
 
 Steps. Rotate the database credentials through the platform's rotation path and apply the cloud's refresh (ECS forced new deployment, Cloud Run new revision, Container Apps revision restart).
 
 Required outcome. The app writes and reads a row with the new credentials. A connection with the old credentials fails. No secret value appears in Git, Terraform state, pull requests or evidence.
+
+AWS run, 2026-12-21, FAIL (ADR-0029). No new Secrets Manager version was written, the status reported the new generation anyway, and RDS changed only after a manual nudge. PR #35 fixes it offline. The re-run must show, in this order, the new password in the -master Secret, one RDS update carrying the CredentialGeneration tag and the password, one PutSecretValue for store-version-g2, status.credentialGeneration 2 only after AWS returns its versionId, and then the ECS rollout, with no manual step.
 
 ### B9. Copilot abuse
 
