@@ -8,3 +8,6 @@ field app-identity spec.forProvider.resourceGroupName rg-idp-platform-app-identi
 xr field status.binding.state Pending
 # Nothing observed yet, so no deletion-order Usage (ADR-0029).
 count Usage 0
+# The provider reads this kind's external name as the full resource ID; the
+# bare name failed every observe on the first live run (2026-12-23).
+annotation app-identity crossplane.io/external-name /subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-idp-platform-app-identities/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-idp-team-ops-web-a

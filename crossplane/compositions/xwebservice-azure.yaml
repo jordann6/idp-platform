@@ -200,7 +200,11 @@ spec:
             metadata:
               annotations:
                 gotemplating.fn.crossplane.io/composition-resource-name: app-identity
-                crossplane.io/external-name: {{ $identityName }}
+                # The provider takes this kind's external name as the full resource
+                # ID (IdentifierFromProvider in v2.7.0). With the bare name every
+                # observe failed to parse it and no identity was created (2026-12-23).
+                # The ID is known up front, so a rebuild still adopts by name.
+                crossplane.io/external-name: {{ $identityId }}
               labels:
                 platform.jordandesigns.io/component: app-identity
             spec:
