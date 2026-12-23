@@ -90,6 +90,42 @@ spec:
             data:
               password: {{ if and $password (eq $have ($want | toString)) }}{{ $password }}{{ else }}{{ randAlphaNum 32 | b64enc }}{{ end }}
             {{- /*
+              Rotation order (ADR-0029 amendment of 2026-12-23, B8). The provider
+              does not watch the password Secret, so a new password alone would
+              reach the server on a later poll (10 minutes), while the vault's
+              tag change sent it there at once, and the app would hold a
+              password the server refuses. So the server carries the generation
+              of the observed password Secret as a tag, a spec change whose one
+              update also carries the password. Once Azure reports that tag, the
+              password is copied to the Secret the vault reads, and the vault's
+              own tag follows the observed copy. The vault never holds a
+              password the server has not taken.
+            */}}
+            {{- $applied := dig "observed" "resources" "flexible-server" "resource" "status" "atProvider" "tags" "CredentialGeneration" "" $ }}
+            {{- $copy := dig "observed" "resources" "store-password" "resource" dict $ }}
+            {{- $copyGen := dig "metadata" "annotations" "platform.jordandesigns.io/credential-generation" "" $copy }}
+            {{- $copyPassword := dig "data" "password" "" $copy }}
+            {{- if and $password $applied (eq $applied $have) }}
+            {{- $copyGen = $have }}
+            {{- $copyPassword = $password }}
+            {{- end }}
+            {{- if and $copyGen $copyPassword }}
+            ---
+            apiVersion: v1
+            kind: Secret
+            metadata:
+              name: {{ printf "%s-pgstore" $name }}
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: store-password
+                gotemplating.fn.crossplane.io/ready: "True"
+                platform.jordandesigns.io/credential-generation: {{ $copyGen | quote }}
+              labels:
+                platform.jordandesigns.io/database: {{ $name }}
+            type: Opaque
+            data:
+              password: {{ $copyPassword }}
+            {{- end }}
+            {{- /*
               ADR-0015: Flexible Server names are global DNS labels under
               postgres.database.azure.com, 3 to 63 characters. idp-<ns>-<name>
               alone could collide with any other tenant, so a hash suffix is
@@ -156,6 +192,14 @@ spec:
                   Environment: {{ $xr.spec.environment }}
                   Team: {{ $ns }}
                   Database: {{ $name }}
+                  {{- if $have }}
+                  CredentialGeneration: {{ $have | quote }}
+                  {{- end }}
+            {{- /* Once composed, the vault secret is never dropped because the copy went missing: with Delete that would delete it. */}}
+            {{- $storeGen := dig "metadata" "annotations" "platform.jordandesigns.io/credential-generation" "" $copy }}
+            {{- $storeSpecGen := dig "observed" "resources" "store-secret" "resource" "spec" "forProvider" "tags" "CredentialGeneration" "" $ }}
+            {{- $storeGen = default $storeSpecGen $storeGen }}
+            {{- if $storeGen }}
             ---
             # ADR-0029: the password, and only the password, goes to the
             # platform Key Vault as idp-<namespace>-<name>. valueSecretRef, not
@@ -178,7 +222,7 @@ spec:
                 keyVaultId: {{ $env.azureSubscription.keyVaultId }}
                 contentType: password
                 valueSecretRef:
-                  name: {{ printf "%s-pgadmin" $name }}
+                  name: {{ printf "%s-pgstore" $name }}
                   key: password
                 tags:
                   Project: idp-platform
@@ -188,7 +232,8 @@ spec:
                   Environment: {{ $xr.spec.environment }}
                   Team: {{ $ns }}
                   Database: {{ $name }}
-                  CredentialGeneration: {{ $want | toString | quote }}
+                  CredentialGeneration: {{ $storeGen | quote }}
+            {{- end }}
             ---
             # RDS creates the application database inside the instance; Flexible
             # Server, like Cloud SQL, models it as a separate resource.

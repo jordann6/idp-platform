@@ -76,6 +76,17 @@ spec:
             type: Opaque
             data:
               password: {{ if and $observed (eq $have ($want | toString)) }}{{ $observed }}{{ else }}{{ randAlphaNum 32 | b64enc }}{{ end }}
+            {{- if $have }}
+            ---
+            # The generation the live Secret already holds, read back from the
+            # observed Secret, never from spec. compose-cloudsql puts it on the
+            # User, so the provider is asked to send a new password only after
+            # the Secret carrying it exists.
+            apiVersion: {{ $xr.apiVersion }}
+            kind: {{ $xr.kind }}
+            status:
+              passwordGeneration: {{ $have | int }}
+            {{- end }}
 
     - step: compose-cloudsql
       functionRef:
@@ -279,6 +290,28 @@ spec:
                     string:
                       type: Format
                       fmt: "%s-sqluser"
+              # The provider does not watch passwordSecretRef, so a new
+              # password alone waits for its next poll. An annotation change
+              # makes it reconcile at once (its DesiredStateChanged filter),
+              # and that reconcile finds the new password and sends it.
+              - type: FromCompositeFieldPath
+                fromFieldPath: status.passwordGeneration
+                toFieldPath: metadata.annotations[platform.jordandesigns.io/credential-generation]
+                transforms:
+                  - type: convert
+                    convert:
+                      toType: string
+              # Cloud SQL reports nothing about a user's password. The provider
+              # publishes the password it last applied here, from its own
+              # state, which is the proof resolve-password reads.
+              - type: FromCompositeFieldPath
+                fromFieldPath: metadata.name
+                toFieldPath: spec.writeConnectionSecretToRef.name
+                transforms:
+                  - type: string
+                    string:
+                      type: Format
+                      fmt: "%s-sqluser-applied"
 
     # ADR-0020: the instance must outlive its database and user. When the XR is
     # deleted every composed resource is deleted at once; if the instance goes
@@ -322,13 +355,74 @@ spec:
                     platform.jordandesigns.io/component: {{ $dependent }}
             {{- end }}
 
+    # Rotation order. The database must take a new password before the store
+    # holds it, because Cloud Run starts a revision as soon as the store reports
+    # a new version, never retries a revision that failed to start, and the app
+    # is ready only once it can log in. The password is applied when the one the
+    # provider published for the User equals the one in the platform's Secret.
+    # A provider restart between the two rebuilds its state from the new Secret
+    # and would report it as applied without sending it; the annotation above
+    # keeps that window to seconds.
+    - step: resolve-password
+      functionRef:
+        name: function-go-templating
+      input:
+        apiVersion: gotemplating.fn.crossplane.io/v1beta1
+        kind: GoTemplate
+        source: Inline
+        inline:
+          template: |
+            {{- $xr := .observed.composite.resource }}
+            {{- $res := dig "observed" "resources" "admin-password" "resource" dict . }}
+            {{- $have := dig "metadata" "annotations" "platform.jordandesigns.io/credential-generation" "0" $res | int }}
+            {{- $password := dig "data" "password" "" $res }}
+            {{- $applied := false }}
+            {{- range (dig "extraResources" "applied-password" "items" list .) }}
+            {{- if and $password (eq (dig "resource" "metadata" "namespace" "" .) $xr.metadata.namespace) (eq (dig "resource" "data" "password" "" .) $password) }}{{ $applied = true }}{{ end }}
+            {{- end }}
+            {{- /* Every observed store version, and the newest one that is usable. */}}
+            {{- $served := 0 }}
+            {{- $servedVersion := "" }}
+            {{- $observed := list }}
+            {{- range $name, $o := (dig "observed" "resources" dict .) }}
+            {{- if hasPrefix "store-version-g" $name }}
+            {{- $g := trimPrefix "store-version-g" $name | int }}
+            {{- $observed = append $observed $g }}
+            {{- $number := dig "resource" "status" "atProvider" "version" "" $o }}
+            {{- range (dig "resource" "status" "conditions" list $o) }}
+            {{- if and (eq .type "Ready") (eq .status "True") $number (gt $g $served) }}{{ $served = $g }}{{ $servedVersion = $number }}{{ end }}
+            {{- end }}
+            {{- end }}
+            {{- end }}
+            {{- /* The new version is composed once the database has its password. The one in use stays until the new one is usable. */}}
+            {{- $versions := list }}
+            {{- if and $have (or $applied (has $have $observed)) }}{{ $versions = append $versions $have }}{{ end }}
+            {{- if and $served (ne $served $have) }}{{ $versions = append $versions $served }}{{ end }}
+            ---
+            apiVersion: meta.gotemplating.fn.crossplane.io/v1alpha1
+            kind: ExtraResources
+            requirements:
+              applied-password:
+                apiVersion: v1
+                kind: Secret
+                matchName: {{ printf "%s-sqluser-applied" $xr.metadata.name }}
+                namespace: {{ $xr.metadata.namespace }}
+            ---
+            apiVersion: meta.gotemplating.fn.crossplane.io/v1alpha1
+            kind: Context
+            data:
+              platform.jordandesigns.io/credentials: {{ dict "generation" $have "rotating" (gt (dig "spec" "credentialGeneration" 1 $xr | int) $have) "applied" (or $applied (has $have $observed)) "versions" $versions "served" $served "servedVersion" ($servedVersion | toString) | toJson }}
+
     # ADR-0029: the password, and only the password, goes to Secret Manager as
     # idp-<namespace>-<name>, the prefix the provider's IAM condition allows.
     # The secret ID is also its external name, so a retained secret is adopted
     # by name with no lookup. A version's data cannot change in place, and the
     # provider refuses a replacement (ADR-0022), so each credentialGeneration
-    # composes its own version. Crossplane deletes the previous one, and
-    # deletionPolicy DELETE destroys its data rather than disabling it.
+    # composes its own version, once the database has taken that password
+    # (resolve-password). Crossplane deletes the previous one when the new one
+    # is usable, and deletionPolicy DELETE destroys its data rather than
+    # disabling it. Until then the previous version is observed only, because
+    # the Secret it was written from already holds the next password.
     - step: compose-secret-store
       functionRef:
         name: function-go-templating
@@ -342,7 +436,8 @@ spec:
             {{- $env := index .context "apiextensions.crossplane.io/environment" }}
             {{- $project := $env.gcpProject.id }}
             {{- $policies := ternary (list "*") (list "Observe" "Create" "Update" "LateInitialize") (eq (dig "spec" "deletionPolicy" "Retain" $xr) "Delete") }}
-            {{- $gen := dig "spec" "credentialGeneration" 1 $xr | int }}
+            {{- $cred := index .context "platform.jordandesigns.io/credentials" }}
+            {{- $delete := eq (dig "spec" "deletionPolicy" "Retain" $xr) "Delete" }}
             {{- $id := printf "idp-%s-%s" $xr.metadata.namespace $xr.metadata.name }}
             ---
             apiVersion: secretmanager.gcp.m.upbound.io/v1beta1
@@ -371,6 +466,9 @@ spec:
                   environment: {{ $xr.spec.environment }}
                   team: {{ $xr.metadata.namespace }}
                   database: {{ $xr.metadata.name }}
+            {{- range $v := $cred.versions }}
+            {{- $gen := $v | int }}
+            {{- $superseded := or $cred.rotating (ne $gen (int $cred.generation)) }}
             ---
             apiVersion: secretmanager.gcp.m.upbound.io/v1beta1
             kind: SecretVersion
@@ -378,7 +476,7 @@ spec:
               annotations:
                 gotemplating.fn.crossplane.io/composition-resource-name: {{ printf "store-version-g%d" $gen }}
             spec:
-              managementPolicies: {{ toJson $policies }}
+              managementPolicies: {{ if $superseded }}{{ ternary (list "Observe" "Delete") (list "Observe") $delete | toJson }}{{ else }}{{ toJson $policies }}{{ end }}
               providerConfigRef:
                 kind: ClusterProviderConfig
                 name: gcp
@@ -388,6 +486,7 @@ spec:
                 secretDataSecretRef:
                   name: {{ printf "%s-sqluser" $xr.metadata.name }}
                   key: password
+            {{- end }}
 
     # ADR-0016: the consumer Secret has the same six keys on every cloud. It is
     # always composed but reports ready only once the host exists and the user
@@ -410,12 +509,10 @@ spec:
             {{- range (dig "observed" "resources" "sql-user" "resource" "status" "conditions" list .) }}
             {{- if and (eq .type "Ready") (eq .status "True") }}{{ $userReady = true }}{{ end }}
             {{- end }}
-            {{- $complete := and $address $password $userReady }}
-            {{- $gen := dig "spec" "credentialGeneration" 1 $xr | int }}
-            {{- $versionReady := false }}
-            {{- range (dig "observed" "resources" (printf "store-version-g%d" $gen) "resource" "status" "conditions" list .) }}
-            {{- if and (eq .type "Ready") (eq .status "True") }}{{ $versionReady = true }}{{ end }}
-            {{- end }}
+            {{- $cred := index .context "platform.jordandesigns.io/credentials" }}
+            {{- /* Consumers keep the password the database accepts until it has taken the next one. */}}
+            {{- if not $cred.applied }}{{ $password = dig "observed" "resources" "connection-secret" "resource" "data" "password" "" . }}{{ end }}
+            {{- $complete := and $address $password $userReady $cred.applied }}
             ---
             apiVersion: v1
             kind: Secret
@@ -445,11 +542,10 @@ spec:
               connectionSecret: {{ $secretName }}
               port: 5432
               secretReference: {{ printf "idp-%s-%s" $xr.metadata.namespace $xr.metadata.name }}
-              {{- $storedVersion := dig "observed" "resources" (printf "store-version-g%d" $gen) "resource" "status" "atProvider" "version" "" . }}
-              {{- if and $versionReady $storedVersion }}
-              credentialGeneration: {{ $gen }}
+              {{- if $cred.served }}
+              credentialGeneration: {{ $cred.served | int }}
               {{- /* Cloud Run pins this version (ADR-0029); Secret Manager numbers versions itself, so it is not the generation. */}}
-              secretVersion: {{ $storedVersion | quote }}
+              secretVersion: {{ $cred.servedVersion | quote }}
               {{- end }}
 
     - step: detect-ready

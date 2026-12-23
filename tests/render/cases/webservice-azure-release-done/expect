@@ -1,0 +1,4 @@
+# The update ended without an error and Azure reports this release.
+xr ready True
+xr condition ReleaseReady True Released
+field app spec.managementPolicies absent

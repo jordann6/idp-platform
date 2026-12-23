@@ -213,6 +213,43 @@ spec:
                 role: roles/secretmanager.secretAccessor
                 member: {{ printf "serviceAccount:%s" $appEmail }}
             {{- end }}
+            {{- /*
+              Release state (ADR-0022, the GCP counterpart of the AWS release
+              gate). The provider waits for Cloud Run's operation, which fails
+              when the new revision never passes its startup probe. Cloud Run has
+              stored the new template by then, so the provider's next observe
+              finds nothing to change, clears its own failure, and reports the
+              service Ready while the previous revision serves. The Service
+              itself is therefore the source: reconciling, terminalCondition,
+              and the latest created and ready revisions. While the provider's
+              operation runs atProvider still describes the previous release, so
+              nothing counts until the observed template is the desired one.
+            */}}
+            {{- $svc := dig "observed" "resources" "service" "resource" dict $ }}
+            {{- $at := dig "status" "atProvider" dict $svc }}
+            {{- $wantEnv := dict }}
+            {{- range $k, $v := (default dict $spec.env) }}{{ $_ := set $wantEnv $k ($v | toString) }}{{ end }}
+            {{- if $bound }}
+            {{- $_ := set $wantEnv "DB_HOST" ($bind.host | toString) }}
+            {{- $_ := set $wantEnv "DB_CREDENTIAL_GENERATION" ($bind.credentialGeneration | toString) }}
+            {{- end }}
+            {{- $matches := false }}
+            {{- range (dig "template" "containers" list $at) }}
+            {{- $gotEnv := dict }}
+            {{- range (default list .env) }}{{ if or (hasKey $wantEnv .name) (not (hasPrefix "DB_" .name)) }}{{ $_ := set $gotEnv .name (dig "value" "" . | toString) }}{{ end }}{{ end }}
+            {{- $matches = and (eq (dig "image" "" .) $image) (eq (dig "resources" "limits" "cpu" "" .) (index $cpu $spec.size)) (eq (dig "resources" "limits" "memory" "" .) (index $mem $spec.size)) (eq (toJson $gotEnv) (toJson $wantEnv)) }}
+            {{- end }}
+            {{- $terminal := dict }}
+            {{- range (dig "terminalCondition" list $at) }}{{ $terminal = . }}{{ end }}
+            {{- $createdRev := dig "latestCreatedRevision" "" $at }}
+            {{- $readyRev := dig "latestReadyRevision" "" $at }}
+            {{- $settled := and $matches (not (dig "reconciling" false $at)) }}
+            {{- $failed := and $settled (eq (dig "state" "" $terminal) "CONDITION_FAILED") }}
+            {{- $released := and $settled (not $failed) $createdRev (eq $createdRev $readyRev) }}
+            {{- $refused := false }}
+            {{- range (dig "status" "conditions" list $svc) }}
+            {{- if and (eq .type "LastAsyncOperation") (eq .status "False") (not $matches) }}{{ $refused = true }}{{ end }}
+            {{- end }}
             {{- /* A service that asks for a Database is never started without it, and a bound one waits for its read grant (ADR-0029). The resolve step holds a running one as it is. */}}
             {{- if and (not (and $wantsDb (not $bound))) (or (not $bound) $grantReady) }}
             ---
@@ -222,6 +259,10 @@ spec:
               annotations:
                 gotemplating.fn.crossplane.io/composition-resource-name: service
                 crossplane.io/external-name: {{ $service }}
+                {{- /* Not ready until the desired template is the ready revision, so the XR is not Ready mid-deploy or after a failed release. */}}
+                {{- if not $released }}
+                gotemplating.fn.crossplane.io/ready: "False"
+                {{- end }}
               labels:
                 platform.jordandesigns.io/component: service
             spec:
@@ -322,13 +363,9 @@ spec:
               {{- end }}
               {{- if $wantsDb }}
               {{- /* Bound once the ready revision is the one that carries this generation. */}}
-              {{- $svc := dig "observed" "resources" "service" "resource" dict $ }}
-              {{- $runningGen := "" }}
-              {{- range (dig "status" "atProvider" "template" "containers" list $svc) }}{{ range (default list .env) }}{{ if eq .name "DB_CREDENTIAL_GENERATION" }}{{ $runningGen = .value }}{{ end }}{{ end }}{{ end }}
-              {{- $current := and (dig "status" "atProvider" "latestReadyRevision" "" $svc) (eq (dig "status" "atProvider" "latestReadyRevision" "" $svc) (dig "status" "atProvider" "latestCreatedRevision" "" $svc)) }}
               binding:
                 database: {{ $wantsDb }}
-                {{- if and $bound $current (eq $runningGen (toString (dig "credentialGeneration" 0 $bind))) }}
+                {{- if and $bound $released }}
                 state: Bound
                 credentialGeneration: {{ $bind.credentialGeneration }}
                 {{- else }}
@@ -336,6 +373,37 @@ spec:
                 reason: {{ ternary (printf "Rolling out credential generation %v." (dig "credentialGeneration" 0 $bind)) (dig "reason" "Waiting for the binding." $bind) (not (not $bound)) | quote }}
                 {{- end }}
               {{- end }}
+            {{- if $svc }}
+            ---
+            {{- /* The release outcome on the claim, with URLs, accounts, and the project removed from Cloud Run's message. */}}
+            apiVersion: meta.gotemplating.fn.crossplane.io/v1alpha1
+            kind: ClaimConditions
+            conditions:
+              {{- if $released }}
+              - type: ReleaseReady
+                status: "True"
+                reason: Released
+                message: {{ printf "Cloud Run serves revision %s" $readyRev | quote }}
+                target: CompositeAndClaim
+              {{- else if $failed }}
+              {{- $why := regexReplaceAll "(?s)\\s*Logs URL.*$" (dig "message" "" $terminal) "" }}
+              {{- $why = regexReplaceAll "https?://\\S+" $why "<url>" }}
+              {{- $why = regexReplaceAll "[^\\s'\"]+@[^\\s'\"]+" $why "<account>" }}
+              {{- $why = replace $project "<project>" $why }}
+              {{- $why = regexReplaceAll "[0-9]{10,}" $why "<project>" | trunc 300 }}
+              - type: ReleaseReady
+                status: "False"
+                reason: RolloutFailed
+                message: {{ printf "the release of revision %s failed and is not retried; Cloud Run serves %s. Deploy another digest to recover. Cloud Run: %s" $createdRev (default "no revision" $readyRev) $why | quote }}
+                target: CompositeAndClaim
+              {{- else }}
+              - type: ReleaseReady
+                status: "False"
+                reason: RollingOut
+                message: {{ ternary "Cloud Run has not accepted this release; the provider's last update failed and is retried" "Cloud Run is rolling out this release" $refused | quote }}
+                target: CompositeAndClaim
+              {{- end }}
+            {{- end }}
 
     # ADR-0029 deletion order. The app identity and its read grant must
     # outlive the runtime that uses them: when the XR is deleted every composed

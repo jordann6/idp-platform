@@ -1,0 +1,9 @@
+# The database has the new password, so its version is written. The previous
+# version stays until the new one is usable, and the status still names it.
+resource store-version-g2 present
+field store-version-g2 spec.forProvider.secretDataSecretRef.name orders-sqluser
+resource store-version-g1 present
+field store-version-g1 spec.managementPolicies ["Observe"]
+field connection-secret data.password bmV3
+xr field status.credentialGeneration 1
+xr field status.secretVersion 1

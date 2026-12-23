@@ -1,0 +1,7 @@
+# B3: the new revision never passed its startup probe. The provider has
+# cleared its own failure and reports the service Ready, so Cloud Run's
+# terminal condition is what keeps the claim honest. No project ID or URL.
+xr condition ReleaseReady False RolloutFailed
+xr message ReleaseReady failed and is not retried; Cloud Run serves idp-team-data-web-a-00002-abc
+xr message ReleaseReady might contain more information.
+xr ready False

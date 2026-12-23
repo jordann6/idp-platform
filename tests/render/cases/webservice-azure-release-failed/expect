@@ -1,0 +1,8 @@
+# The revision never passed its probes, so Azure ended the update with an
+# error. The next read clears that error, so it is latched while it shows.
+xr ready False
+xr condition ReleaseReady False RolloutFailed
+xr message ReleaseReady failed and is not retried; Azure keeps traffic on the previous ready revision.
+xr message ReleaseReady Provider: Failed to provision revision for container app web-a. Error details: Operation expired.
+annotation app platform.jordandesigns.io/release-failed aaaaaaaaaaaa
+field app spec.managementPolicies ["Observe","Create","Delete","LateInitialize"]
