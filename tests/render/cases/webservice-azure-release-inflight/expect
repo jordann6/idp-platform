@@ -1,0 +1,5 @@
+# While the update runs the provider does not refresh atProvider, so the tag
+# is still the old release's and the XR is not Ready, whatever the app says.
+xr ready False
+xr condition ReleaseReady False RollingOut
+field app spec.managementPolicies absent

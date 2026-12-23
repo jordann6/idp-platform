@@ -1,0 +1,5 @@
+# The copy was deleted by hand in the middle of a rotation. The vault secret
+# stays composed, so it is not deleted from Azure.
+resource store-password absent
+resource store-secret present
+field store-secret spec.forProvider.tags.CredentialGeneration 1

@@ -1,0 +1,7 @@
+# The next deploy (B4) is a new release: the latch goes and Update is back.
+xr ready False
+xr condition ReleaseReady False RollingOut
+annotation app platform.jordandesigns.io/release ea815373f321
+annotation app platform.jordandesigns.io/release-baseline 2024-01-01T00:20:00Z
+annotation app platform.jordandesigns.io/release-failed undefined
+field app spec.managementPolicies absent
