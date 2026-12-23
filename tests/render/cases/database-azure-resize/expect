@@ -1,0 +1,6 @@
+# A resize states the storage tier of the new size. Left to late
+# initialization, the smaller size's P4 stayed in the spec, the provider
+# refused it for 64 GiB, and the resize never started (Azure, 2026-12-23).
+field flexible-server spec.forProvider.skuName B_Standard_B2s
+field flexible-server spec.forProvider.storageMb 65536
+field flexible-server spec.forProvider.storageTier P6
