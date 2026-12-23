@@ -9,7 +9,7 @@ spec:
     compositionSelector:
       matchLabels:
         platform.jordandesigns.io/cloud: azure
-  size: small
+  size: medium
   region: us-east
   owner: jordann6
   costCenter: cc-1001
