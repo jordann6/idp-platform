@@ -1,0 +1,9 @@
+# Fixture passwords, not real ones.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: orders-sqluser-applied
+  namespace: team-data
+type: connection.crossplane.io/v1alpha1
+data:
+  password: bmV3

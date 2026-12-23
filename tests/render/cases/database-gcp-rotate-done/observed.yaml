@@ -1,0 +1,103 @@
+# Fixture passwords, not real ones.
+apiVersion: sql.gcp.m.upbound.io/v1beta1
+kind: DatabaseInstance
+metadata:
+  annotations:
+    crossplane.io/composition-resource-name: sql-instance
+    crossplane.io/external-name: idp-team-data-orders
+  name: orders-inst
+  namespace: team-data
+status:
+  atProvider:
+    privateIpAddress: 10.80.0.5
+  conditions:
+  - type: Ready
+    status: 'True'
+    reason: Available
+    lastTransitionTime: '2024-01-01T00:00:00Z'
+  - type: Synced
+    status: 'True'
+    reason: ReconcileSuccess
+    lastTransitionTime: '2024-01-01T00:00:00Z'
+---
+apiVersion: sql.gcp.m.upbound.io/v1beta1
+kind: User
+metadata:
+  annotations:
+    crossplane.io/composition-resource-name: sql-user
+    crossplane.io/external-name: app_admin
+  name: orders-user
+  namespace: team-data
+status:
+  conditions:
+  - type: Ready
+    status: 'True'
+    reason: Available
+    lastTransitionTime: '2024-01-01T00:00:00Z'
+  - type: Synced
+    status: 'True'
+    reason: ReconcileSuccess
+    lastTransitionTime: '2024-01-01T00:00:00Z'
+---
+apiVersion: secretmanager.gcp.m.upbound.io/v1beta1
+kind: SecretVersion
+metadata:
+  annotations:
+    crossplane.io/composition-resource-name: store-version-g1
+  name: orders-v1
+  namespace: team-data
+status:
+  atProvider:
+    version: '1'
+  conditions:
+  - type: Ready
+    status: 'True'
+    reason: Available
+    lastTransitionTime: '2024-01-01T00:00:00Z'
+  - type: Synced
+    status: 'True'
+    reason: ReconcileSuccess
+    lastTransitionTime: '2024-01-01T00:00:00Z'
+---
+apiVersion: secretmanager.gcp.m.upbound.io/v1beta1
+kind: SecretVersion
+metadata:
+  annotations:
+    crossplane.io/composition-resource-name: store-version-g2
+  name: orders-v2
+  namespace: team-data
+status:
+  atProvider:
+    version: '2'
+  conditions:
+  - type: Ready
+    status: 'True'
+    reason: Available
+    lastTransitionTime: '2024-01-01T00:00:00Z'
+  - type: Synced
+    status: 'True'
+    reason: ReconcileSuccess
+    lastTransitionTime: '2024-01-01T00:00:00Z'
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  annotations:
+    crossplane.io/composition-resource-name: admin-password
+    platform.jordandesigns.io/credential-generation: '2'
+  name: orders-sqluser
+  namespace: team-data
+type: Opaque
+data:
+  password: bmV3
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  annotations:
+    crossplane.io/composition-resource-name: connection-secret
+  name: orders-conn
+  namespace: team-data
+type: Opaque
+data:
+  password: bmV3

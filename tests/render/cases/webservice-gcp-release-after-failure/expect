@@ -1,0 +1,4 @@
+# A new release over a failed one: the failure on record belongs to the
+# previous template, so this one is rolling out, not failed.
+xr condition ReleaseReady False RollingOut
+xr ready False

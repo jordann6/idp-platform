@@ -7,3 +7,6 @@ resource usage-secret-reader present
 field usage-app-account spec.of.kind ServiceAccount
 field usage-secret-reader spec.of.kind SecretIAMMember
 field usage-secret-reader spec.by.kind V2Service
+# The desired template is the ready revision, so the release is done.
+xr condition ReleaseReady True Released
+xr ready True

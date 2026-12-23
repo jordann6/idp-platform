@@ -1,7 +1,11 @@
 # Rotation (ADR-0029 decision 3): generation 2 over a password at generation 1
-# generates a new password and composes a new version. The generation 1
-# version is no longer desired, so Crossplane deletes it and its data with it.
+# generates a new password. Nothing else moves yet. The version in use stays,
+# observed only, because the Secret it was written from is about to change.
 annotation admin-password platform.jordandesigns.io/credential-generation 2
-differs admin-password data.password YWFhYWFhYWFhYWFh
-resource store-version-g2 present
-resource store-version-g1 absent
+differs admin-password data.password b2xk
+annotation sql-user platform.jordandesigns.io/credential-generation 1
+resource store-version-g1 present
+field store-version-g1 spec.managementPolicies ["Observe"]
+resource store-version-g2 absent
+xr field status.credentialGeneration 1
+xr field status.secretVersion 1
