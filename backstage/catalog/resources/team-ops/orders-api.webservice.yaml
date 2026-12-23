@@ -1,0 +1,41 @@
+# Written by the Backstage service or deploy template next to the claim it
+# describes. The running service and its repository are one catalog entry.
+# The platform.jordandesigns.io value annotations mirror the claim exactly:
+# the deploy template re-renders the claim from them, and
+# scripts/check-claim-entities.sh fails when they disagree (ADR-0024).
+apiVersion: backstage.io/v1alpha1
+kind: Component
+metadata:
+  name: team-ops-orders-api
+  title: orders-api
+  description: Web service orders-api for team-ops, with its repository idp-platform-apps/team-ops.orders-api.
+  annotations:
+    github.com/project-slug: idp-platform-apps/team-ops.orders-api
+    backstage.io/source-location: url:https://github.com/idp-platform-apps/team-ops.orders-api/tree/main/
+    platform.jordandesigns.io/claim: claims/team-ops/orders-api.webservice.yaml
+    platform.jordandesigns.io/repository: idp-platform-apps/team-ops.orders-api
+    platform.jordandesigns.io/team: team-ops
+    platform.jordandesigns.io/cloud: azure
+    platform.jordandesigns.io/image: "public.ecr.aws/l1l7k5g9/idp-platform-apps/team-ops.orders-api@sha256:bf0482910f51b033c53d24fd4dce6b70aa7aaaa3aabb7b2874b44793420f6dc1"
+    platform.jordandesigns.io/port: "8080"
+    platform.jordandesigns.io/health-path: "/healthz/ready"
+    platform.jordandesigns.io/size: small
+    platform.jordandesigns.io/visibility: public
+    platform.jordandesigns.io/max-instances: "1"
+    platform.jordandesigns.io/environment: dev
+    platform.jordandesigns.io/database: orders
+    platform.jordandesigns.io/cost-center: cc-1001
+    platform.jordandesigns.io/requested-by: jordann6
+  links:
+    - url: https://github.com/idp-platform-apps/team-ops.orders-api
+      title: Repository
+  tags:
+    - webservice
+    - azure
+spec:
+  type: service
+  lifecycle: dev
+  owner: group:default/team-ops
+  system: webservices
+  dependsOn:
+    - resource:default/team-ops-orders

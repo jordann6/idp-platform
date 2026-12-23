@@ -3,7 +3,7 @@ kind: UserAssignedIdentity
 metadata:
   annotations:
     crossplane.io/composition-resource-name: app-identity
-    crossplane.io/external-name: id-idp-team-ops-web-a
+    crossplane.io/external-name: /subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-idp-platform-app-identities/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-idp-team-ops-web-a
   name: web-a-0a1b2c3d4e5f
   namespace: team-ops
 spec:

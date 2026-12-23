@@ -22,3 +22,4 @@ annotation admin-password platform.jordandesigns.io/credential-generation 1
 resource store-password absent
 resource store-secret absent
 field flexible-server spec.forProvider.tags.CredentialGeneration absent
+field flexible-server spec.forProvider.storageTier P4
