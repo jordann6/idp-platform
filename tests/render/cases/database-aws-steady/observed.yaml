@@ -1,5 +1,5 @@
----
-# Provider state once the instance and its secret exist, with the password
+# Steady state at generation 1: Secret, RDS tag and store version all at 1.
+# The password is a fixture value, not a real one.
 # Secret at generation 1. The password is a fixture value, not a real one.
 apiVersion: v1
 kind: Secret
@@ -24,6 +24,9 @@ status:
   atProvider:
     address: idp-team-demo-orders.example.us-east-1.rds.amazonaws.com
     port: 5432
+    tagsAll:
+      Project: idp-platform
+      CredentialGeneration: "1"
   conditions:
     - type: Ready
       status: "True"
@@ -51,13 +54,15 @@ apiVersion: secretsmanager.aws.m.upbound.io/v1beta1
 kind: SecretVersion
 metadata:
   annotations:
-    crossplane.io/composition-resource-name: store-version
-  name: orders-klmno
+    crossplane.io/composition-resource-name: store-version-g1
+  name: orders-g1xyz
   namespace: team-demo
 spec:
   forProvider:
     secretStringWoVersion: 1
 status:
+  atProvider:
+    versionId: fixture-version-g1
   conditions:
     - type: Ready
       status: "True"

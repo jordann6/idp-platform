@@ -13,3 +13,5 @@ spec:
   owner: jordann6
   costCenter: cc-1001
   environment: dev
+status:
+  passwordGeneration: 1

@@ -393,6 +393,16 @@ spec:
               labels:
                 platform.jordandesigns.io/component: listener-rule
             spec:
+              # Listener rule loop, 2026-12-21. Composed with the bare
+              # targetGroupArn, the rule had forward filled in by late
+              # initialization from what AWS returns (both forms), the
+              # provider's Read then dropped one of them, and idp-crossplane
+              # called ModifyRule about once a second, which tripped the
+              # WatchCircuitOpen seen on the WebService. The rule now states
+              # the forward block only, the form the provider's custom diff
+              # reconciles, and is not late-initialized, so the spec stays
+              # exactly what is composed here.
+              managementPolicies: [Observe, Create, Update, Delete]
               providerConfigRef:
                 kind: ClusterProviderConfig
                 name: aws
@@ -402,7 +412,10 @@ spec:
                 priority: {{ $priority }}
                 action:
                   - type: forward
-                    targetGroupArn: {{ $tgArn }}
+                    forward:
+                      targetGroup:
+                        - arn: {{ $tgArn }}
+                          weight: 1
                 condition:
                   - hostHeader:
                       values:
@@ -428,6 +441,66 @@ spec:
             {{- end }}
             {{- /* A service that asks for a Database never starts without it (ADR-0029). */}}
             {{- $dbHeld := and $wantsDb (not $bound) }}
+            {{- /*
+              Release state (B3, 2026-12-21). ECS accepts UpdateService at once
+              and sets the service's taskDefinition then, so that field says
+              nothing about the rollout, and the circuit breaker's rollback
+              later moves it back. The provider waits on the ECS service
+              deployment instead (waitForSteadyState), runs that wait as an
+              async operation, and reports a rolled-back deployment as a
+              failed LastAsyncOperation. While a release is in flight the
+              observed atProvider still holds the previous task definition,
+              because upjet refreshes it only once the operation ends.
+              Released means the provider applied this task definition, ECS
+              reached steady state on it, and the last operation did not fail.
+            */}}
+            {{- $svc := dig "observed" "resources" "service" "resource" dict $ }}
+            {{- $appliedTd := dig "spec" "forProvider" "taskDefinition" "" $svc }}
+            {{- $runningTd := dig "status" "atProvider" "taskDefinition" "" $svc }}
+            {{- $lastOp := dict }}
+            {{- $syncedGen := "" }}
+            {{- range (dig "status" "conditions" list $svc) }}
+            {{- if eq .type "LastAsyncOperation" }}{{ $lastOp = . }}{{ end }}
+            {{- if and (eq .type "Synced") (eq .status "True") }}{{ $syncedGen = toString (dig "observedGeneration" "" .) }}{{ end }}
+            {{- end }}
+            {{- /* Only the task definition of the current hash counts, because while a new one registers $tdArn falls back to the one the Service has. */}}
+            {{- $hashTd := dig "observed" "resources" (printf "task-definition-%s" $tdHash) "resource" "status" "atProvider" "arn" "" $ }}
+            {{- $isNew := and $hashTd (eq $tdArn $hashTd) }}
+            {{- /*
+              ADR-0022 amendment (B3 redeploy loop). After a rollback the
+              provider saw the rolled-back taskDefinition as drift and called
+              UpdateService with the failed one again, about every ten
+              minutes, each time starting another failing deployment. So the
+              Service is composed without the Update management policy from
+              the moment the provider has taken a release until ECS is at
+              steady state on it, so a release is applied once and never
+              retried. The latch is an annotation naming the task definition
+              handed over, set once the provider has reconciled the spec that
+              carries it (Synced at the MR's generation), so dropping Update
+              can never pre-empt the apply. A new release is a new task
+              definition, which reopens Update; at steady state Update is back
+              on, so drift outside a release is still corrected.
+              upjet keeps a failed LastAsyncOperation until an apply succeeds,
+              so the failure of the previous release is still showing while
+              the next one is in flight. The latch also records that
+              condition's transition time at handover, and only a later
+              failure belongs to this release.
+            */}}
+            {{- $annHanded := "platform.jordandesigns.io/released-task-definition" }}
+            {{- $annBaseline := "platform.jordandesigns.io/release-baseline" }}
+            {{- $handedTd := dig "metadata" "annotations" $annHanded "" $svc }}
+            {{- $baseline := dig "metadata" "annotations" $annBaseline "" $svc }}
+            {{- $lastOpAt := dig "lastTransitionTime" "none" $lastOp }}
+            {{- if and $isNew (ne $handedTd $tdArn) (eq $appliedTd $tdArn) $syncedGen (eq $syncedGen (toString (dig "metadata" "generation" "" $svc))) }}
+            {{- $handedTd = $tdArn }}
+            {{- $baseline = $lastOpAt }}
+            {{- end }}
+            {{- $handed := and $isNew (eq $handedTd $tdArn) }}
+            {{- $failed := and $handed (eq (dig "status" "" $lastOp) "False") (ne $lastOpAt $baseline) }}
+            {{- $released := and $isNew (eq $appliedTd $tdArn) (eq $runningTd $tdArn) (not $failed) (ne (dig "status" "" $lastOp) "False") }}
+            {{- $holdUpdate := and $handed (not $released) }}
+            {{- $tdName := regexReplaceAll "^.*:task-definition/" $tdArn "" }}
+            {{- $runningName := regexReplaceAll "^.*:task-definition/" $runningTd "" }}
             {{- if and $tgArn $tdArn (not $refused) (not $dbHeld) }}
             ---
             apiVersion: ecs.aws.m.upbound.io/v1beta1
@@ -436,9 +509,12 @@ spec:
               annotations:
                 gotemplating.fn.crossplane.io/composition-resource-name: service
                 crossplane.io/external-name: {{ $base }}
-                {{- /* Not ready until AWS reports the service on this task definition, so the XR is not Ready mid-deploy. */}}
-                {{- $runningTd := dig "observed" "resources" "service" "resource" "status" "atProvider" "taskDefinition" "" $ }}
-                {{- if ne $runningTd $tdArn }}
+                {{- if $handedTd }}
+                {{ $annHanded }}: {{ $handedTd }}
+                {{ $annBaseline }}: {{ $baseline | quote }}
+                {{- end }}
+                {{- /* Not ready until ECS is at steady state on this task definition, so the XR is not Ready mid-deploy or after a rollback. */}}
+                {{- if not $released }}
                 gotemplating.fn.crossplane.io/ready: "False"
                 {{- end }}
               labels:
@@ -447,6 +523,9 @@ spec:
               providerConfigRef:
                 kind: ClusterProviderConfig
                 name: aws
+              {{- if $holdUpdate }}
+              managementPolicies: [Observe, Create, Delete, LateInitialize]
+              {{- end }}
               forProvider:
                 region: {{ $aws.region }}
                 cluster: {{ $aws.webClusterName }}
@@ -473,7 +552,12 @@ spec:
                 deploymentCircuitBreaker:
                   enable: true
                   rollback: true
-                waitForSteadyState: false
+                # Updates wait on the ECS service deployment, so the
+                # provider's operation ends only at steady state and fails on
+                # a rollback (above). Not on create, because a first deploy has no
+                # previous task definition to roll back to, and a failed
+                # create would leave a half-created resource to replace.
+                waitForSteadyState: {{ ne $runningTd "" }}
                 # Lets deletion proceed without first scaling the service to
                 # zero, so teardown is one delete.
                 forceDelete: true
@@ -484,7 +568,7 @@ spec:
             {{- $ruleReady := dig "observed" "resources" "listener-rule" "resource" "status" "atProvider" "arn" "" $ }}
             {{- /* Bound only once AWS runs the task definition of this hash, not the one the Service falls back to while it is created. */}}
             {{- $currentTd := dig "observed" "resources" (printf "task-definition-%s" $tdHash) "resource" "status" "atProvider" "arn" "" $ }}
-            {{- $onTd := and $currentTd (eq (dig "observed" "resources" "service" "resource" "status" "atProvider" "taskDefinition" "" $) $currentTd) }}
+            {{- $onTd := and $currentTd (eq $tdArn $currentTd) $released }}
             apiVersion: {{ $xr.apiVersion }}
             kind: {{ $xr.kind }}
             status:
@@ -518,6 +602,33 @@ spec:
                 reason: Routed
                 message: {{ printf "routed by host %s" $host | quote }}
                 target: CompositeAndClaim
+              {{- if $svc }}
+              {{- /* B3. The release outcome on the claim, with ARNs and account IDs stripped from the provider's message. */}}
+              {{- if $released }}
+              - type: ReleaseReady
+                status: "True"
+                reason: Released
+                message: {{ printf "ECS is at steady state on task definition %s" $tdName | quote }}
+                target: CompositeAndClaim
+              {{- else if $failed }}
+              {{- /* Keep ECS's own reason. Drop upjet's wrapper around it, then any ARN or account ID left. */}}
+              {{- $why := regexReplaceAll "(?s)^.*waiting for ECS Service \\([^)]*\\) update: " (dig "message" "" $lastOp) "" }}
+              {{- $why = regexReplaceAll "\\s*\\[\\]\\}\\]\\s*$" $why "" }}
+              {{- $why = regexReplaceAll "arn:aws[^ )\"]*" $why "<arn>" }}
+              {{- $why = regexReplaceAll "[0-9]{12}" $why "<account>" | trunc 300 }}
+              - type: ReleaseReady
+                status: "False"
+                reason: RolloutFailed
+                message: {{ printf "the release of task definition %s failed and is not retried; ECS runs %s. Deploy another digest to recover. Provider: %s" $tdName (default "the previous task definition" $runningName) $why | quote }}
+                target: CompositeAndClaim
+              {{- else }}
+              - type: ReleaseReady
+                status: "False"
+                reason: RollingOut
+                message: {{ printf "ECS is rolling out task definition %s" (default "(registering)" $tdName) | quote }}
+                target: CompositeAndClaim
+              {{- end }}
+              {{- end }}
               {{- end }}
 
     # A target group cannot be deleted while a listener rule forwards to it or

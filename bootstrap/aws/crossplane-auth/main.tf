@@ -313,13 +313,14 @@ resource "aws_iam_role_policy_attachment" "phase1" {
 }
 
 locals {
-  ecs_arn_prefix = "arn:aws:ecs:${var.region}:${data.aws_caller_identity.current.account_id}"
-  elb_arn_prefix = "arn:aws:elasticloadbalancing:${var.region}:${data.aws_caller_identity.current.account_id}"
-  web_service    = "${local.ecs_arn_prefix}:service/${var.web_cluster_name}/${var.web_name_prefix}*"
-  web_taskdef    = "${local.ecs_arn_prefix}:task-definition/${var.web_name_prefix}*:*"
-  web_tg         = "${local.elb_arn_prefix}:targetgroup/${var.web_name_prefix}*/*"
-  web_listeners  = "${local.elb_arn_prefix}:listener/app/${var.web_alb_name_prefix}*/*/*"
-  web_rules      = "${local.elb_arn_prefix}:listener-rule/app/${var.web_alb_name_prefix}*/*/*/*"
+  ecs_arn_prefix  = "arn:aws:ecs:${var.region}:${data.aws_caller_identity.current.account_id}"
+  elb_arn_prefix  = "arn:aws:elasticloadbalancing:${var.region}:${data.aws_caller_identity.current.account_id}"
+  web_service     = "${local.ecs_arn_prefix}:service/${var.web_cluster_name}/${var.web_name_prefix}*"
+  web_taskdef     = "${local.ecs_arn_prefix}:task-definition/${var.web_name_prefix}*:*"
+  web_deployments = "${local.ecs_arn_prefix}:service-deployment/${var.web_cluster_name}/${var.web_name_prefix}*/*"
+  web_tg          = "${local.elb_arn_prefix}:targetgroup/${var.web_name_prefix}*/*"
+  web_listeners   = "${local.elb_arn_prefix}:listener/app/${var.web_alb_name_prefix}*/*/*"
+  web_rules       = "${local.elb_arn_prefix}:listener-rule/app/${var.web_alb_name_prefix}*/*/*/*"
 }
 
 # Phase 4: ECS services, task definitions, target groups, and listener rules
@@ -383,6 +384,16 @@ data "aws_iam_policy_document" "phase4" {
     sid       = "ReadWebServices"
     actions   = ["ecs:DescribeServices", "ecs:ListTagsForResource"]
     resources = [local.web_service, local.web_taskdef]
+  }
+
+  # B3, 2026-12-21. xwebservice-aws sets waitForSteadyState on updates, and
+  # the provider's wait finds the service deployment it started and reads its
+  # status, so a circuit breaker rollback fails the apply instead of reading
+  # as done. Read only, on the platform's services and their deployments.
+  statement {
+    sid       = "ReadWebServiceDeployments"
+    actions   = ["ecs:ListServiceDeployments", "ecs:DescribeServiceDeployments"]
+    resources = [local.web_service, local.web_deployments]
   }
 
   # Tags at create time: ECS authorizes TagResource separately when a create

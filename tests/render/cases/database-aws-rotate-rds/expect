@@ -1,0 +1,11 @@
+# Rotation step 2, B8. The Secret holds generation 2, so the RDS instance is
+# tagged 2. The tag is a spec change, so the provider updates the instance at
+# once and that update carries the new password: no manual annotation nudge.
+# The store still holds generation 1, which is what RDS still accepts.
+field admin-password data.password YmJiYmJiYmJiYmJi
+xr field status.passwordGeneration 2
+field rds-instance spec.forProvider.tags.CredentialGeneration 2
+field rds-instance spec.forProvider.passwordSecretRef.name orders-master
+resource store-version-g1 present
+resource store-version-g2 absent
+xr field status.credentialGeneration 1

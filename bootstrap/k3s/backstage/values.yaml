@@ -20,6 +20,20 @@ backstage:
       memory: 256Mi
     limits:
       memory: 1Gi
+  # The chart's startup probe sets no thresholds, so Kubernetes' defaults
+  # give Backstage 3 x 10 s to answer. On a cold control plane start (every
+  # live session, with the providers and Kyverno starting beside it) that was
+  # too short: 4 restarts before Ready in the AWS session on 2026-12-20. Up
+  # to 5 minutes for startup; liveness and readiness are unchanged once it
+  # has started.
+  startupProbe:
+    httpGet:
+      path: /.backstage/health/v1/liveness
+      port: 7007
+      scheme: HTTP
+    periodSeconds: 10
+    timeoutSeconds: 2
+    failureThreshold: 30
   appConfig:
     # The chart starts Backstage with only this config (its ConfigMap), not
     # the image's app-config files, so every value the frontend requires is

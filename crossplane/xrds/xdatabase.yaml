@@ -128,6 +128,13 @@ spec:
                 credentialGeneration:
                   description: The credentialGeneration the cloud secret store holds. Equal to spec.credentialGeneration once a rotation has reached the store.
                   type: integer
+                passwordGeneration:
+                  description: >-
+                    The credentialGeneration the platform's password Secret
+                    holds, read back from it. Composition-internal. On AWS it
+                    sequences the database's password update after the Secret
+                    (ADR-0029, B8).
+                  type: integer
                 secretVersion:
                   description: >-
                     The secret store version that holds status.credentialGeneration,

@@ -13,6 +13,9 @@
 #   4. On a database holding v1 rows, v2-broken's migration fails with 23502,
 #      its server reports unready with that reason, and v1 still serves,
 #      because the failed migration rolled back.
+#   5. On a database v2 has already migrated, v2-broken still fails with
+#      23502 and leaves v2's schema as it was, so B3 can run after B2 (its
+#      migration has its own key, not v2's).
 #
 # Needs dotnet (the SDK in global.json) and docker. Pulls the pinned
 # PostgreSQL, SDK, and runtime images on first use.
@@ -156,7 +159,7 @@ if docker image inspect refcheck:v2-broken > /dev/null 2>&1; then
     printf '%s\n' "$logs" | tail -n 20 | sed 's/^/  /'
   fi
 
-  if [ "$(psql -d broken -c "SELECT count(*) FROM schema_migrations WHERE version LIKE '0002%'")" = 0 ] \
+  if [ "$(psql -d broken -c "SELECT count(*) FROM schema_migrations WHERE version LIKE '0003%'")" = 0 ] \
     && [ "$(psql -d broken -c "SELECT count(*) FROM information_schema.columns WHERE table_name = 'items' AND column_name = 'note'")" = 0 ]; then
     echo "ok   v2-broken's failed migration left the v1 schema as it was"
   else
@@ -169,6 +172,26 @@ if docker image inspect refcheck:v2-broken > /dev/null 2>&1; then
     echo "ok   v1 serves again after the broken release (rollback)"
   else
     fail "v1 after v2-broken: $body"
+  fi
+fi
+
+# 5. v1 rows, then v2, then v2-broken (B3 after B2).
+if docker image inspect refcheck:v2 > /dev/null 2>&1 && docker image inspect refcheck:v2-broken > /dev/null 2>&1; then
+  seed_v1 afterv2
+  run_app migrate-afterv2 v2 afterv2 --rm refcheck:v2 migrate > /dev/null
+  if run_app migrate-afterv2-broken v2-broken afterv2 --rm refcheck:v2-broken migrate > "$work/afterv2.migrate.log" 2>&1; then
+    fail "v2-broken migrated a database v2 had migrated; it must not"
+  elif grep -q 23502 "$work/afterv2.migrate.log"; then
+    echo "ok   v2-broken's migration fails after v2 too (23502)"
+  else
+    fail "v2-broken after v2 failed without 23502"
+    sed 's/^/  /' "$work/afterv2.migrate.log"
+  fi
+  if [ "$(psql -d afterv2 -c "SELECT count(*) FROM schema_migrations WHERE version LIKE '0003%'")" = 0 ] \
+    && [ "$(psql -d afterv2 -c "SELECT is_nullable FROM information_schema.columns WHERE table_name = 'items' AND column_name = 'note'")" = YES ]; then
+    echo "ok   v2-broken's failed migration left v2's schema as it was"
+  else
+    fail "v2-broken's failed migration changed v2's schema"
   fi
 fi
 

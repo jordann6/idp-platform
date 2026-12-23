@@ -76,6 +76,12 @@ for (const raw of readFileSync(expectPath, "utf8").split("\n")) {
     const c = condition(a[1]);
     if (!c) fail(line, "condition missing");
     else if (c.status !== a[2] || (a[3] && c.reason !== a[3])) fail(line, `got ${c.status} ${c.reason}`);
+  } else if (verb === "xr" && a[0] === "message") {
+    // xr message <Type> <text>: the condition's message contains the text.
+    const c = condition(a[1]);
+    const want = a.slice(2).join(" ");
+    if (!c) fail(line, "condition missing");
+    else if (!(c.message ?? "").includes(want)) fail(line, `got ${c.message}`);
   } else if (verb === "xr" && a[0] === "field") {
     const v = dig(xr, a[1]);
     const got = v === undefined ? "absent" : typeof v === "object" ? JSON.stringify(v) : String(v);
