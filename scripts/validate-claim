@@ -2,18 +2,18 @@
 # Judges Database and WebService claims before they are merged, for CI,
 # Backstage and the copilot alike (contracts/README.md, ADR-0030).
 #
-#   scripts/validate-claim [--team <team>] [--output text|json] [--offline] <file>...
+#   scripts/validate-claim [--team <team>] [--output text|json] [--offline] [--] <file>...
 #
 # Exit 0 valid, 1 refused, 2 a check could not run (callers refuse on 2 too).
-# This wrapper is what makes 2 certain. The checker reports through its own
-# exit codes, 10 to 12, so a missing or crashing node (127, 1, a signal) can
-# never read as valid or as an ordinary refusal.
+# This wrapper is what makes 2 certain. The checker reports through exit codes
+# of its own, 90 to 92. Node uses 1 to 14 for its own failures and 128 up for
+# signals, so a missing or crashing node can never read as a verdict.
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd) || exit 2
 node "$here/../tests/validate-claim/validate.mjs" "$@"
 case $? in
-  10) exit 0 ;;
-  11) exit 1 ;;
-  12) exit 2 ;;
+  90) exit 0 ;;
+  91) exit 1 ;;
+  92) exit 2 ;;
 esac
 echo "validate-claim: the checker did not finish, so nothing was judged (is node installed?)" >&2
 case " $* " in

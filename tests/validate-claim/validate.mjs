@@ -2,29 +2,38 @@
 // own beyond the caller's context. Every other judgement comes from what the
 // platform already enforces:
 //
-//   schema           crossplane resource validate on the committed XRDs
-//   pairing          scripts/check-claim-entities.sh
+//   parse            the strict subset in parse.mjs, then Kyverno's own Go
+//                    reading of the raw file must equal ours (same-reading)
+//   schema           crossplane resource validate on the committed XRDs, and
+//                    only the metadata and Crossplane fields the templates
+//                    write
+//   pairing          the file is named after the claim, and
+//                    scripts/check-claim-entities.sh
 //   context          the namespace is the folder's team and --team, and
 //                    scripts/check-team-clouds.sh agrees that the catalog and
 //                    admission still name the same clouds
 //   policy           kyverno apply on every ValidatingPolicy in policies/
 //   image-signature  kyverno apply on every ImageValidatingPolicy
 //
+// Each file is opened once and copied, and every tool judges that copy.
 // Policies see the claim with the XRD's defaults filled in, as admission
 // does. Without that, an AWS claim that leaves visibility out would pass here
 // and be refused by the cluster, where it defaults to internal.
 //
-// Exit codes are private to the wrapper: 10 valid, 11 refused, 12 error.
+// Exit codes are private to the wrapper: 90 valid, 91 refused, 92 error.
 import { execFile } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, constants, cpSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { readInWorker } from "./parse.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const NAMES = ["parse", "schema", "context", "pairing", "policy", "image-signature"];
 const GROUP = "platform.jordandesigns.io";
 const KINDS = { Database: "databases", WebService: "webservices" };
+const MAX_BYTES = 64 * 1024;
+const PARSE_TIMEOUT = 5000;
 const TIMEOUT = Number(process.env.VALIDATE_CLAIM_TIMEOUT_MS ?? 90000);
 
 const findings = [];
@@ -42,21 +51,35 @@ const broken = add("error");
 let output = "text", team = null, offline = false;
 const files = [];
 
+// JSON with every other character escaped. The files below are read by Go,
+// where a raw U+2028 would be a line break, the very thing being checked for.
+const asciiJson = (v, ...a) => JSON.stringify(v, ...a).replace(/[\x7f-\uffff]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
+
+// A CI log reads ::error:: at the start of a line and ##[error] anywhere in
+// one as a command, so neither may come out of a file name or a tool message.
+const safe = (v) => String(v).replace(/[^\x20-\x7e]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`)
+  .replace(/::/g, ":\\u003a").replace(/##\[/g, "##\\u005b");
+
 function finish() {
   const states = Object.values(status);
-  const result = states.includes("error") ? "error" : states.includes("fail") ? "refused" : "valid";
+  const result = states.includes("error") ? "error" : states.includes("fail") ? "refused"
+    : states.every((s) => s === "pass") ? "valid"
+    : offline && NAMES.every((n) => status[n] === (n === "image-signature" ? "skipped" : "pass")) ? "valid-offline" : null;
+  if (result === null) throw new Error("a check ended without an answer");
   if (output === "json") {
-    console.log(JSON.stringify({
+    // Escaped inside the strings only, so the parsed values are unchanged.
+    console.log(asciiJson({
       apiVersion: "validate.platform.jordandesigns.io/v1", kind: "ClaimValidation", result,
       files: files.length ? files : ["(none given)"],
       checks: NAMES.map((name) => ({ name, status: status[name] })), findings,
-    }, null, 2));
+    }, null, 2).replace(/::/g, ":\\u003a").replace(/##\[/g, "##\\u005b"));
   } else {
     for (const n of NAMES) console.log(`${status[n].padEnd(7)} ${n}`);
-    for (const f of findings) console.log(`${f.file}: ${f.check}/${f.rule}${f.field ? ` (${f.field})` : ""}: ${f.message}`);
-    console.log(`${result}: ${files.join(" ")}`);
+    for (const f of findings) console.log(`- ${safe(f.file)}: ${f.check}/${safe(f.rule)}${f.field ? ` (${safe(f.field)})` : ""}: ${safe(f.message)}`);
+    if (result === "valid-offline") console.log("NOT A FULL VALIDATION: --offline skipped the image signature, so this claim can still be refused");
+    console.log(`${result}: ${files.map(safe).join(" ")}`);
   }
-  process.exitCode = { valid: 10, refused: 11, error: 12 }[result];
+  process.exitCode = { valid: 90, "valid-offline": 90, refused: 91, error: 92 }[result];
 }
 
 // run never throws. code is null when the tool is missing, was killed or
@@ -81,47 +104,102 @@ async function main() {
   const readYaml = (path) => parseAllDocuments(readFileSync(path, "utf8")).map((d) => d.toJS()).filter(Boolean);
 
   const args = process.argv.slice(2);
-  let bad = null;
+  const seen = new Set();
+  let bad = null, only = false;
   while (args.length) {
     let a = args.shift(), v;
+    if (only || !a.startsWith("-")) { files.push(a); continue; }
+    if (files.length) { bad ??= `options come before the files, not after (use -- before a file whose name starts with a dash)`; continue; }
+    if (a === "--") { only = true; continue; }
     const eq = /^(--[a-z]+)=(.*)$/s.exec(a);
     if (eq) [, a, v] = eq;
+    if (seen.has(a)) bad ??= `${a} is given twice`;
+    seen.add(a);
     if (a === "--offline" && v === undefined) offline = true;
     else if (a === "--team" || a === "--output") {
       v ??= args.shift();
-      if (!v) bad ??= `${a} needs a value`;
+      if (!v || (!eq && v.startsWith("-"))) bad ??= `${a} needs a value`;
       else if (a === "--team") team = v;
       else if (v === "text" || v === "json") output = v;
-      else bad ??= `--output is text or json, not ${v}`;
-    } else if (a.startsWith("-")) bad ??= `unknown option ${a}`;
-    else files.push(a);
+      else bad ??= "--output is text or json";
+    } else bad ??= `unknown option ${a}`;
   }
   if (bad) return usage(bad);
   if (!files.length) return usage("no claim file given");
+  if (files.some((f) => !f)) return usage("a file name is empty");
 
   const work = mkdtempSync(join(tmpdir(), "validate-claim-"));
   process.on("exit", () => rmSync(work, { recursive: true, force: true }));
 
-  // parse. A claim file holds exactly one document, because the pairing check
-  // and the deploy template read one, and a second would go unjudged.
+  // Opened once, without following a link, and size-checked on the open file,
+  // so what is judged is what was read. Null means refused or broken already.
+  function readOnce(file, path) {
+    let fd;
+    try {
+      fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+      const stat = fstatSync(fd);
+      if (!stat.isFile()) return void refuse(file, "parse", "regular-file", "this is not a regular file");
+      const buffer = Buffer.alloc(MAX_BYTES + 1);
+      let size = 0, n;
+      while (size <= MAX_BYTES && (n = readSync(fd, buffer, size, buffer.length - size, null))) size += n;
+      if (size > MAX_BYTES) return void refuse(file, "parse", "too-large", `the file is over ${MAX_BYTES / 1024} KB`);
+      return buffer.subarray(0, size);
+    } catch (e) {
+      if (e.code === "ELOOP") return void refuse(file, "parse", "regular-file", "this is a symbolic link");
+      return void broken(file, "parse", "unreadable-file", `cannot read the file (${e.code ?? "unknown"})`);
+    } finally { if (fd !== undefined) closeSync(fd); }
+  }
+  const isLink = (path) => { try { return lstatSync(path).isSymbolicLink(); } catch { return false; } };
+
+  // Only the fields the Backstage templates write. The rest of metadata and
+  // spec.crossplane changes what the cluster does with a claim (pausing it,
+  // hooks, finalizers, owners, choosing a revision), and admission does not
+  // judge it yet (contracts/README.md).
+  const unusual = {
+    annotations: "claim-annotations", labels: "claim-labels", finalizers: "claim-finalizers", ownerReferences: "claim-owner-references",
+  };
+  function shape(file, claim) {
+    const own = (v) => (v !== null && typeof v === "object" && !Array.isArray(v) ? Object.keys(v) : null);
+    let ok = true;
+    const no = (rule, field, message) => { ok = false; refuse(file, "schema", rule, message, field); };
+    if (!own(claim.metadata) || !own(claim.spec)) { no("claim-shape", null, "metadata and spec must be maps"); return false; }
+    for (const k of ["name", "namespace"]) if (typeof claim.metadata[k] !== "string" || !claim.metadata[k]) no("claim-metadata", `metadata.${k}`, `metadata.${k} must be a string`);
+    if (!ok) return false;
+    for (const k of own(claim)) if (!["apiVersion", "kind", "metadata", "spec"].includes(k))
+      no(k === "status" ? "claim-status" : "claim-shape", k, `a claim may not set ${k}`);
+    for (const k of own(claim.metadata)) if (k !== "name" && k !== "namespace")
+      no(unusual[k] ?? "claim-metadata", `metadata.${k}`, `a claim may set only name and namespace in metadata, remove ${k}`);
+    const allow = (value, path, key) => {
+      for (const k of own(value) ?? []) if (k !== key) no("claim-crossplane", `${path}.${k}`, `a claim may set only ${path}.${key}, remove ${k}`);
+      return own(value) ? value[key] : undefined;
+    };
+    allow(allow(allow(claim.spec.crossplane, "spec.crossplane", "compositionSelector"), "spec.crossplane.compositionSelector", "matchLabels"),
+      "spec.crossplane.compositionSelector.matchLabels", `${GROUP}/cloud`);
+    return true;
+  }
+
   const claims = [];
   for (const file of new Set(files)) {
-    let docs, text;
-    try { text = readFileSync(file, "utf8"); } catch (e) { broken(file, "parse", "unreadable-file", e.message); continue; }
-    try {
-      docs = parseAllDocuments(text);
-      const error = docs.flatMap((d) => d.errors)[0];
-      if (error) throw error;
-    } catch (e) { refuse(file, "parse", "invalid-yaml", e.message); continue; }
-    if (docs.length !== 1) { refuse(file, "parse", "one-document", `a claim file holds exactly one document, this one holds ${docs.length}`); continue; }
-    const claim = docs[0].toJS();
-    if (claim === null || typeof claim !== "object" || Array.isArray(claim)) { refuse(file, "parse", "not-an-object", "the document is not a claim"); continue; }
+    const m = /^(.*)\/claims\/([^/]+)\/([^/]+)$/s.exec(resolve(file));
+    if (!m) { refuse(file, "parse", "claim-path", "a claim lives at claims/<team>/<name>.yaml, next to backstage/catalog/resources/<team>/<name>.yaml"); continue; }
+    const [, tree, folder, name] = m;
+    if (isLink(join(tree, "claims")) || isLink(join(tree, "claims", folder))) { refuse(file, "parse", "regular-file", "the claim's folder is a symbolic link"); continue; }
+    const bytes = readOnce(file, resolve(file));
+    if (!bytes) continue;
+    const read = await readInWorker("claim", bytes, PARSE_TIMEOUT);
+    if (read.failed) { broken(file, "parse", "could-not-check", read.failed); continue; }
+    if (read.refused) { refuse(file, "parse", read.refused.rule, read.refused.message); continue; }
+    const { claim } = read;
     mark("parse", "pass");
-    if (claim.apiVersion !== `${GROUP}/v1alpha1` || !Object.hasOwn(KINDS, claim.kind)) {
-      refuse(file, "schema", "supported-kind", `only Database and WebService of ${GROUP}/v1alpha1 are accepted, not ${claim.kind} of ${claim.apiVersion}`, "kind");
+    if (claim.apiVersion !== `${GROUP}/v1alpha1` || typeof claim.kind !== "string" || !Object.hasOwn(KINDS, claim.kind)) {
+      refuse(file, "schema", "supported-kind", `only Database and WebService of ${GROUP}/v1alpha1 are accepted`, "kind");
       continue;
     }
-    claims.push({ file, claim, dir: join(work, String(claims.length)) });
+    if (!shape(file, claim)) continue;
+    const dir = join(work, String(claims.length));
+    mkdirSync(dir);
+    writeFileSync(join(dir, "raw.yaml"), bytes);
+    claims.push({ file, claim, dir, tree, folder, name });
   }
 
   const xrds = {};
@@ -152,8 +230,8 @@ async function main() {
   const version = /^CROSSPLANE_VERSION *:= *(\S+)/m.exec(readFileSync(join(root, "bootstrap/k3s/Makefile"), "utf8"))[1];
   const cache = process.env.CROSSPLANE_SCHEMA_CACHE ?? join(homedir(), ".cache/idp-platform/crossplane-schemas");
 
-  async function schema({ file, claim }) {
-    const r = await run("crossplane", ["resource", "validate", join(work, "schemas"), resolve(file), `--cache-dir=${cache}`,
+  async function schema({ file, claim, dir }) {
+    const r = await run("crossplane", ["resource", "validate", join(work, "schemas"), join(dir, "raw.yaml"), `--cache-dir=${cache}`,
       "--error-on-missing-schemas", `--crossplane-image=xpkg.crossplane.io/crossplane/crossplane:v${version}`, "-o", "json"]);
     const report = r.code === null ? null : json(r.stdout);
     const one = report?.summary?.total === 1 ? report.resources?.[0] : null;
@@ -200,33 +278,76 @@ async function main() {
     else broken(file, check, "could-not-check", r.why);
   }
 
-  async function context({ file, claim }) {
-    const ns = claim.metadata?.namespace;
-    const folder = basename(dirname(resolve(file)));
+  // Go reads the raw file and compares it with our reading. Only then is what
+  // the policies judge below the same claim the cluster would get.
+  async function sameReading({ file, claim, dir }) {
+    const want = asciiJson({ apiVersion: claim.apiVersion, kind: claim.kind, name: claim.metadata.name, namespace: claim.metadata.namespace, spec: claim.spec });
+    const equal = ["apiVersion", "kind", "metadata.name", "metadata.namespace", "spec"].map((p) => `object.${p} == variables.want.${p.split(".").pop()}`).join(" && ");
+    writeFileSync(join(dir, "same-reading.yaml"), asciiJson({
+      apiVersion: "policies.kyverno.io/v1beta1", kind: "ValidatingPolicy", metadata: { name: "same-reading" },
+      spec: {
+        validationActions: ["Deny"],
+        matchConstraints: { resourceRules: [{ apiGroups: ["*"], apiVersions: ["*"], operations: ["CREATE", "UPDATE"], resources: ["*"] }] },
+        variables: [{ name: "want", expression: `json.unmarshal(${JSON.stringify(want)})` }],
+        validations: [{ expression: equal, message: "differs" }],
+      },
+    }));
+    const r = await run("kyverno", ["apply", join(dir, "same-reading.yaml"), "--resource", join(dir, "raw.yaml"), "--policy-report", "--output-format", "json"]);
+    const results = r.code === null ? null : json(r.stdout)?.results;
+    if (r.code === 0 && results?.length === 1 && results[0].policy === "same-reading" && results[0].result === "pass") return mark("parse", "pass");
+    if (results?.some((x) => x.result === "fail") || results?.length > 1 || (r.code !== null && /failed to load resources/.test(r.stderr)))
+      return refuse(file, "parse", "same-reading", "Kubernetes would read this file differently from this checker, rewrite it as a template would");
+    broken(file, "parse", "could-not-check", r.why);
+  }
+
+  async function context({ file, claim, folder }) {
+    const ns = claim.metadata.namespace;
     mark("context", "pass");
     if (ns !== folder) refuse(file, "context", "namespace-matches-folder", `the claim is in folder ${folder} but names namespace ${ns}`, "metadata.namespace");
     if (team !== null && ns !== team) refuse(file, "context", "namespace-matches-team", `the caller's team is ${team}, the claim is for ${ns}`, "metadata.namespace");
   }
 
-  // The script judges a whole tree, so it gets one holding only this claim
-  // and its entity. Another team's broken pair cannot refuse this claim.
-  async function pairing({ file, dir }) {
-    const m = /^(.*)\/claims\/([^/]+)\/([^/]+\.yaml)$/.exec(resolve(file));
-    if (!m) return refuse(file, "pairing", "claim-path", "a claim lives at claims/<team>/<name>.yaml, next to backstage/catalog/resources/<team>/<name>.yaml");
-    const [, tree, folder, name] = m;
-    const entity = join("backstage/catalog/resources", folder, name);
-    cpSync(resolve(file), join(dir, "tree/claims", folder, name));
-    mkdirSync(join(dir, "tree", dirname(entity)), { recursive: true });
-    if (existsSync(join(tree, entity))) cpSync(join(tree, entity), join(dir, "tree", entity));
+  // The script reads both files as text, one key per line at a fixed indent,
+  // so it gets them rewritten that way. Otherwise a different indent, or a
+  // second key inside a block of text, hides what the cluster would read. It
+  // judges a whole tree, so the tree holds only this pair, and another team's
+  // broken pair cannot refuse this claim.
+  async function pairing({ file, claim, dir, tree, folder, name }) {
+    const wanted = `${claim.metadata.name}${claim.kind === "WebService" ? ".webservice" : ""}.yaml`;
+    if (name !== wanted) refuse(file, "pairing", "claim-file-name", `a ${claim.kind} named ${claim.metadata.name} lives in ${wanted}`, "metadata.name");
+    const one = (v) => (typeof v === "object" || /[^\x20-\x7e]/.test(v) ? JSON.stringify(v) : String(v));
+    const { databaseRef, crossplane, ...flat } = claim.spec;
+    const lines = ["metadata:", `  name: ${one(claim.metadata.name)}`, `  namespace: ${one(claim.metadata.namespace)}`, "spec:",
+      `      ${GROUP}/cloud: ${one(crossplane?.compositionSelector?.matchLabels?.[`${GROUP}/cloud`] ?? "")}`,
+      ...Object.entries(flat).map(([k, v]) => `  ${one(k)}: ${one(v)}`), ...(databaseRef ? ["  databaseRef:", `    name: ${one(databaseRef.name ?? "")}`] : [])];
+    mkdirSync(join(dir, "tree/claims", folder), { recursive: true });
+    writeFileSync(join(dir, "tree/claims", folder, name), `${lines.join("\n")}\n`);
+
+    const at = [tree, "backstage", "catalog", "resources", folder, name];
+    const entity = join(dir, "tree", ...at.slice(1));
+    let there = true;
+    try { lstatSync(join(...at)); } catch (e) {
+      if (e.code !== "ENOENT") return broken(file, "pairing", "could-not-check", `cannot read the catalog entity (${e.code})`);
+      there = false;
+    }
+    if (there) {
+      if (at.slice(2).some((_, i) => isLink(join(...at.slice(0, i + 2))))) return refuse(file, "pairing", "entity-file", "the catalog entity or its folder is a symbolic link");
+      const bytes = readOnce(file, join(...at));
+      if (!bytes) return mark("pairing", status.parse === "error" ? "error" : "fail");
+      const read = await readInWorker("entity", bytes, PARSE_TIMEOUT);
+      if (read.failed) return broken(file, "pairing", "could-not-check", read.failed);
+      if (read.refused) return refuse(file, "pairing", read.refused.rule, "the catalog entity is not one valid YAML document");
+      mkdirSync(dirname(entity), { recursive: true });
+      writeFileSync(entity, ["metadata:", "  annotations:", ...Object.entries(read.claim).map(([k, v]) => `    ${one(k)}: "${one(v)}"`)].join("\n") + "\n");
+    }
     const r = await run("sh", ["scripts/check-claim-entities.sh", join(dir, "tree")]);
-    const lines = r.stdout.split("\n").filter(Boolean);
-    if (r.code === 0 && !lines.length) return mark("pairing", "pass");
-    if (r.code !== 1 || !lines.length) return broken(file, "pairing", "could-not-check", r.why);
-    for (const l of lines) refuse(file, "pairing", "check-claim-entities", l);
+    const out = r.stdout.split("\n").filter(Boolean);
+    if (r.code === 0 && !out.length) return mark("pairing", "pass");
+    if (r.code !== 1 || !out.length) return broken(file, "pairing", "could-not-check", r.why);
+    for (const l of out) refuse(file, "pairing", "check-claim-entities", l);
   }
 
   async function clouds() {
-    if (!claims.length) return;
     const r = await run("sh", ["scripts/check-team-clouds.sh"]);
     if (r.code !== 0) broken(claims[0].file, "context", "check-team-clouds", short(r.stdout) || r.why);
   }
@@ -237,15 +358,16 @@ async function main() {
   if (known !== policies.length || !validating.length || !image.length) throw new Error("policies/ holds a kind this checker does not run, or none");
 
   const one = async (c) => {
-    mkdirSync(c.dir);
-    writeFileSync(join(c.dir, "claim.json"), JSON.stringify(withDefaults(xrds[c.claim.kind], c.claim)));
+    const { apiVersion, kind, metadata: { name, namespace }, spec } = c.claim;
+    writeFileSync(join(c.dir, "claim.json"), asciiJson(withDefaults(xrds[kind], { apiVersion, kind, metadata: { name, namespace }, spec })));
     await Promise.all([
-      schema(c), context(c), pairing(c),
+      sameReading(c), schema(c), context(c), pairing(c),
       kyverno(c, "policy", validating, ["-u", "policies/tests/require-review-source/argocd/userinfo.yaml"]),
       offline ? null : kyverno(c, "image-signature", image, ["-v", "2", "--crd-paths", "policies/tests/verify-image-signatures/crd.yaml"]),
     ]);
   };
   const queue = [...claims];
+  if (!claims.length) return finish();
   await Promise.all([clouds(), ...[1, 2, 3].map(async () => { while (queue.length) await one(queue.shift()); })]);
   finish();
 }

@@ -1,0 +1,35 @@
+{
+  "apiVersion": "validate.platform.jordandesigns.io/v1",
+  "kind": "ClaimValidation",
+  "result": "valid-offline",
+  "files": [
+    "claims/team-data/orders-api.webservice.yaml"
+  ],
+  "checks": [
+    {
+      "name": "parse",
+      "status": "pass"
+    },
+    {
+      "name": "schema",
+      "status": "pass"
+    },
+    {
+      "name": "context",
+      "status": "pass"
+    },
+    {
+      "name": "pairing",
+      "status": "pass"
+    },
+    {
+      "name": "policy",
+      "status": "pass"
+    },
+    {
+      "name": "image-signature",
+      "status": "skipped"
+    }
+  ],
+  "findings": []
+}

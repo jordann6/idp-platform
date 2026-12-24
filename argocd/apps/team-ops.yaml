@@ -13,6 +13,11 @@ spec:
     repoURL: https://github.com/jordann6/idp-platform.git
     targetRevision: main
     path: claims/team-ops
+    # Naming the type turns off detection, so a kustomization.yaml or a chart
+    # in the folder cannot change how it is rendered, and only .yaml is read.
+    directory:
+      recurse: false
+      include: "*.yaml"
   destination:
     server: https://kubernetes.default.svc
     namespace: team-ops
