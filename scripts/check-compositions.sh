@@ -23,12 +23,24 @@
 # that text in the error instead; the admission policies then run on its XR,
 # and its policy lines say which policy refuses it before the Composition can.
 #
+# SHARD=<i>/<n> runs every n-th case starting at the i-th, so CI can split the
+# cases across n jobs. Unset runs every case. The shards of one n cover every
+# case exactly once.
+#
 # Needs docker (functions run as containers), crossplane, kyverno, and node
 # with tests/node_modules installed (npm ci --prefix tests). Network is needed
 # only on the first run, to pull function images and provider schemas.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
+
+shard=${SHARD:-1/1}
+if ! [[ $shard =~ ^([1-9][0-9]?)/([1-9][0-9]?)$ ]] || [ "${BASH_REMATCH[1]}" -gt "${BASH_REMATCH[2]}" ]; then
+  echo "SHARD must be <i>/<n> with 1 <= i <= n, got: $shard"
+  exit 1
+fi
+shard_index=${BASH_REMATCH[1]}
+shard_total=${BASH_REMATCH[2]}
 
 crossplane_version=v$(sed -n 's/^CROSSPLANE_VERSION *:= *//p' bootstrap/k3s/Makefile)
 cache_dir=${CROSSPLANE_SCHEMA_CACHE:-$HOME/.cache/idp-platform/crossplane-schemas}
@@ -84,8 +96,11 @@ for policy in policies/*.yaml; do
   grep -q '^kind: ImageValidatingPolicy$' "$policy" || policies+=("$policy")
 done
 
+total=0
 count=0
 for dir in tests/render/cases/*/; do
+  total=$((total + 1))
+  [ $(((total - 1) % shard_total + 1)) -eq "$shard_index" ] || continue
   case_name=$(basename "$dir")
   count=$((count + 1))
   xr="$dir/xr.yaml"
@@ -170,8 +185,8 @@ for dir in tests/render/cases/*/; do
 done
 
 if [ "$count" -eq 0 ]; then
-  echo "no cases under tests/render/cases"
+  echo "no cases under tests/render/cases for shard $shard"
   exit 1
 fi
-echo "$count cases"
+echo "$count of $total cases (shard $shard)"
 exit $status
