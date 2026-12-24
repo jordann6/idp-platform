@@ -1,0 +1,6 @@
+# maxInstances changed from 1 to 3.
+# Cloud Run still has the previous release, ready and healthy.
+field service spec.forProvider.template.scaling.maxInstanceCount 3
+xr condition ReleaseReady False RollingOut
+xr message ReleaseReady Cloud Run is rolling out this release
+xr ready False

@@ -1,0 +1,5 @@
+# The provider reports only the image, size and revisions. A field it does not
+# report is not applied.
+xr condition ReleaseReady False RollingOut
+xr message ReleaseReady Cloud Run is rolling out this release
+xr ready False

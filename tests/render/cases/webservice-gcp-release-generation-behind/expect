@@ -1,0 +1,4 @@
+# Google has a newer generation of the service than the one it serves.
+xr condition ReleaseReady False RollingOut
+xr message ReleaseReady Cloud Run is rolling out this release
+xr ready False

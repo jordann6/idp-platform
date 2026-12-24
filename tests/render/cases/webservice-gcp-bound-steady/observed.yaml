@@ -30,6 +30,7 @@ metadata:
     crossplane.io/external-name: idp-team-data-web-a
   name: web-a-1a2b3c4d5e6f
   namespace: team-data
+  generation: 5
 spec:
   forProvider:
     location: us-east1
@@ -45,31 +46,78 @@ status:
         env:
         - name: DB_HOST
           value: 10.80.0.3
+        - name: DB_PORT
+          value: "5432"
+        - name: DB_NAME
+          value: app
+        - name: DB_USER
+          value: app_admin
+        - name: DB_SSLMODE
+          value: require
         - name: DB_CREDENTIAL_GENERATION
-          value: '2'
+          value: "2"
         - name: DB_PASSWORD
+          value: ""
           valueSource:
             secretKeyRef:
               secret: idp-team-data-orders
-              version: '3'
+              version: "3"
+        ports:
+          containerPort: 8080
+          name: http1
         resources:
+          cpuIdle: true
           limits:
-            cpu: '1'
+            cpu: "1"
             memory: 512Mi
+        startupProbe:
+          failureThreshold: 12
+          httpGet:
+            path: /
+            port: 8080
+          periodSeconds: 5
+          timeoutSeconds: 1
+      maxInstanceRequestConcurrency: 80
+      scaling:
+        maxInstanceCount: 1
+        minInstanceCount: 0
+      serviceAccount: idp-app-8ab1ebe42a72@idp-platform-test.iam.gserviceaccount.com
+      vpcAccess:
+        egress: PRIVATE_RANGES_ONLY
+        networkInterfaces:
+        - network: idp-platform-us-east
+          subnetwork: idp-platform-us-east
     reconciling: false
     terminalCondition:
     - type: Ready
       state: CONDITION_SUCCEEDED
-      message: ''
+      message: ""
+    ingress: INGRESS_TRAFFIC_ALL
+    invokerIamDisabled: true
+    labels:
+      project: idp-platform
+      managed-by: crossplane
+      owner: jordann6
+      cost-center: cc-1001
+      environment: dev
+      team: team-data
+      webservice: web-a
+    generation: "4"
+    observedGeneration: "4"
   conditions:
   - type: Ready
-    status: 'True'
+    status: "True"
     reason: Available
-    lastTransitionTime: '2024-01-01T00:00:00Z'
+    lastTransitionTime: "2024-01-01T00:00:00Z"
   - type: Synced
-    status: 'True'
+    status: "True"
     reason: ReconcileSuccess
-    lastTransitionTime: '2024-01-01T00:00:00Z'
+    lastTransitionTime: "2024-01-01T00:00:00Z"
+    observedGeneration: 5
+  - type: LastAsyncOperation
+    status: "True"
+    reason: Success
+    lastTransitionTime: "2024-01-01T00:00:00Z"
 ---
 apiVersion: cloudplatform.gcp.m.upbound.io/v1beta1
 kind: ServiceAccount

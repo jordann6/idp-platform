@@ -1,0 +1,5 @@
+# visibility changed to internal and Cloud Run refused the update. The
+# provider reads the service again, Synced=True, and it is still public.
+xr condition ReleaseReady False RollingOut
+xr message ReleaseReady Cloud Run has not accepted this release; the provider's last update failed and is retried
+xr ready False

@@ -1,0 +1,6 @@
+# visibility changed from public to internal. Cloud Run still answers the
+# internet, so this must not read as done.
+field service spec.forProvider.ingress INGRESS_TRAFFIC_INTERNAL_ONLY
+xr condition ReleaseReady False RollingOut
+xr message ReleaseReady Cloud Run is rolling out this release
+xr ready False

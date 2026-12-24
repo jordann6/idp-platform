@@ -1,0 +1,7 @@
+# Everything matches, but the provider's last read failed, so what it reports
+# may be out of date. Its error text is not repeated on the claim.
+xr condition ReleaseReady Unknown ReadinessUnknown
+xr message ReleaseReady the provider cannot read or update the Cloud Run service right now
+xr field status.binding.state Pending
+xr field status.binding.reason Whether Cloud Run serves credential generation 2 is unknown.
+xr ready False
