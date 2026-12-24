@@ -222,6 +222,12 @@ resource "google_project_iam_member" "cloudrun_operations" {
 # project wide in a project that holds only platform resources, and the
 # Composition always names accounts idp-app-<hash>. The new account gets no
 # project role from the provider, which has no project setIamPolicy.
+# list is here for the first read of an account that does not exist yet. IAM
+# answers not found only to a caller that may list the project's accounts, and
+# permission denied to any other, so without it the provider never got as far
+# as the create (Data Access log, live, 2026-12-23). The same code created an
+# account without it on 2026-12-15. It is read only and shows the names of the
+# project's accounts.
 resource "google_project_iam_custom_role" "app_identities" {
   role_id     = "idpCrossplaneAppIdentities"
   title       = "idp-platform Crossplane per-app service accounts"
@@ -230,6 +236,7 @@ resource "google_project_iam_custom_role" "app_identities" {
     "iam.serviceAccounts.create",
     "iam.serviceAccounts.delete",
     "iam.serviceAccounts.get",
+    "iam.serviceAccounts.list",
     "iam.serviceAccounts.update",
   ]
 }
