@@ -15,3 +15,4 @@ spec:
   costCenter: cc-1001
   environment: dev
   deletionPolicy: Delete
+  credentialGeneration: 2
