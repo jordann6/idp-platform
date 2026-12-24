@@ -141,6 +141,15 @@ spec:
             {{- $name := $xr.metadata.name }}
             {{- $spec := $xr.spec }}
             {{- $base := printf "idp-%s-%s" $ns $name }}
+            ---
+            # What the release readiness checker last read (ADR-0022).
+            apiVersion: meta.gotemplating.fn.crossplane.io/v1alpha1
+            kind: ExtraResources
+            requirements:
+              releaseState:
+                apiVersion: apiextensions.crossplane.io/v1beta1
+                kind: EnvironmentConfig
+                matchName: aws-release-state
             {{- /* ADR-0029: the binding resolved by the step above, never a value that is secret. */}}
             {{- $bind := default dict (index .context "platform.jordandesigns.io/binding") }}
             {{- $wantsDb := dig "databaseRef" "name" "" $spec }}
@@ -451,8 +460,18 @@ spec:
               failed LastAsyncOperation. While a release is in flight the
               observed atProvider still holds the previous task definition,
               because upjet refreshes it only once the operation ends.
-              Released means the provider applied this task definition, ECS
-              reached steady state on it, and the last operation did not fail.
+              Settled below means the provider applied this task definition,
+              reads it back from ECS, and its last operation did not fail.
+              That is not a release. Create does not wait, and the provider's
+              later wait on a first deployment only compares running with
+              desired tasks, so a first release would settle with no healthy
+              task. Released also needs the readiness checker's answer, from
+              platform/aws-release-checker, that ECS completed its primary
+              deployment on this same task definition. An answer that is
+              missing, past its expiresAt, or further ahead than the checker
+              ever writes (a clock set back) makes the release Unknown.
+              Every registration has its own revision number, so the task
+              definition's name alone ties an answer to this release.
             */}}
             {{- $svc := dig "observed" "resources" "service" "resource" dict $ }}
             {{- $appliedTd := dig "spec" "forProvider" "taskDefinition" "" $svc }}
@@ -497,10 +516,31 @@ spec:
             {{- end }}
             {{- $handed := and $isNew (eq $handedTd $tdArn) }}
             {{- $failed := and $handed (eq (dig "status" "" $lastOp) "False") (ne $lastOpAt $baseline) }}
-            {{- $released := and $isNew (eq $appliedTd $tdArn) (eq $runningTd $tdArn) (not $failed) (ne (dig "status" "" $lastOp) "False") }}
-            {{- $holdUpdate := and $handed (not $released) }}
+            {{- $settled := and $isNew (eq $appliedTd $tdArn) (eq $runningTd $tdArn) (not $failed) (ne (dig "status" "" $lastOp) "False") }}
+            {{- /* The hold follows the provider alone. If it followed the checker, an outage would change the Service of every steady release. */}}
+            {{- $holdUpdate := and $handed (not $settled) }}
             {{- $tdName := regexReplaceAll "^.*:task-definition/" $tdArn "" }}
             {{- $runningName := regexReplaceAll "^.*:task-definition/" $runningTd "" }}
+            {{- $read := dict }}
+            {{- range (dig "extraResources" "releaseState" "items" list $) }}{{ $read = dig "resource" "data" "awsReleases" dict . }}{{ end }}
+            {{- if not (kindIs "map" $read) }}{{ $read = dict }}{{ end }}
+            {{- $readBy := dig "expiresAt" "" $read | toString }}
+            {{- /* Both times are UTC in one fixed format, so text order is time order. */}}
+            {{- $fresh := and (regexMatch "^[0-9]{4}(-[0-9]{2}){2}T([0-9]{2}:){2}[0-9]{2}Z$" $readBy) (gt $readBy (dateInZone "2006-01-02T15:04:05Z" now "UTC")) (le $readBy (dateInZone "2006-01-02T15:04:05Z" (now | dateModify "6m") "UTC")) }}
+            {{- $answer := dict }}
+            {{- if and $fresh (kindIs "map" (get $read "services")) }}{{ $answer = get $read.services $base }}{{ end }}
+            {{- if not (kindIs "map" $answer) }}{{ $answer = dict }}{{ end }}
+            {{- $lastFailure := get $answer "lastFailure" }}
+            {{- if not (kindIs "map" $lastFailure) }}{{ $lastFailure = dict }}{{ end }}
+            {{- $primary := get $answer "taskDefinition" | toString }}
+            {{- $answerIsMine := and $isNew (ne $tdName "") (eq $primary $tdName) }}
+            {{- $answerState := get $answer "state" | toString }}
+            {{- $released := and $settled $answerIsMine (eq $answerState "ready") (eq (get $answer "rolloutState" | toString) "COMPLETED") }}
+            {{- $gaveUp := and $answerIsMine (eq $answerState "failed") }}
+            {{- $notReady := and $answerIsMine (eq $answerState "not-ready") }}
+            {{- $rolledBack := and $isNew (ne $primary $tdName) (eq (get $lastFailure "taskDefinition" | toString) $tdName) }}
+            {{- /* Written with not, so that it is always a boolean, which ternary needs. */}}
+            {{- $unknown := not (or (not $settled) $answer) }}
             {{- if and $tgArn $tdArn (not $refused) (not $dbHeld) }}
             ---
             apiVersion: ecs.aws.m.upbound.io/v1beta1
@@ -513,7 +553,7 @@ spec:
                 {{ $annHanded }}: {{ $handedTd }}
                 {{ $annBaseline }}: {{ $baseline | quote }}
                 {{- end }}
-                {{- /* Not ready until ECS is at steady state on this task definition, so the XR is not Ready mid-deploy or after a rollback. */}}
+                {{- /* Not ready until ECS completed its deployment of this task definition, so the XR is not Ready mid-deploy or after a rollback. The function reads this annotation and removes it, so it never reaches the Service. */}}
                 {{- if not $released }}
                 gotemplating.fn.crossplane.io/ready: "False"
                 {{- end }}
@@ -556,7 +596,8 @@ spec:
                 # provider's operation ends only at steady state and fails on
                 # a rollback (above). Not on create, because a first deploy has no
                 # previous task definition to roll back to, and a failed
-                # create would leave a half-created resource to replace.
+                # create would leave a half-created resource to replace. The
+                # readiness checker's answer covers that gap (above).
                 waitForSteadyState: {{ ne $runningTd "" }}
                 # Lets deletion proceed without first scaling the service to
                 # zero, so teardown is one delete.
@@ -583,7 +624,7 @@ spec:
                 credentialGeneration: {{ $bind.credentialGeneration }}
                 {{- else }}
                 state: Pending
-                reason: {{ ternary (printf "Rolling out credential generation %v." (dig "credentialGeneration" 0 $bind)) (dig "reason" "Waiting for the binding." $bind) $bound | quote }}
+                reason: {{ ternary (printf (ternary "ECS took credential generation %v, but whether its deployment completed is unknown." "Rolling out credential generation %v." $unknown) (dig "credentialGeneration" 0 $bind)) (dig "reason" "Waiting for the binding." $bind) $bound | quote }}
                 {{- end }}
               {{- end }}
             ---
@@ -608,7 +649,13 @@ spec:
               - type: ReleaseReady
                 status: "True"
                 reason: Released
-                message: {{ printf "ECS is at steady state on task definition %s" $tdName | quote }}
+                message: {{ printf "ECS completed its deployment of task definition %s" $tdName | quote }}
+                target: CompositeAndClaim
+              {{- else if $gaveUp }}
+              - type: ReleaseReady
+                status: "False"
+                reason: RolloutFailed
+                message: {{ printf "ECS gave up on task definition %s and has no completed deployment to return to. Deploy another digest to recover. ECS: %s" $tdName (get $answer "reason" | toString | default "no reason given") | quote }}
                 target: CompositeAndClaim
               {{- else if $failed }}
               {{- /* Keep ECS's own reason. Drop upjet's wrapper around it, then any ARN or account ID left. */}}
@@ -620,6 +667,24 @@ spec:
                 status: "False"
                 reason: RolloutFailed
                 message: {{ printf "the release of task definition %s failed and is not retried; ECS runs %s. Deploy another digest to recover. Provider: %s" $tdName (default "the previous task definition" $runningName) $why | quote }}
+                target: CompositeAndClaim
+              {{- else if $rolledBack }}
+              - type: ReleaseReady
+                status: "False"
+                reason: RolloutFailed
+                message: {{ printf "the release of task definition %s failed, and ECS went back to %s. Deploy another digest to recover. ECS: %s" $tdName (default "an earlier one" $primary) (get $lastFailure "reason" | toString | default "no reason given") | quote }}
+                target: CompositeAndClaim
+              {{- else if $notReady }}
+              - type: ReleaseReady
+                status: "False"
+                reason: RolloutFailed
+                message: {{ printf "ECS did not complete its deployment of task definition %s within 20 minutes and is still trying (%v of %v tasks running, %v failed). Deploy another digest to recover." $tdName (default 0 (get $answer "running")) (default 0 (get $answer "desired")) (default 0 (get $answer "failedTasks")) | quote }}
+                target: CompositeAndClaim
+              {{- else if $unknown }}
+              - type: ReleaseReady
+                status: "Unknown"
+                reason: ReadinessUnknown
+                message: {{ printf "ECS took task definition %s, but there is no current reading of whether its deployment completed (%s)" $tdName (ternary "the checker does not list this service" (ternary "the last reading is too old" "the checker has not reported" (ne $readBy "")) $fresh) | quote }}
                 target: CompositeAndClaim
               {{- else }}
               - type: ReleaseReady

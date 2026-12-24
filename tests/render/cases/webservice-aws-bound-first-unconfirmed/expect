@@ -1,0 +1,6 @@
+# A bound first release. The binding is not Bound before ECS completed it.
+xr ready False
+xr condition ReleaseReady False RollingOut
+xr field status.binding.state Pending
+xr field status.binding.reason Rolling out credential generation 1.
+xr field status.binding.credentialGeneration absent

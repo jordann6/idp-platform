@@ -1,0 +1,6 @@
+# Recovery from a failed first release. Neither the hold nor the old failure
+# stands in the way of the next task definition.
+field service spec.forProvider.taskDefinition arn:aws:ecs:us-east-1:ACCOUNT_ID:task-definition/idp-team-demo-web-a:2
+field service spec.managementPolicies absent
+xr ready False
+xr condition ReleaseReady False RollingOut

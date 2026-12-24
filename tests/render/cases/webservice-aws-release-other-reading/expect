@@ -1,0 +1,4 @@
+# The reading is of the task definition before this one.
+xr ready False
+xr condition ReleaseReady False RollingOut
+field service spec.managementPolicies absent

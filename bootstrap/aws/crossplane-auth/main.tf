@@ -726,3 +726,73 @@ resource "aws_iam_role_policy_attachment" "phase3" {
   role       = aws_iam_role.provider.name
   policy_arn = aws_iam_policy.phase3.arn
 }
+
+# ADR-0022, AWS amendment of 2026-12-24: the release readiness checker's own
+# role, assumed the way the providers assume theirs, with a projected token and
+# no stored key. It may list the services of the web cluster and describe the
+# platform's own, and cannot use the provider's role, which can write.
+data "aws_iam_policy_document" "release_checker_trust" {
+  statement {
+    actions = ["sts:AssumeRoleWithWebIdentity"]
+
+    principals {
+      type        = "Federated"
+      identifiers = [aws_iam_openid_connect_provider.k3s.arn]
+    }
+
+    condition {
+      test     = "StringEquals"
+      variable = "${local.issuer_host}:aud"
+      values   = ["sts.amazonaws.com"]
+    }
+
+    condition {
+      test     = "StringEquals"
+      variable = "${local.issuer_host}:sub"
+      values   = ["system:serviceaccount:aws-release-checker:aws-release-checker"]
+    }
+  }
+}
+
+data "aws_iam_policy_document" "release_checker" {
+  #checkov:skip=CKV_AWS_356:ListServices has no resource type, so it is limited by the ecs:cluster condition key instead.
+  statement {
+    sid       = "ListWebClusterServices"
+    actions   = ["ecs:ListServices"]
+    resources = ["*"]
+
+    condition {
+      test     = "ArnEquals"
+      variable = "ecs:cluster"
+      values   = ["${local.ecs_arn_prefix}:cluster/${var.web_cluster_name}"]
+    }
+  }
+
+  # No condition on the Project tag. A service deleted between the two calls
+  # has no tags, so it could be refused instead of reported as missing, and one
+  # refusal fails the reading of every service.
+  statement {
+    sid       = "DescribeWebServices"
+    actions   = ["ecs:DescribeServices"]
+    resources = [local.web_service]
+  }
+}
+
+resource "aws_iam_role" "release_checker" {
+  name                 = "idp-aws-release-checker"
+  description          = "Assumed by the idp-platform AWS release readiness checker via K3s OIDC web identity. Read only."
+  assume_role_policy   = data.aws_iam_policy_document.release_checker_trust.json
+  permissions_boundary = aws_iam_policy.boundary.arn
+  max_session_duration = 3600
+}
+
+resource "aws_iam_policy" "release_checker" {
+  name        = "idp-aws-release-checker"
+  description = "Read the rollout state of the platform's ECS services, for the release readiness checker."
+  policy      = data.aws_iam_policy_document.release_checker.json
+}
+
+resource "aws_iam_role_policy_attachment" "release_checker" {
+  role       = aws_iam_role.release_checker.name
+  policy_arn = aws_iam_policy.release_checker.arn
+}

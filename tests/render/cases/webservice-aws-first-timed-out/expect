@@ -1,0 +1,6 @@
+# The provider's later wait has ended in its 20 minute timeout as well. The
+# claim keeps ECS's reason, and the provider's own failure holds Update.
+xr ready False
+xr condition ReleaseReady False RolloutFailed
+xr message ReleaseReady ECS: ECS deployment circuit breaker: tasks failed to start.
+field service spec.managementPolicies ["Observe","Create","Delete","LateInitialize"]

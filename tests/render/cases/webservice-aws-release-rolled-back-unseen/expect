@@ -1,0 +1,6 @@
+# The provider still believes in revision 2, and ECS completed its rollback to
+# revision 1 a while ago. COMPLETED belongs to the other task definition.
+xr ready False
+xr condition ReleaseReady False RolloutFailed
+xr message ReleaseReady ECS went back to idp-team-demo-web-a:1
+field service spec.managementPolicies absent

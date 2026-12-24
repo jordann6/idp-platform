@@ -1,0 +1,5 @@
+# ECS rolled revision 2 back and the provider has not reported it yet.
+xr ready False
+xr condition ReleaseReady False RolloutFailed
+xr message ReleaseReady the release of task definition idp-team-demo-web-a:2 failed, and ECS went back to idp-team-demo-web-a:1.
+field service spec.managementPolicies ["Observe","Create","Delete","LateInitialize"]

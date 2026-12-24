@@ -1,0 +1,5 @@
+# A result that is not what the checker writes is no answer.
+xr ready False
+xr condition ReleaseReady Unknown ReadinessUnknown
+xr message ReleaseReady the checker does not list this service
+field service spec.managementPolicies absent

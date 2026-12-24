@@ -1,0 +1,8 @@
+# The task runs but ECS has not completed the deployment for 20 minutes.
+xr ready False
+xr condition ReleaseReady False RolloutFailed
+xr message ReleaseReady within 20 minutes and is still trying (1 of 1 tasks running, 2 failed)
+# The Service is the same whatever the reading says.
+field service spec.managementPolicies absent
+field service spec.forProvider.waitForSteadyState true
+annotation service platform.jordandesigns.io/released-task-definition arn:aws:ecs:us-east-1:ACCOUNT_ID:task-definition/idp-team-demo-web-a:1

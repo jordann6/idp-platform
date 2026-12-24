@@ -1,0 +1,5 @@
+# ECS completed revision 2 and the provider has not finished. Update stays
+# held, and Released waits for both.
+xr ready False
+xr condition ReleaseReady False RollingOut
+field service spec.managementPolicies ["Observe","Create","Delete","LateInitialize"]

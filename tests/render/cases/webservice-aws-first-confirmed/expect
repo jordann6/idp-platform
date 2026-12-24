@@ -1,0 +1,8 @@
+# ECS completed the first deployment, on this task definition.
+xr ready True
+xr condition ReleaseReady True Released
+xr message ReleaseReady ECS completed its deployment of task definition idp-team-demo-web-a:1
+# The Service is the same whatever the reading says.
+field service spec.managementPolicies absent
+field service spec.forProvider.waitForSteadyState true
+annotation service platform.jordandesigns.io/released-task-definition arn:aws:ecs:us-east-1:ACCOUNT_ID:task-definition/idp-team-demo-web-a:1
