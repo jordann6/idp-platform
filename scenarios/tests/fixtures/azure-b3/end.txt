@@ -1,0 +1,10 @@
+## 00:18:10
+  Synced=True ReconcileSuccess @2026-12-23T23:57:51Z |
+  Ready=True Available @2026-12-23T23:58:09Z |
+  Responsive=True WatchCircuitClosed @2026-12-23T23:57:49Z |
+  ReleaseReady=True Released @2026-12-23T23:58:09Z | Azure finished the update to release 710a7d90c93a without an error
+{"image":"sha256:60dfe0e0e4df","latest":"idp-team-ops-orders-api--0000002","prov":"Succeeded","ready":"idp-team-ops-orders-api--0000001","release":"710a7d90c93a"}
+2026-12-23T23:57:52.0161766Z	Started
+2026-12-23T23:57:52.4224205Z	Accepted
+2026-12-23T23:58:08.1503992Z	Succeeded
+{"at":"2026-12-24T00:03:31Z","claim":[{"s":"True","r":"Released","at":"2026-12-23T23:58:09Z","m":"Azure finished the update to release 710a7d90c93a without an error"}],"az":{"latest":"idp-team-ops-orders-api--0000002","prov":"Succeeded","ready":"idp-team-ops-orders-api--0000001","running":"Running"},"rev":[["0000001","RunningAtMaxScale","Healthy",0],["0000002","ActivationFailed","None",100]]}
