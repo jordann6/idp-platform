@@ -1,8 +1,8 @@
 // Runs the harness in a folder of its own, with only stand-ins on PATH for the
 // tools that could reach anything real.
-import { execFile } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
 import { cpus, tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -31,7 +31,8 @@ export async function start() {
       s.old = (s.old ?? 0) + 1;
       return send(s.old <= (s.config.oldWorks ?? 0) ? 200 : 500, {});
     }
-    if (s.config.down && merged > s.config.down[0] && merged < s.config.down[1]) return send(503, {});
+    // Down for a number of answers, not for a time a slow poller could miss.
+    if (merged > 0.5 && (s.down ??= s.config.down ?? 0) > 0) { s.down -= 1; return send(503, {}); }
     if (req.method === 'POST') { s.rows.push(s.config.wrongRow ? 'other' : `${s.config.scenario}-${s.config.cloud}`.toLowerCase()); return send(201, { id: s.rows.length }); }
     if (p.startsWith('items/')) return send(200, { id: Number(p.slice(6)), name: s.rows[Number(p.slice(6)) - 1] });
     return send(200, { status: 'ready' });
@@ -41,8 +42,11 @@ export async function start() {
 }
 export function stop() { server.closeAllConnections(); server.close(); }
 
-// signal is [pattern in the calls, signal name].
-export async function run(args, config = {}, { signal, prepare, then } = {}) {
+// signal is [pattern in the calls, signal name, 'group']. With group it goes to
+// the whole process group of the runner, as a Ctrl-C in a terminal does. env is
+// added to the runner's otherwise empty environment. change is [pattern, more
+// config], for something that goes wrong from one call on.
+export async function run(args, config = {}, { signal, prepare, then, change, env = {} } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'scenario-live-'));
   const bin = join(dir, 'bin');
   mkdirSync(bin);
@@ -59,12 +63,18 @@ export async function run(args, config = {}, { signal, prepare, then } = {}) {
   prepare?.(out);
   const calls = () => (existsSync(join(dir, 'calls.log')) ? readFileSync(join(dir, 'calls.log'), 'utf8').split('\n').filter(Boolean) : []);
   let r;
-  const go = (argv) => new Promise((resolve) => {
+  const setConfig = (more) => { writeFileSync(join(dir, 'config.new'), JSON.stringify({ ...full, ...more })); renameSync(join(dir, 'config.new'), join(dir, 'config.json')); };
+  const go = (argv, more = env, stopAt = r ? undefined : signal, turn = r ? undefined : change) => new Promise((resolve) => {
+    const first = calls().length;
     let watch;
-    const child = execFile(process.execPath, [join(here, 'harness.mjs'), ...argv, '--out', out],
-      { env: { PATH: `${bin}:/usr/bin:/bin`, HOME: dir, TMPDIR: join(dir, 'tmp'), FAKE_STATE: dir }, timeout: 90000, killSignal: 'SIGKILL' },
-      (e, stdout, stderr) => { clearInterval(watch); resolve({ code: e ? e.code ?? e.signal : 0, stdout, stderr }); });
-    if (signal && !r) watch = setInterval(() => { if (calls().some((c) => signal[0].test(c))) { clearInterval(watch); child.kill(signal[1]); } }, 15);
+    const child = spawn(process.execPath, [join(here, 'harness.mjs'), ...argv, '--out', out],
+      { detached: true, env: { PATH: `${bin}:/usr/bin:/bin`, HOME: dir, TMPDIR: join(dir, 'tmp'), FAKE_STATE: dir, ...more }, timeout: 240000, killSignal: 'SIGKILL' });
+    const said = { stdout: '', stderr: '' };
+    for (const s of ['stdout', 'stderr']) child[s].on('data', (d) => { said[s] += d; });
+    child.on('close', (code, by) => { clearInterval(watch); resolve({ code: code ?? by, ...said }); });
+    // Looked for only among the calls of this run.
+    const [pattern, then] = stopAt ? [stopAt[0], () => process.kill(stopAt[2] === 'group' ? -child.pid : child.pid, stopAt[1])] : turn ? [turn[0], () => setConfig(turn[1])] : [];
+    if (pattern) watch = setInterval(() => { if (calls().slice(first).some((c) => pattern.test(c))) { clearInterval(watch); then(); } }, 15);
   });
   r = await go(args);
   const read = () => {
@@ -80,7 +90,7 @@ export async function run(args, config = {}, { signal, prepare, then } = {}) {
     if (r.recording) r.run = JSON.parse(readFileSync(join(rec, r.recording, 'run.json'), 'utf8'));
   };
   read();
-  Object.assign(r, { dir, out, again: async (argv, change) => { if (change) writeFileSync(join(dir, 'config.json'), JSON.stringify({ ...full, ...change })); const x = await go(argv); Object.assign(r, x); read(); return r; } });
+  Object.assign(r, { dir, out, again: async (argv, more, extra, stopAt) => { if (more) setConfig(more); const x = await go(argv, extra, stopAt); Object.assign(r, x); read(); return r; } });
   r.changes = r.calls.filter((c) => MUTATING.test(c));
   r.check = (name) => r.report?.checks.find((c) => c.name === name)?.result;
   r.why = `${r.stdout}\n${r.stderr}\n${JSON.stringify(r.report?.checks.filter((c) => c.result !== 'pass'), null, 1)}`;

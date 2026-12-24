@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { act, read, Stop } from '../lib/exec.mjs';
 import { deploy, digestOf, field, rotate } from '../lib/change.mjs';
-import { awsState, azureWrites } from '../lib/clouds.mjs';
+import { awsState, azureWrites, ruleIsMine } from '../lib/clouds.mjs';
 import { checksVerdict } from '../lib/github.mjs';
 import { judge } from '../lib/judge.mjs';
 import { Recording } from '../lib/record.mjs';
@@ -134,7 +134,7 @@ function b10(change = {}, run = {}) {
   const at = (s) => `2026-12-24T02:0${s}:00Z`;
   const rec = Recording.create(tmp(), { runId: 'b10', commit: '0'.repeat(40), environment: 'dev', cloud: 'gcp', scenario: 'B10', scope: 'full', deletionPolicy: 'Delete', clock: { offsetSeconds: 0, endOffsetSeconds: 0 }, startedAt: at(0), mergedAt: at(1), databaseMergedAt: at(2), finishedAt: at(9), ...run });
   const none = ok({ items: [] });
-  const all = { 'inventory-before': ok({ names: NAMES }), claims: none, managed: none, inventory: ok({ present: [], others: [] }), 'sync-policy': ok({ unchanged: true }), orphans: ok({ halves: [], others: [] }), ...change };
+  const all = { 'inventory-before': ok({ names: NAMES, halves: ['GitHub', 'ECR Public'] }), claims: none, managed: none, inventory: ok({ present: [], others: [] }), 'sync-policy': ok({ unchanged: true }), orphans: ok({ halves: [], others: [] }), ...change };
   for (const [source, reading] of Object.entries(all)) if (reading) rec.observe(source, reading, at(source === 'inventory-before' ? 0 : 5));
   const r = judge(rec);
   assert.deepEqual(validate(r), []);
@@ -154,6 +154,87 @@ test('B10 passes only on readable, empty lists and four names seen before', () =
   assert.equal(b10({ 'inventory-before': null }).result, 'inconclusive');
   assert.equal(b10({ 'inventory-before': ok({ names: { ...NAMES, identity: undefined } }) }).result, 'inconclusive');
   assert.equal(b10({ 'sync-policy': ok({ unchanged: false }) }).result, 'fail');
+});
+
+test('B10 fails on a claim or a managed resource that is left', () => {
+  for (const [source, name, left] of [['claims', 'claims pruned', 'database/orders'], ['managed', 'managed resources', 'instance/orders']]) {
+    const r = b10({ [source]: ok({ items: [left] }) });
+    assert.equal(verdict(r, name), 'fail');
+    assert.equal(r.result, 'fail');
+    assert.deepEqual(r.cleanup, { result: 'leftovers', leftovers: [left] });
+    assert.equal(verdict(b10({ [source]: null }), name), 'not-observed');
+  }
+});
+
+test('B10 is no pass when a half of the repository was not seen before the removal', () => {
+  for (const halves of [undefined, [], ['GitHub'], ['ECR Public']]) {
+    const r = b10({ 'inventory-before': ok({ names: NAMES, halves }) });
+    assert.equal(verdict(r, 'orphan check'), 'not-observed');
+    assert.notEqual(r.cleanup.result, 'clean');
+  }
+});
+
+test('a merge nobody knows the end of is never judged as done or as not done', () => {
+  const merging = { pr: 8, head: 'c'.repeat(40), as: 'databaseMergedAt' };
+  const second = b10({}, { databaseMergedAt: undefined, merging });
+  assert.equal(second.result, 'inconclusive');
+  assert.equal(verdict(second, 'merge state'), 'not-observed');
+  assert.equal(verdict(second, 'both retirements merged'), 'not-observed');
+  const first = b10({}, { mergedAt: undefined, databaseMergedAt: undefined, merging: { ...merging, pr: 7 } });
+  assert.match(first.checks[0].observed, /merge state unknown for PR 7/);
+  assert.ok(first.findings.some((f) => /merge state unknown for PR 7/.test(f)));
+});
+
+test('a ModifyRule counts unless it names only the target group of another service', () => {
+  const own = 'arn:x:targetgroup/idp-a-1/1a2b';
+  const event = (...names) => JSON.stringify({ requestParameters: { actions: names.map((n) => ({ targetGroupArn: `arn:x:targetgroup/${n}` })) } });
+  assert.equal(ruleIsMine(event('idp-a-1/1a2b'), own), true);
+  assert.equal(ruleIsMine(event('idp-b-1/9f', 'idp-a-1/1a2b'), own), true);
+  assert.equal(ruleIsMine(event('idp-b-1/9f'), own), false);
+  assert.equal(ruleIsMine(event(), own), true, 'an event that names no group');
+  assert.equal(ruleIsMine(event('idp-b-1/9f'), undefined), true, 'our own group could not be read');
+});
+
+test('each scenario names the acceptance lines it does not check', () => {
+  const lines = (scenario, cloud = 'gcp') => judge(Recording.create(tmp(), { runId: 'r1', commit: '0'.repeat(40), environment: 'dev', cloud, scenario, startedAt: '2026-12-24T00:00:00Z', mergedAt: '2026-12-24T00:00:01Z', finishedAt: '2026-12-24T00:00:02Z' })).findings.join('\n');
+  assert.match(lines('B1'), /catalog entry/);
+  assert.match(lines('B1'), /idp-ci-publish/);
+  assert.match(lines('B4'), /--digest is the digest the service ran before/);
+  assert.match(lines('B8'), /no secret value is in Git, Terraform state or a pull request/);
+  assert.match(lines('B10', 'azure'), /purged/);
+});
+
+const KEYS = ['dbname', 'host', 'password', 'port', 'sslmode', 'username'];
+test('B1 wants the real key names, the mapped region for both, and a report for each covered resource', () => {
+  const at = '2026-12-24T00:00:05Z';
+  const b1 = (source, data) => {
+    const rec = Recording.create(tmp(), { runId: 'r1', commit: '0'.repeat(40), environment: 'dev', cloud: 'gcp', scenario: 'B1', startedAt: '2026-12-24T00:00:00Z', mergedAt: '2026-12-24T00:00:01Z', finishedAt: '2026-12-24T00:00:09Z' });
+    rec.observe(source, ok(data), at);
+    return verdict(judge(rec), { 'connection-secret': 'connection Secret', region: 'region', policy: 'PolicyReports' }[source]);
+  };
+  assert.equal(b1('connection-secret', { keys: KEYS }), 'pass');
+  assert.equal(b1('connection-secret', { keys: [...'abcdef'] }), 'fail');
+  assert.equal(b1('connection-secret', { keys: KEYS.slice(1) }), 'fail');
+  assert.equal(b1('connection-secret', { keys: [...KEYS, 'admin'] }), 'fail');
+  assert.equal(b1('region', { expected: 'us-east1', actual: { service: 'us-east1', database: 'us-east1' } }), 'pass');
+  assert.equal(b1('region', { expected: 'us-east1', actual: { service: 'us-east1', database: 'us-west1' } }), 'fail');
+  assert.equal(b1('region', { actual: {} }), 'fail');
+  const policy = { reports: 3, failed: 0, covered: 2, missing: [], noPolicy: [] };
+  assert.equal(b1('policy', policy), 'pass');
+  assert.equal(b1('policy', { ...policy, missing: ['V2Service x'] }), 'fail');
+  assert.equal(b1('policy', { ...policy, failed: 1 }), 'fail');
+  assert.equal(b1('policy', { ...policy, covered: 0 }), 'fail');
+});
+
+test('a child has a process group of its own, and one that is cut off is unsure', async () => {
+  const r = await read('sh', ['-c', 'ps -o pgid= -p $$; echo $$']);
+  const [group, pid] = r.out.trim().split(/\s+/);
+  assert.equal(group, pid);
+  const ctx = { live: true, allow: { merge: true } };
+  const late = await act(ctx, 'merge', 'sh', ['-c', 'sleep 30'], { timeout: 0.2 }).catch((e) => e);
+  assert.equal(late.unsure, true);
+  const refused = await act(ctx, 'merge', 'sh', ['-c', 'exit 1']).catch((e) => e);
+  assert.equal(refused.unsure, false);
 });
 
 test('B10 fails on each thing that is left', () => {

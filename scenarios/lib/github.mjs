@@ -1,11 +1,13 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
-import { act, read, readJson, Stop } from './exec.mjs';
+import { act, gate, read, readJson, Stop } from './exec.mjs';
 
 export const REPO = 'jordann6/idp-platform';
 export const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
+export const yaml = () => createRequire(join(ROOT, 'tests', 'package.json'))('yaml');
 const must = (r, what) => { if (!r.ok) throw new Stop(what, r.error); return r.data ?? r.out; };
 
 // GitHub needs some seconds to register checks after a push. A required check
@@ -40,9 +42,25 @@ export async function fileAt(path, ref) {
 }
 export const mainFile = async (path) => fileAt(path, 'main');
 
-export async function prInfo(n) {
-  return must(await readJson('gh', ['pr', 'view', String(n), '-R', REPO, '--json', 'state,baseRefName,headRefOid,mergeStateStatus,files,mergedAt,mergeCommit']), `PR ${n} cannot be read`);
+export const readPr = (n) => readJson('gh', ['pr', 'view', String(n), '-R', REPO, '--json', 'state,baseRefName,headRefOid,mergeStateStatus,files,mergedAt,mergeCommit']);
+export const prInfo = async (n) => must(await readPr(n), `PR ${n} cannot be read`);
+
+const wait = (ctx, seconds) => new Promise((r) => { setTimeout(r, seconds * 1000 * ctx.limits.pace); });
+
+// What became of a merge that was sent. Not ctx.pause, which ends at a stop,
+// because this is followed up after a stop too. A failed read is tried again
+// for two minutes, and open counts only after ten readings, half a minute.
+async function outcome(ctx, n) {
+  for (let i = 0, open = 0; i < 40; i += 1) {
+    const r = await readPr(n);
+    if (r.ok && r.data.state === 'MERGED' && r.data.mergedAt && r.data.mergeCommit?.oid) return r.data;
+    if (r.ok && r.data.state === 'OPEN') open += 1;
+    if (open === 10) return r.data;
+    await wait(ctx, 3);
+  }
+  return null;
 }
+
 
 const same = (a, b) => a.length === b.length && [...a].sort().join('\n') === [...b].sort().join('\n');
 
@@ -66,11 +84,17 @@ async function verify(n, info, head, expect) {
 // Merges one pull request into main, pinned to one head commit from the first
 // read to the merge. Only this run's own update from main may move the head,
 // and then everything is read and checked again.
-export async function merge(ctx, n, expect) {
+//
+// run.merging is saved before the merge is sent and stays until GitHub said
+// what became of it. as names the field the merge time belongs in.
+export async function merge(ctx, n, expect, as) {
+  const { run } = ctx.rec;
+  let sent = null;
   const required = must(await readJson('gh', ['api', `repos/${REPO}/branches/main/protection/required_status_checks`], (d) => d.contexts), 'the required checks cannot be read');
   let pinned = null;
   for (let round = 0; round < 5; round += 1) {
     let info = await prInfo(n);
+    if (sent && info.state === 'MERGED' && info.headRefOid === sent) return { mergedAt: info.mergedAt, commit: info.mergeCommit.oid };
     const check = (i) => {
       if (i.state !== 'OPEN') throw new Stop(`PR ${n} is ${i.state}, expected OPEN`);
       if (i.baseRefName !== 'main') throw new Stop(`PR ${n} does not target main`);
@@ -101,18 +125,22 @@ export async function merge(ctx, n, expect) {
     info = await prInfo(n);
     check(info);
     if (info.mergeStateStatus === 'BEHIND') continue;
+    gate(ctx, 'merge');
+    run.merging = { pr: n, head: pinned, as };
+    ctx.rec.save();
+    sent = pinned;
     let failure = null;
     try {
       await act(ctx, 'merge', 'gh', ['pr', 'merge', String(n), '-R', REPO, '--squash', '--match-head-commit', pinned]);
     } catch (e) { failure = e; }
-    // Read the state even after a stop. A merge that went through is recorded.
-    for (let i = 0; i < 5; i += 1) {
-      info = await prInfo(n);
-      if (info.state === 'MERGED') return { mergedAt: info.mergedAt, commit: info.mergeCommit.oid };
-      if (failure && ctx.aborted) throw failure;
-      // Not ctx.pause, which ends at a stop. A merge that was sent is followed up.
-      await new Promise((r) => { setTimeout(r, 3000 * ctx.limits.pace); });
-    }
+    info = await outcome(ctx, n);
+    if (info?.state === 'MERGED' && info.headRefOid === pinned) return { mergedAt: info.mergedAt, commit: info.mergeCommit.oid };
+    // Only a merge that gh saw refused, on a pull request that stays open, is
+    // known not to have happened.
+    if (info?.state !== 'OPEN' || !failure || failure.unsure) throw new Stop(`merge state unknown for PR ${n}, it was sent and GitHub did not say what became of it`, failure?.detail);
+    delete run.merging;
+    ctx.rec.save();
+    if (ctx.aborted) throw failure;
     ctx.say(`PR ${n} round ${round + 1} not accepted`);
   }
   throw new Stop(`PR ${n} not merged after 5 rounds`);
@@ -130,9 +158,15 @@ export async function openPr(ctx, { title, body, branch, expect }) {
     must(await read(join(dir, 'scripts', 'check-claim-entities.sh'), [], { cwd: dir }), 'the claim and catalog files do not match');
     await git('add', '-A', 'claims', 'backstage/catalog/resources');
     await git('commit', '-q', '-m', title);
+    // Saved first, so a push or a create that dies half way is not forgotten.
+    ctx.rec.run.opening = branch;
+    ctx.rec.save();
     await git('push', '-q', '-u', 'origin', branch);
     const out = await act(ctx, 'openPr', 'gh', ['pr', 'create', '-R', REPO, '--base', 'main', '--head', branch, '--title', title, '--body', body]);
-    return Number(out.match(/\/pull\/(\d+)/)[1]);
+    const n = Number(out.match(/\/pull\/(\d+)/)[1]);
+    delete ctx.rec.run.opening;
+    ctx.rec.save();
+    return n;
   } finally {
     await read('git', ['-C', ROOT, 'worktree', 'remove', '--force', dir]);
   }

@@ -1,7 +1,7 @@
 // Every outside command goes through read() or act(). read() is for commands
 // that change nothing. act() refuses unless the run is live, carries the flag
 // that kind of change needs, and has not been stopped.
-import { execFile } from 'node:child_process';
+import { spawn } from 'node:child_process';
 
 // message is a fixed sentence that may go into a report. detail may hold raw
 // output, so it stays in the local recording.
@@ -12,14 +12,28 @@ export class Stop extends Error {
 // The script and the adapters must read the same account.
 export const awsEnv = () => ({ AWS_PROFILE: process.env.AWS_PROFILE ?? 'mgmt' });
 
-function run(cmd, args, { timeout = 30, input, cwd, env, detached } = {}) {
+// Every child gets a process group of its own. A Ctrl-C in the terminal goes to
+// the whole group of the runner, and must not cut a change in half. unsure
+// means the child was ended before it could say what happened.
+function run(cmd, args, { timeout = 30, input, cwd, env } = {}) {
   return new Promise((resolve) => {
-    const child = execFile(cmd, args, { timeout: timeout * 1000, maxBuffer: 256 * 1024 * 1024, cwd, detached, env: { ...process.env, ...env } }, (e, stdout, stderr) => {
-      if (e) resolve({ ok: false, error: e.killed ? `${cmd} gave no answer in ${timeout}s` : (stderr || e.message).trim(), out: stdout });
-      else resolve({ ok: true, out: stdout, err: stderr.trim() });
+    const child = spawn(cmd, args, { cwd, detached: true, env: { ...process.env, ...env } });
+    const [out, err] = [[], []];
+    let late = false;
+    let hard;
+    const kill = (signal) => { try { process.kill(-child.pid, signal); } catch { /* already gone */ } };
+    const timer = setTimeout(() => { late = true; kill('SIGTERM'); hard = setTimeout(kill, 5000, 'SIGKILL'); }, timeout * 1000);
+    const end = (r) => { clearTimeout(timer); clearTimeout(hard); resolve(r); };
+    child.stdout.on('data', (d) => out.push(d));
+    child.stderr.on('data', (d) => err.push(d));
+    child.stdin.on('error', () => {});
+    child.on('error', (e) => end({ ok: false, error: e.message, out: '' }));
+    child.on('close', (code, signal) => {
+      const [stdout, stderr] = [out, err].map((x) => Buffer.concat(x).toString());
+      if (code === 0 && !late) end({ ok: true, out: stdout, err: stderr.trim() });
+      else end({ ok: false, unsure: late || signal !== null, error: late ? `${cmd} gave no answer in ${timeout}s` : stderr.trim() || `${cmd} ended with ${signal ?? code}`, out: stdout });
     });
-    child.stdin?.on('error', () => {});
-    child.stdin?.end(input ?? '');
+    child.stdin.end(input ?? '');
   });
 }
 
@@ -56,10 +70,10 @@ export function gate(ctx, flag, { removesOwnThrowaway = false } = {}) {
   if (ctx.aborted && !(removesOwnThrowaway && flag === 'delete')) throw new Stop('stopped by the operator');
 }
 
-// Detached, so a Ctrl-C in the terminal does not cut a change in half.
+// unsure on the Stop means the change may still have gone through.
 export async function act(ctx, flag, cmd, args, { removesOwnThrowaway, ...options } = {}) {
   gate(ctx, flag, { removesOwnThrowaway });
-  const r = await run(cmd, args, { timeout: 120, detached: true, ...options });
-  if (!r.ok) throw new Stop(`${cmd} refused or failed a change, the details are in the local recording`, `${cmd} ${args.slice(0, 4).join(' ')}. ${r.error}`);
+  const r = await run(cmd, args, { timeout: 120, ...options });
+  if (!r.ok) throw Object.assign(new Stop(`${cmd} refused or failed a change, the details are in the local recording`, `${cmd} ${args.slice(0, 4).join(' ')}. ${r.error}`), { unsure: r.unsure === true });
   return r.out;
 }

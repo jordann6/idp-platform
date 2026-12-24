@@ -10,10 +10,10 @@ import { judge, LIMITS, SCENARIOS, STUBS } from './judge.mjs';
 import { headline, write } from './report.mjs';
 import { mask } from './sanitize.mjs';
 import { flagName, FLAGS, read, Stop } from './exec.mjs';
-import { clockOffset, mainFile, ROOT } from './github.mjs';
+import { clockOffset, mainFile, readPr, ROOT } from './github.mjs';
 import { databaseOf } from './change.mjs';
 import * as cluster from './cluster.mjs';
-import { CLOUDS, flagsFor, lastLook, needsOf, runSteps, STEPS } from './steps.mjs';
+import { CLOUDS, flagsFor, lastLook, needsOf, runSteps, STEPS, waitGone } from './steps.mjs';
 
 const usage = `usage: node scenarios/run.mjs <${Object.keys(SCENARIOS).join('|')}> --cloud <aws|azure|gcp> [options]
        node scenarios/run.mjs judge <recording>    judge a recording again
@@ -41,10 +41,42 @@ const options = {
 
 function fail(message) { console.error(message); process.exit(2); }
 
-async function identifiers(cloud) {
-  const r = await CLOUDS[cloud].ids();
-  if (!r.ok) { console.error(mask(r.error)); throw new Stop(`the ${cloud} account could not be read or is not the one Terraform names`); }
-  return r.data;
+// B10 reads ECR Public, which is in AWS whatever cloud is under test. Another
+// account would show no repository there and look clean.
+async function identifiers(cloud, scenario) {
+  const known = {};
+  for (const c of new Set([cloud, ...(scenario === 'B10' ? ['aws'] : [])])) {
+    const r = await CLOUDS[c].ids();
+    if (!r.ok) { console.error(mask(r.error)); throw new Stop(`the ${c} account could not be read or is not the one Terraform names`); }
+    Object.assign(known, r.data);
+  }
+  return known;
+}
+
+// A run that lost track of a merge. Reads what became of it, and lets finish go
+// on only when both retirements are merged and Argo has pruned the claims.
+// Nothing is changed here, and the recording keeps what was learned.
+async function resolveMerge(rec, target) {
+  const { run } = rec;
+  if (run.merging) {
+    const { pr, head, as } = run.merging;
+    const r = await readPr(pr);
+    if (!r.ok) fail(`not started, PR ${pr} cannot be read`);
+    if (r.data.state !== 'MERGED' || !r.data.mergeCommit?.oid) fail(`not started, PR ${pr} is ${r.data.state}. Merge it by hand and run finish again`);
+    if (r.data.headRefOid !== head) fail(`not started, PR ${pr} was merged at another commit than the one that was checked`);
+    Object.assign(run, { [as]: r.data.mergedAt, commit: r.data.mergeCommit.oid });
+    delete run.merging;
+    if (as === 'databaseMergedAt') run.needsPrune = true;
+    else run.stopped = 'the service retirement was merged and the database retirement was never started, so the database has to be retired by hand';
+    rec.save();
+  }
+  if (!run.needsPrune) return;
+  const claims = await cluster.names(target.team, 'webservice,database');
+  if (!claims.ok) fail('not started, the claims cannot be read');
+  if (claims.data.items.length) fail(`not started, both retirements are merged but Argo has not pruned the claims. When the application reads OutOfSync, run one sync by hand and then finish again\n\n  ${cluster.pruneByHand(target)}`);
+  delete run.needsPrune;
+  run.prunedByHand = true;
+  delete run.stopped;
 }
 
 const seconds = (o) => (o ? { offsetSeconds: o.offsetMs / 1000, uncertainSeconds: o.uncertainMs / 1000 } : null);
@@ -75,7 +107,7 @@ function context(rec, v, given, cloud, target, limits) {
     process.on(signal, () => {
       if (ctx.aborted) return;
       stopper.abort();
-      ctx.say(`${signal}, stopping. No further change is started, only this run's own throwaway may be removed`);
+      ctx.say(`${signal}, stopping. A change that was already sent is waited for. No further change is started, only this run's own throwaway may be removed`);
     });
   }
   return ctx;
@@ -108,16 +140,23 @@ export async function main(argv, { limits: changed } = {}) {
     if (!path || rest.length) fail(usage);
     const rec = Recording.load(isAbsolute(path) ? path : join(v.out, 'recordings', path));
     if (scenario === 'judge') return publish(rec, join(v.out, 'reports'), limits, (s) => console.log(mask(s, rec.run.known)));
-    if (rec.run.scenario !== 'B10' || !rec.run.databaseMergedAt || rec.run.stopped) fail('finish is for a B10 run that got through its removals');
-    try { await identifiers(rec.run.cloud); } catch (e) { fail(`not started, ${e.message}`); }
+    const { run } = rec;
+    const through = run.databaseMergedAt && (!run.stopped || run.finishStopped);
+    if (run.scenario !== 'B10' || !(through || run.merging || run.needsPrune)) fail('finish is for a B10 run that got through its removals, or that lost track of a merge');
+    try { run.known = { ...run.known, ...await identifiers(run.cloud, 'B10') }; } catch (e) { fail(`not started, ${e.message}`); }
     const target = { ...await cluster.target(rec.run.cloud), database: rec.run.database };
+    await resolveMerge(rec, target);
+    if (run.finishStopped) { delete run.stopped; delete run.finishStopped; }
     const offset = await clockOffset();
     clock.offsetMs = offset?.offsetMs ?? 0;
     rec.run.clock = seconds(offset);
     rec.run.finishing = (rec.run.finishing ?? 0) + 1;
     rec.run.runId = `${rec.run.runId.replace(/-finish-\d+$/, '')}-finish-${rec.run.finishing}`;
     const ctx = context(rec, v, {}, CLOUDS[rec.run.cloud], target, limits);
-    try { await lastLook(ctx); } catch (e) { rec.run.stopped = e instanceof Stop ? e.message : 'an unexpected error'; }
+    // With only the service retired there is nothing to look at yet.
+    if (run.databaseMergedAt) {
+      try { if (run.prunedByHand) await waitGone(ctx); await lastLook(ctx); } catch (e) { Object.assign(run, { stopped: e instanceof Stop ? e.message : 'an unexpected error', finishStopped: true }); }
+    }
     return finishRun(ctx, limits);
   }
 
@@ -160,7 +199,7 @@ export async function main(argv, { limits: changed } = {}) {
     if (!head.ok) throw new Stop('the commit cannot be read');
     commit = head.out.trim();
     if (!STUBS[scenario]) {
-      known = await identifiers(v.cloud);
+      known = await identifiers(v.cloud, scenario);
       offset = await clockOffset();
       if (!offset || Math.abs(offset.offsetMs) > limits.clockOffset * 1000) throw new Stop(offset ? `this computer's clock is ${Math.round(offset.offsetMs / 1000)}s away from GitHub's` : 'the difference to GitHub\'s clock cannot be measured');
       target.database = v.database ?? databaseOf(await mainFile(cluster.claimPath(target)));

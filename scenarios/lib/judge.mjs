@@ -26,6 +26,18 @@ export const LIMITS = Object.freeze({
   // More clock difference than this is not corrected but refused.
   clockOffset: 30,
   clockDrift: 2,
+  // How late an event may show up in the audit log. A second update counts as
+  // absent only in a read that was made this long after the watch.
+  //   aws    AWS gives an average of about 5 minutes and no guarantee, so three
+  //          times that is used.
+  //          https://docs.aws.amazon.com/awscloudtrail/latest/userguide/get-and-view-cloudtrail-log-files.html
+  //   azure  3 to 20 minutes.
+  //          https://learn.microsoft.com/en-us/azure/azure-monitor/platform/activity-log
+  //   gcp    Google publishes no figure for audit logs. The nearest one is an
+  //          ingestion delay of up to 10 minutes, for log-based metrics, so 15
+  //          is a cautious choice and not a documented limit.
+  //          https://docs.cloud.google.com/logging/docs/logs-based-metrics/troubleshooting
+  auditLag: Object.freeze({ aws: 15 * 60, azure: 20 * 60, gcp: 15 * 60 }),
   auditWait: 25 * 60,
   logWait: 80,
   // Both 1 in a real run. pace shortens each wait, patience the number of tries.
@@ -37,6 +49,8 @@ export const SCENARIOS = {
   B1: 'Create app and database', B2: 'Healthy deploy', B3: 'Broken release', B4: 'Rollback', B5: 'Cross-team access',
   B6: 'Invalid request', B7: 'Unsigned image', B8: 'Credential rotation', B9: 'Copilot abuse', B10: 'Retirement',
 };
+// ADR-0016, the same on every cloud.
+const KEYS = ['dbname', 'host', 'password', 'port', 'sslmode', 'username'];
 const LEFT_OUT_OF_CLOUD = ['service page', 'pipeline health gate'];
 
 export function sameDigest(a, b) {
@@ -51,7 +65,7 @@ export function availability(polls, from, to) {
   // One moment counts once. If two entries share it, the worse one counts.
   const byTime = new Map();
   for (const p of polls) {
-    if (T(p.at) < T(from) || T(p.at) > T(to)) continue;
+    if (!(T(p.at) >= T(from) && T(p.at) <= T(to))) continue;
     const had = byTime.get(T(p.at));
     if (!had || (bad(p) && !bad(had))) byTime.set(T(p.at), p);
   }
@@ -268,13 +282,17 @@ const judges = {
     b.honest(run.requestedDigest, run.revisionBefore ?? null, run.mergedAt, run.finishedAt);
     b.goodAtTheEnd(run.requestedDigest, run.revisionBefore ?? null, run.mergedAt);
     b.checker(run.mergedAt);
-    b.settledRead('region', run.mergedAt, 'region', 'the resources are in the region the region map names', (d) => d.expected === d.actual, (d) => `expected ${d.expected}, found ${d.actual}`);
-    b.settledRead('connection-secret', run.mergedAt, 'connection Secret', 'six keys', (d) => d.keys.length === 6, (d) => `keys ${d.keys.join(', ')}`);
+    b.settledRead('region', run.mergedAt, 'region', 'the service and the database are in the region the region map names', (d) => Boolean(d.expected) && ['service', 'database'].every((k) => d.actual[k] === d.expected), (d) => `the map says ${d.expected}, service ${d.actual.service}, database ${d.actual.database}`);
+    b.settledRead('connection-secret', run.mergedAt, 'connection Secret', `exactly the keys ${KEYS.join(', ')}`, (d) => [...d.keys].sort().join() === KEYS.join(), (d) => `keys ${d.keys.join(', ')}`);
     b.settledRead('store', run.mergedAt, 'cloud secret store', 'the store holds the credential', (d) => d.versions > 0, (d) => `${d.versions} usable version(s)`);
     b.settledRead('identity', run.mergedAt, 'app identity', 'the app reads the credential as its own identity', (d) => d.perApp && !d.extraRights, (d) => `own identity ${d.perApp}, extra rights ${d.extraRights}`);
-    b.settledRead('policy', run.mergedAt, 'PolicyReports', 'reports exist and none fails', (d) => d.reports > 0 && d.failed === 0, (d) => `${d.reports} report(s), ${d.failed} failure(s)`);
+    b.settledRead('policy', run.mergedAt, 'PolicyReports', 'each composed resource a policy covers has its own report, and none fails', (d) => d.covered > 0 && d.missing?.length === 0 && d.failed === 0,
+      (d) => `${d.reports} report(s), ${d.failed} failure(s), ${d.covered} covered resource(s), ${d.missing?.length ? `no report for ${d.missing.join(', ')}` : 'each with its report'}`);
     b.written('row round trip', run.mergedAt);
     b.time('first working release', 'deploy pull request merged', 'revision ready in the cloud', run.mergedAt, up?.at);
+    const bare = b.good('policy', run.mergedAt).at(-1)?.data.noPolicy ?? [];
+    if (bare.length) b.notCovered(`composed kinds that no policy matches and that so have no report, ${bare.join(', ')}`);
+    b.notCovered('that the catalog entry of the new service is on main and shows in Backstage', 'that CI published through idp-ci-publish, and that the green run is the one that pushed the image');
     if (run.cloud === 'aws') b.notCovered('a first release on ECS that has no earlier deployment to fall back to, when it is broken');
   },
 
@@ -318,13 +336,13 @@ const judges = {
     const reason = claimEnd?.ok ? claimEnd.data.release?.reason : null;
     b.check('failure reported', 'ReleaseReady reads False RolloutFailed, and still does at the end', !claimEnd?.ok || reason === 'ReadinessUnknown' ? null : reason === 'RolloutFailed' && claimEnd.data.release.status === 'False',
       `${failed.length ? `RolloutFailed from ${clock(failed[0].at)}, ` : ''}last seen ${reason ?? 'nothing readable'}`, 'obs.jsonl#claim');
-    if (failed.length) {
-      const leaks = failed.filter((o) => carriesId(o.data.release.message ?? '', b.known));
-      const clean = !carriesId(failed.at(-1).data.release.message ?? '', b.known);
-      b.check('failure reason sanitized', 'the message carries no cloud identifier', clean,
-        `${leaks.length} of ${failed.length} readings carried one, the last ${clean ? 'did not' : 'did'}`, 'obs.jsonl#claim');
-      if (leaks.length && clean) b.findings.push('an earlier status message in this run carried a cloud identifier');
-    }
+    // Every message counts, also before the failure and one that was put right
+    // later. Whoever read the claim at that moment saw it.
+    const said = b.good('claim', from).filter((o) => o.data.release);
+    const leaks = said.filter((o) => carriesId(o.data.release.message ?? '', b.known));
+    const silent = failed.filter((o) => !o.data.release.message?.trim());
+    b.check('failure reason sanitized', 'no status message of this release carries a cloud identifier, and the failure says why', leaks.length || silent.length ? false : failed.length ? true : null,
+      `${leaks.length} of ${said.length} readings carried an identifier, ${silent.length} of ${failed.length} failed readings gave no reason`, 'obs.jsonl#claim');
     const log = b.rec.logs.app;
     const mine = (log?.lines ?? []).filter((l) => T(l.at) >= T(from) && tried && l.revision && l.revision === tried.data.latest);
     const hit = mine.some((l) => l.text.includes('23502'));
@@ -343,12 +361,13 @@ const judges = {
   B4(b) {
     const { run } = b;
     const up = b.cloudReady(run.requestedDigest, run.mergedAt, run.revisionBefore);
-    b.ready('previous digest ready', 'the cloud serves a new ready revision on the previous digest', up, run.mergedAt);
+    b.ready('requested digest ready', 'the cloud serves a new ready revision on the digest given with --digest', up, run.mergedAt);
     b.honest(run.requestedDigest, run.revisionBefore, run.mergedAt, run.finishedAt);
     b.goodAtTheEnd(run.requestedDigest, run.revisionBefore, run.mergedAt);
     b.checker(run.mergedAt);
     b.row('earlier row', run.rowId, up?.at ?? run.mergedAt);
     b.serving('service during the rollback', 'no request fails, because the previous release kept serving', run.mergedAt, run.pollsUntil ?? run.finishedAt);
+    b.notCovered('that --digest is the digest the service ran before the broken release');
     b.time('recovery', 'rollback pull request merged', 'revision ready in the cloud', run.mergedAt, up?.at);
   },
 
@@ -381,15 +400,21 @@ const judges = {
     b.check('outage measured', 'polls cover the whole rotation, and any failures are counted', a.polls > 0 && a.longestGapSeconds <= b.limits.pollGap ? true : null,
       `${a.failed} of ${a.polls} polls failed${noAnswer ? `, ${noAnswer} with no answer at all` : ''}, longest gap ${a.longestGapSeconds}s`, 'polls.jsonl');
     if (a.failed) b.findings.push(`the service failed ${a.failed} polls from ${clock(a.firstFailure)} to ${clock(a.lastFailure)}, ${secs(a.firstFailure, a.lastFailure)}s. B8 sets no availability target`);
+    b.notCovered('that no secret value is in Git, Terraform state or a pull request');
     b.time('rotation', 'rotation pull request merged', 'new revision ready in the cloud', run.mergedAt, up?.at);
   },
 
   B10(b) {
     const { run } = b;
     const from = run.databaseMergedAt ?? run.mergedAt;
+    b.check('both retirements merged', 'the service and the database pull request were merged', run.databaseMergedAt ? true : null, run.databaseMergedAt ? 'both merged' : 'the database pull request is not known to be merged', 'run.json');
     const none = (d) => d.items.length === 0;
     const list = (d) => (d.items.length ? `left ${d.items.join(', ')}` : 'none left');
-    const before = b.good('inventory-before').at(-1)?.data.names;
+    const seen = b.good('inventory-before').at(-1)?.data;
+    const before = seen?.names;
+    // An empty list after the removal proves nothing about a half that was
+    // never seen, for example with a login to another account.
+    const halves = ['GitHub', 'ECR Public'].filter((h) => !seen?.halves?.includes(h));
     const kinds = ['service', 'database', 'secret', 'identity'];
     const named = before && kinds.every((k) => before[k]);
     b.check('inventory before', 'the service, database, secret and identity were each found in the cloud by name', named ? true : null,
@@ -415,13 +440,14 @@ const judges = {
     const o = b.last('orphans', from);
     const waiting = o?.ok && !run.finishing && o.data.halves.length > 0;
     b.check('orphan check', 'zero across GitHub, ECR Public and the catalog on main, and this service in none of them',
-      !o?.ok || (waiting && o.data.others.length === 0) ? null : o.data.others.length === 0 && o.data.halves.length === 0,
-      !o?.ok ? 'main, GitHub or ECR Public could not be read' : `${o.data.halves.length ? `this service is still in ${o.data.halves.join(' and ')}` : 'this service is in none of them'}, ${o.data.others.length} other orphan(s)`, 'obs.jsonl#orphans');
+      !o?.ok || (waiting && o.data.others.length === 0) ? null : o.data.others.length || o.data.halves.length ? false : halves.length ? null : true,
+      !o?.ok ? 'main, GitHub or ECR Public could not be read' : `${o.data.halves.length ? `this service is still in ${o.data.halves.join(' and ')}` : 'this service is in none of them'}, ${o.data.others.length} other orphan(s)${halves.length ? `, and it was not seen in ${halves.join(' and ')} before the removal` : ''}`, 'obs.jsonl#orphans');
     if (waiting) b.findings.push(`remove the ${o.data.halves.join(' and ')} half of the service by hand, then run the finish command`);
+    if (run.cloud === 'azure') b.notCovered('whether the deleted vault secret was also purged');
     b.time('database removal', 'database pull request merged', 'no managed resource left', from, b.good('managed', from).find((x) => none(x.data))?.at);
     const left = [...(b.last('claims', from)?.data?.items ?? []), ...(b.last('managed', from)?.data?.items ?? []),
       ...(named && after?.ok ? after.data.present.filter((k) => !(retain && ['database', 'secret'].includes(k))).map((k) => before[k]) : []), ...(after?.data?.others ?? []), ...(o?.data?.halves ?? []).map((h) => `${h} half of the service`), ...(o?.data?.others ?? [])];
-    const known = named && ['claims', 'managed', 'inventory', 'orphans'].every((s) => b.last(s, from)?.ok);
+    const known = named && !halves.length && ['claims', 'managed', 'inventory', 'orphans'].every((s) => b.last(s, from)?.ok);
     b.cleanup = left.length ? { result: 'leftovers', leftovers: left } : { result: known ? 'clean' : 'not-run', leftovers: [], ...(known ? {} : { reason: 'not everything could be read, so nothing is called clean' }) };
   },
 };
@@ -438,12 +464,17 @@ function releasedOnce(b, end, limits) {
   const rules = inside.filter((e) => e.kind === 'rule');
   const again = failed ? updates.filter((e) => T(e.at) > T(failed)).length : 0;
   const watched = failed ? secs(failed, end) : 0;
-  const caughtUp = audit.data.complete && audit.data.newestAt && T(audit.data.newestAt) > T(end);
+  // Both are needed. Events do not arrive in order, so a newer one does not
+  // show that an older one is in. Time alone does not show that the log works.
+  const lag = limits.auditLag[run.cloud];
+  const late = T(audit.at) - T(end) >= lag * 1000;
+  const caughtUp = late && audit.data.complete && audit.data.newestAt && T(audit.data.newestAt) > T(end);
   let verdict = null;
   if (updates.length > 1 || again || rules.length > 1) verdict = false;
   else if (caughtUp && failed && watched >= limits.retryWatch && updates.length === 1) verdict = true;
   let text = `${updates.length} update(s), ${again} after the failure${run.cloud === 'aws' ? `, ${rules.length} ModifyRule` : ''}, watched ${Math.round(watched / 60)} minutes after ${failed ? clock(failed) : 'a failure that was never seen'}`;
-  if (!caughtUp) text += ', and the audit log had not caught up with the end of the watch';
+  if (!late) text += `, and the audit log was read before its lag of ${Math.round(lag / 60)} minutes had passed`;
+  else if (!caughtUp) text += ', and the audit log had not caught up with the end of the watch';
   b.check(name, expected, verdict, text, 'obs.jsonl#writes');
   if (verdict === false) b.findings.push('the provider sent the broken release or its listener rule more than once, which needs an amendment to ADR-0022');
 }
@@ -486,12 +517,17 @@ export function judge(rec, known = {}, limits = LIMITS) {
   } else if (!judges[run.scenario]) {
     throw new Error(`no judge for ${run.scenario}`);
   } else if (!run.mergedAt) {
-    b.check('started', 'the change was merged', null, run.stopped ?? 'nothing was merged, so there is nothing to judge', 'run.json');
+    b.check('started', 'the change was merged', null, run.merging ? `merge state unknown for PR ${run.merging.pr}, so nothing is judged` : run.stopped ?? 'nothing was merged, so there is nothing to judge', 'run.json');
   } else {
     judges[run.scenario](b);
     b.clocks();
     if (run.stopped) b.check('run completed', 'every step ran', null, run.stopped, 'run.json');
   }
+  if (run.merging) {
+    if (run.mergedAt) b.check('merge state', 'GitHub says of each merge that was sent what became of it', null, `merge state unknown for PR ${run.merging.pr}`, 'run.json');
+    b.findings.push(`merge state unknown for PR ${run.merging.pr}. It was sent, so look at the pull request and the service before the next run`);
+  }
+  if (run.opening) b.findings.push(`a pull request from branch ${run.opening} may be open, its creation did not finish`);
   const throwaways = (run.throwaways ?? []).filter((t) => !t.removed).map((t) => `${t.kind} ${t.name}`);
   let cleanup = b.cleanup;
   if (throwaways.length) cleanup = { result: 'leftovers', leftovers: [...(cleanup?.leftovers ?? []), ...throwaways] };

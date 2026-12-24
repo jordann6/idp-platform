@@ -4,7 +4,6 @@
 // A step is { needs, text, run }. needs names the flags that allow it, or is
 // null for a step that only reads.
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
-import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { flagName, gate, Stop } from './exec.mjs';
 import * as cluster from './cluster.mjs';
@@ -14,7 +13,7 @@ import { deploy, field, rotate } from './change.mjs';
 import { cloudServes, failureAt, judge, STUBS } from './judge.mjs';
 import { now } from './record.mjs';
 
-const parse = (text) => createRequire(join(github.ROOT, 'tests', 'package.json'))('yaml').parse(text);
+const parse = (text) => github.yaml().parse(text);
 const code = (url, options) => fetch(url, { signal: AbortSignal.timeout(5000), ...options }).then(async (r) => ({ status: r.status, body: await r.text() }), () => ({ status: 0, body: '' }));
 const tries = (ctx, n) => Math.ceil(n * ctx.limits.patience);
 const seen = (ctx, what, r) => { if (!r.ok) throw new Stop(what, r.error); return r.data; };
@@ -98,9 +97,9 @@ const openPr = (text, what) => ({
 });
 
 async function mergeNext(ctx, expect, keys) {
-  const { mergedAt, commit } = await github.merge(ctx, ctx.prs.shift(), expect);
-  ctx.rec.run[keys.at] = mergedAt;
-  ctx.rec.run[keys.commit] = commit;
+  const { mergedAt, commit } = await github.merge(ctx, ctx.prs.shift(), expect, keys.at);
+  Object.assign(ctx.rec.run, { [keys.at]: mergedAt, [keys.commit]: commit });
+  delete ctx.rec.run.merging;
   ctx.rec.save();
   await cluster.refresh(ctx);
 }
@@ -193,6 +192,15 @@ export function evidence(dir, run, accept = []) {
 
 const gone = (r) => r.ok && r.data.items.length === 0;
 
+export async function waitGone(ctx) {
+  for (let i = 0; i < tries(ctx, 300); i += 1) {
+    const c = await cluster.names(ctx.target.team, 'webservice,database');
+    const m = ctx.rec.observe('managed', await cluster.names(ctx.target.team, 'managed'));
+    if (gone(c) && gone(m)) break;
+    await ctx.pause(5);
+  }
+}
+
 // Reads only. Also what the finish command runs again.
 export async function lastLook(ctx) {
   const t = ctx.target;
@@ -214,7 +222,16 @@ const proofComplete = (ctx) => {
 export async function removeThrowaways(ctx) {
   for (const t of (ctx.rec.run.throwaways ?? []).filter((x) => !x.removed)) {
     try {
-      await ctx.cloud.proof.remove(ctx, t);
+      const find = async () => { const r = await ctx.cloud.proof.find(t); if (!r.ok) throw new Stop(`the ${t.kind} list cannot be read`, r.error); return r.data; };
+      let found = await find();
+      // A create that failed or was cut off can still show up. Not ctx.pause,
+      // which ends at a stop.
+      if (!found.length && !t.made && !t.arn) ctx.say(`the create of ${t.kind} ${t.name} did not finish, looking for it for two minutes`);
+      for (let i = 0; i < tries(ctx, 24) && !found.length && !t.made && !t.arn; i += 1) {
+        await new Promise((r) => { setTimeout(r, 5000 * ctx.limits.pace); });
+        found = await find();
+      }
+      for (const x of new Set(found)) await ctx.cloud.proof.drop(ctx, t, x);
       t.removed = true;
       ctx.rec.save();
     } catch (e) {
@@ -264,11 +281,19 @@ export const STEPS = {
       async run(ctx) {
         const t = ctx.target;
         await settle(ctx, 'repository', () => cluster.repository(t, ctx.digest));
-        await settle(ctx, 'region', async () => { const r = await ctx.cloud.regionOf(t); return r.ok ? { ok: true, data: { expected: ctx.cloud.region, actual: r.data } } : r; });
+        await settle(ctx, 'region', async () => {
+          const [want, have] = [await cluster.mappedRegion(t), await ctx.cloud.regionsOf(t)];
+          return want.ok && have.ok ? { ok: true, data: { expected: want.data, actual: have.data } } : want.ok ? have : want;
+        });
         await settle(ctx, 'connection-secret', () => cluster.connectionKeys(t));
         await settle(ctx, 'store', async () => { const r = await ctx.cloud.storeVersion(t); return r.ok ? { ok: true, data: { versions: r.data ? 1 : 0 } } : r; });
         await settle(ctx, 'identity', () => ctx.cloud.identity(t));
-        await settle(ctx, 'policy', () => cluster.policy(t));
+        // The reports controller writes a report some time after the resource.
+        for (let i = 0; i < tries(ctx, 30); i += 1) {
+          const r = await settle(ctx, 'policy', () => cluster.policy(t));
+          if (r.ok && !r.data.missing.length) break;
+          await ctx.pause(10);
+        }
       },
     },
     writeRow,
@@ -323,11 +348,12 @@ export const STEPS = {
       },
     },
     {
-      needs: null, text: 'Read the cloud audit log until its newest entry is later than the end of the watch, up to 25 minutes',
+      needs: null, text: 'Read the cloud audit log until its newest entry is later than the end of the watch and its known lag has passed, up to 25 minutes',
       async run(ctx) {
         for (let waited = 0; waited <= ctx.limits.auditWait; waited += 30) {
-          const r = ctx.rec.observe('writes', await ctx.cloud.audit(ctx.target, ctx.rec.run.mergedAt));
-          if (r.ok && r.data.newestAt && Date.parse(r.data.newestAt) > Date.parse(ctx.rec.run.watchEnd)) break;
+          const [at, end] = [now(), Date.parse(ctx.rec.run.watchEnd)];
+          const r = ctx.rec.observe('writes', await ctx.cloud.audit(ctx.target, ctx.rec.run.mergedAt), at);
+          if (r.ok && Date.parse(r.data.newestAt) > end && Date.parse(at) - end >= ctx.limits.auditLag[ctx.target.cloud] * 1000) break;
           await ctx.pause(30);
         }
       },
@@ -401,7 +427,7 @@ export const STEPS = {
   ],
   B10: [
     {
-      needs: null, text: 'Find the service, database, secret and identity in the cloud by name, and read the sync and retention policy. Stop if one is missing or cannot be read',
+      needs: null, text: 'Find the service, database, secret and identity in the cloud by name, and the repository in GitHub and ECR Public, and read the sync and retention policy. Stop if one is missing or cannot be read',
       async run(ctx) {
         const t = ctx.target;
         const { run } = ctx.rec;
@@ -410,7 +436,10 @@ export const STEPS = {
         seen(ctx, 'the managed resources cannot be read, so nothing was removed', await cluster.names(t.team, 'managed'));
         run.deletionPolicy = field(await github.mainFile(cluster.databasePaths(t)[0]), 'deletionPolicy');
         if (!['Delete', 'Retain'].includes(run.deletionPolicy)) throw new Stop('the claim on main names no deletionPolicy');
-        seen(ctx, 'the service, database, secret or identity was not found in the cloud, so nothing was removed', ctx.rec.observe('inventory-before', await before(t)));
+        const halves = seen(ctx, 'GitHub or ECR Public cannot be read, so nothing was removed', await cluster.halves(t));
+        if (halves.length < 2) throw new Stop(`the repository was not found in ${['GitHub', 'ECR Public'].filter((h) => !halves.includes(h)).join(' and ')}, so its removal could not be shown and nothing was removed`);
+        const names = await before(t);
+        seen(ctx, 'the service, database, secret or identity was not found in the cloud, so nothing was removed', ctx.rec.observe('inventory-before', names.ok ? { ok: true, data: { ...names.data, halves } } : names));
         ctx.rec.save();
       },
     },
@@ -453,13 +482,7 @@ export const STEPS = {
     {
       needs: null, text: 'Wait up to 25 minutes until no claim and no managed resource is left, then look for each of the four by name and run the orphan check on a fresh checkout of main',
       async run(ctx) {
-        const t = ctx.target;
-        for (let i = 0; i < tries(ctx, 300); i += 1) {
-          const c = await cluster.names(t.team, 'webservice,database');
-          const m = ctx.rec.observe('managed', await cluster.names(t.team, 'managed'));
-          if (gone(c) && gone(m)) break;
-          await ctx.pause(5);
-        }
+        await waitGone(ctx);
         await lastLook(ctx);
       },
     },
@@ -508,7 +531,12 @@ export async function runSteps(ctx, steps) {
     }
   }
   for (const stop of ctx.loops) await stop();
-  // With nothing merged, or the proof done, the throwaway has no more use.
-  if (ctx.allow.delete && ctx.rec.run.throwaways?.some((t) => !t.removed) && (!ctx.rec.run.mergedAt || proofComplete(ctx))) await removeThrowaways(ctx);
+  // With nothing merged, or the proof done, the throwaway has no more use. It
+  // stays while nobody knows whether the rotation was merged.
+  const { run } = ctx.rec;
+  if (run.merging) ctx.say(`look at PR ${run.merging.pr} on GitHub${run.scenario === 'B10' ? `, then node scenarios/run.mjs finish ${ctx.rec.dir.split('/').at(-1)}` : ''}`);
+  if (!ctx.allow.delete || !run.throwaways?.some((t) => !t.removed)) return;
+  if (run.merging) ctx.say('the throwaway stays, it may be needed to prove the rotation. The report names it');
+  else if (!run.mergedAt || proofComplete(ctx)) await removeThrowaways(ctx);
 }
 export { CLOUDS };

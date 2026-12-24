@@ -68,7 +68,11 @@ export function gcpB3(out, { fix = true, scope = 'cloud' } = {}) {
     rec.run.finishedAt = at(DAY, m[1]);
     rec.observe('claim', { ok: true, data: { digest: BROKEN, ready: 'False', release: { status: 'False', reason: m[2], message: m[3] } } }, at(DAY, m[1]));
   }
-  rec.observe('writes', audit('gcp-b3/audit.txt', 'UpdateService'), rec.run.finishedAt);
+  // The audit log was read after the runs. Its newest entry is the earliest that
+  // can have been. The watch ends with the last look at the failed release.
+  const writes = audit('gcp-b3/audit.txt', 'UpdateService');
+  Object.assign(rec.run, { watchEnd: rec.run.finishedAt, finishedAt: writes.data.newestAt });
+  rec.observe('writes', writes, writes.data.newestAt);
   rec.save();
   return out;
 }

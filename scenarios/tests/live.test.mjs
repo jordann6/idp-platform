@@ -16,7 +16,9 @@ const args = {
 const merged = (r) => r.calls.filter((c) => /^gh pr merge/.test(c));
 const nothing = (r) => assert.deepEqual(r.changes, [], r.why);
 const CLOUDS = ['aws', 'azure', 'gcp'];
-const down = { down: [0.5, 1.6] };
+const down = { down: 3 };
+const OTHER = { env: { AWS_PROFILE: 'other' } };
+const has = (r, text) => assert.ok(JSON.stringify(r.report?.findings ?? []).includes(text), r.why);
 
 before(start);
 after(stop);
@@ -78,7 +80,20 @@ describe('live path', { concurrency: PARALLEL }, () => {
     assert.equal(merged(r).length, 2, r.why);
     assert.equal(r.run.requestedDigest, V2, 'the image, not the newer signature');
     assert.deepEqual(open(r), [], r.why);
+    has(r, 'no policy matches');
   });
+  for (const [name, config, check, want] of [
+    ['six keys with other names', { keys: 'a b c d e f ' }, 'connection Secret', 'fail'],
+    ['a composed resource without a report', { noReport: 'V2Service' }, 'PolicyReports', 'fail'],
+    ['a region map that says another region', { mapSays: 'us-west1' }, 'region', 'fail'],
+    ['a database in another region', { databaseIn: 'us-west1' }, 'region', 'fail'],
+  ]) {
+    test(`B1 with ${name} is no pass`, async () => {
+      const r = await run(args.B1('gcp'), config);
+      assert.equal(r.check(check), want, r.why);
+      assert.equal(r.report.result, 'fail');
+    });
+  }
   test('B2 changes digest and size, scales to zero and wakes', async () => {
     const r = await run(args.B2('azure'));
     assert.deepEqual(open(r), ['service page'], r.why);
@@ -102,6 +117,75 @@ describe('live path', { concurrency: PARALLEL }, () => {
       assert.equal(r.report?.result, 'inconclusive', r.why);
       assert.ok(!r.markdown.includes('someone.real'));
       assert.match(readFileSync(join(r.out, 'recordings', r.recording, 'obs.jsonl'), 'utf8'), /someone\.real/, 'the raw text is kept locally');
+    });
+  }
+  // The ECR half is in AWS whatever cloud is under test.
+  for (const cloud of ['azure', 'gcp']) {
+    test(`B10 on ${cloud} does not start with an AWS login to another account`, async () => {
+      const r = await run(args.B10(cloud), {}, OTHER);
+      assert.equal(r.code, 2, r.why);
+      assert.match(r.stderr, /the aws account/);
+      nothing(r);
+    });
+  }
+  test('finish does not start with an AWS login to another account', async () => {
+    const r = await run(args.B10('gcp'), { repos: ['team-data.orders-api'] });
+    const files = r.files.length;
+    await r.again(['finish', r.recording], {}, OTHER.env);
+    assert.equal(r.code, 2, r.stdout);
+    assert.match(r.stderr, /the aws account/);
+    assert.equal(r.files.length, files, 'no new report');
+  });
+  for (const [half, tool] of [['ECR Public', 'aws'], ['GitHub', 'gh']]) {
+    test(`B10 removes nothing when the repository is not seen in ${half}`, async () => {
+      const r = await run(args.B10('gcp'), { neverIn: tool });
+      nothing(r);
+      assert.match(r.stdout, new RegExp(`not found in ${half}`));
+      assert.equal(r.report.result, 'inconclusive');
+    });
+  }
+  test('B10 removes nothing when one of the four is not found by name', async () => {
+    const r = await run(args.B10('gcp'), { missing: 'secret' });
+    nothing(r);
+    assert.match(r.stdout, /was not found in the cloud, so nothing was removed/);
+    assert.equal(r.report.result, 'inconclusive');
+  });
+  test('B10 fails on a managed resource that stays', async () => {
+    const r = await run(args.B10('gcp'), { managedStuck: true }, { env: { PATIENCE: '0.03' } });
+    assert.equal(r.check('managed resources'), 'fail', r.why);
+    assert.deepEqual(r.report.cleanup.leftovers, ['instance/orders']);
+  });
+  test('B10 does not prune when Argo never reads OutOfSync', async () => {
+    const r = await run(args.B10('gcp'), { outOfSyncAfter: 1e6 });
+    assert.equal(merged(r).length, 2, r.why);
+    assert.ok(!r.calls.some((c) => c.includes('"prune":true')));
+    assert.match(r.stdout, /Argo never read OutOfSync/);
+    await r.again(['finish', r.recording]);
+    assert.equal(r.code, 2);
+    assert.match(r.stderr, /finish is for a B10 run that got through/);
+  });
+  test('B10 fails on an orphan of another service, and does not trust an orphan check that says nothing', async () => {
+    const other = await run(args.B10('gcp'), { repos: ['team-ops.old-api'] });
+    assert.equal(other.check('orphan check'), 'fail', other.why);
+    assert.deepEqual(other.report.cleanup.leftovers, ['team-ops.old-api']);
+    const silent = await run(args.B10('gcp'), { orphansSilent: true });
+    assert.equal(silent.check('orphan check'), 'not-observed', silent.why);
+  });
+  test('finish is not for another scenario', async () => {
+    const r = await run(args.B4('gcp'));
+    await r.again(['finish', r.recording]);
+    assert.equal(r.code, 2);
+    assert.match(r.stderr, /finish is for a B10 run/);
+  });
+  for (const [cloud, config, left] of [
+    ['gcp', { others: { service: ['idp-throwaway-b8-9f9f'] } }, 'idp-throwaway-b8-9f9f'],
+    ['azure', { others: { service: ['idp-throwaway-b8-9f9f-after'] } }, 'idp-throwaway-b8-9f9f-after'],
+    ['aws', { tasks: ['ecs-svc-1', 'idp-throwaway-b8-9f9f-before'] }, 'idp-throwaway-b8-9f9f-before'],
+  ]) {
+    test(`B10 on ${cloud} fails while the throwaway of a B8 run is still there`, async () => {
+      const r = await run(args.B10(cloud), config);
+      assert.equal(r.check('nothing else left'), 'fail', r.why);
+      assert.deepEqual(r.report.cleanup, { result: 'leftovers', leftovers: [left] });
     });
   }
   test('B10 removes nothing without evidence', async () => {
@@ -182,8 +266,82 @@ describe('live path', { concurrency: PARALLEL }, () => {
     assert.equal(merged(r).length, 1, r.why);
     assert.ok(r.run.mergedAt);
   });
+  // A Ctrl-C in a terminal goes to every process of the group. The stand-in
+  // lands the change a while after the call, whether or not its client lives.
+  test('a terminal Ctrl-C during gh pr merge still records the merge', async () => {
+    const r = await run(args.B8('gcp'), { slowMerge: 1200 }, { signal: [/^gh pr merge/, 'SIGINT', 'group'] });
+    assert.equal(merged(r).length, 1, r.why);
+    assert.ok(existsSync(join(r.dir, 'merge-client-ended')), 'the signal did not reach gh');
+    assert.ok(r.run.mergedAt, r.why);
+    assert.equal(r.run.merging, undefined);
+    assert.ok(!r.calls.some((c) => /run services delete/.test(c)), 'the proof of the rotation stays');
+    assert.equal(r.report.cleanup.result, 'leftovers');
+  });
+  test('a terminal Ctrl-C during the create removes what it made', async () => {
+    const r = await run(args.B8('gcp'), { slowCreate: 1200 }, { signal: [/^gcloud run deploy/, 'SIGINT', 'group'] });
+    assert.deepEqual(merged(r), [], r.why);
+    assert.equal(r.calls.filter((c) => /run services delete idp-throwaway-b8-/.test(c)).length, 1, r.why);
+    assert.doesNotMatch(r.stdout, /did not finish/, 'the create itself went through');
+    assert.equal(r.report.cleanup.result, 'clean');
+  });
+  test('a create that failed and shows up later is found and removed', async () => {
+    const r = await run(args.B8('gcp'), { createLate: true });
+    assert.deepEqual(merged(r), [], r.why);
+    assert.equal(r.calls.filter((c) => /run services delete idp-throwaway-b8-/.test(c)).length, 1, r.why);
+  });
+  test('failed reads right after a good merge are tried again', async () => {
+    const r = await run(args.B8('gcp'), { viewFails: 3 });
+    assert.equal(r.report?.result, 'pass', r.why);
+    const b10 = await run(args.B10('gcp'), { viewFails: 3 });
+    assert.equal(b10.report?.result, 'pass', b10.why);
+  });
+  test('a merge that cannot be read is unknown, and the throwaway stays', async () => {
+    const r = await run(args.B8('gcp'), { viewFails: 1e6 });
+    assert.equal(merged(r).length, 1, r.why);
+    assert.equal(r.report.result, 'inconclusive');
+    assert.match(r.report.checks[0].observed, /merge state unknown for PR 7/);
+    has(r, 'merge state unknown for PR 7');
+    assert.ok(!r.calls.some((c) => /run services delete/.test(c)));
+    assert.equal(r.report.cleanup.result, 'leftovers');
+    assert.match(r.stdout, /the throwaway stays/);
+  });
+  test('finish takes a B10 whose database merge was unknown, but only once it is merged and pruned', async () => {
+    const lost = { viewFails: 1e6 };
+    const r = await run(args.B10('gcp'), { slowMerge: 400 }, { change: [/^gh pr merge 8/, lost] });
+    assert.equal(r.run.merging?.pr, 8, r.why);
+    const count = () => r.calls.filter((c) => /pr merge|patch|annotate|delete/.test(c)).length;
+    const before = count();
+    await r.again(['finish', r.recording], lost);
+    assert.equal(r.code, 2);
+    assert.match(r.stderr, /PR 8 cannot be read/);
+    await r.again(['finish', r.recording], { viewFails: 0, headMoves: true });
+    assert.equal(r.code, 2);
+    assert.match(r.stderr, /another commit/);
+    await r.again(['finish', r.recording], { viewFails: 0 });
+    assert.equal(r.code, 2);
+    assert.match(r.stderr, /Argo has not pruned the claims[^]*"prune":true/);
+    assert.ok(r.run.databaseMergedAt);
+    await r.again(['judge', r.recording]);
+    assert.equal(r.report.result, 'inconclusive', 'no pass before the prune');
+    await r.again(['finish', r.recording], { viewFails: 0, prunedByHand: true });
+    assert.equal(r.report.result, 'pass', r.stdout + r.stderr);
+    assert.equal(count(), before, 'finish only reads');
+  });
+  test('finish on an unknown service merge says that the database is still to retire', async () => {
+    const r = await run(args.B10('gcp'), { viewFails: 1e6 });
+    assert.equal(r.run.merging?.pr, 7, r.why);
+    await r.again(['finish', r.recording], { viewFails: 0 });
+    assert.equal(r.report.result, 'inconclusive');
+    assert.match(JSON.stringify(r.report.checks), /database has to be retired by hand/);
+  });
+  test('a finish that was stopped can be run again', async () => {
+    const r = await run(args.B10('gcp'), { repos: ['team-data.orders-api'] });
+    await r.again(['finish', r.recording], { repos: [] }, {}, [/describe-repositories/, 'SIGINT', 'group']);
+    await r.again(['finish', r.recording], { repos: [] });
+    assert.equal(r.report?.result, 'pass', r.stdout + r.stderr);
+  });
   test('a run that is killed during a create has already written down what it may leave', async () => {
-    const r = await run(args.B8('gcp'), {}, { signal: [/run deploy/, 'SIGKILL'] });
+    const r = await run(args.B8('gcp'), { slowCreate: 1200 }, { signal: [/run deploy/, 'SIGKILL'] });
     assert.equal(r.run.throwaways.length, 1);
     assert.equal(r.run.throwaways[0].removed, false);
     assert.match(r.run.throwaways[0].name, /^idp-throwaway-b8-[0-9a-f]{4}$/);
@@ -240,6 +398,7 @@ describe('live path', { concurrency: PARALLEL }, () => {
   for (const [name, cloud, config, check, want] of [
     ...CLOUDS.map((c) => ['an audit log that lags is not a count', c, { auditLag: true }, 'released once', 'not-observed']),
     ['a second provider update fails', 'aws', { retry: true }, 'released once', 'fail'],
+    ...CLOUDS.map((c) => ['a second update that is indexed late fails', c, { retry: true, retryLate: true }, 'released once', 'fail']),
     ['a listener rule loop fails', 'aws', { ruleLoop: true }, 'released once', 'fail'],
     ['a log line of an earlier run is not the failure', 'gcp', { oldLog: true }, 'intended failure', 'not-observed'],
     ['a log line of another revision is not the failure', 'gcp', { otherRevision: true }, 'intended failure', 'not-observed'],
@@ -254,6 +413,12 @@ describe('live path', { concurrency: PARALLEL }, () => {
       assert.notEqual(r.report.scope.result, 'pass');
     });
   }
+  test('B3 on aws leaves a rule of another service alone', async () => {
+    const r = await run(args.B3('aws'), { ruleLoop: true, ruleOf: 'other/2b' });
+    assert.equal(r.check('released once'), 'pass', r.why);
+    const own = await run(args.B3('aws'), { ruleLoop: true, ruleOf: 'own/1a' });
+    assert.equal(own.check('released once'), 'fail', own.why);
+  });
   test('an ID in the status message fails, and the report does not repeat it', async () => {
     const secret = '7'.repeat(12);
     const r = await run(args.B3('gcp'), { message: `service projects/${secret}/x failed` });

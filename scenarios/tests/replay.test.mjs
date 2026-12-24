@@ -34,8 +34,13 @@ test('Azure B3 fails, because the claim read released on a revision that was nev
   assert.ok(r.findings.some((f) => /zero replicas/.test(f)));
 });
 
+// The real run said the project ID until PR 64 was merged. This is the same run
+// with the message PR 64 gives, in every reading.
+const FIXED = 'the release failed and is not retried. Deploy another digest to recover.';
+const cleanB3 = (edit = () => {}) => change(runs.gcpB3(dir()), (rec) => { for (const o of rec.obs) if (o.source === 'claim' && o.ok && o.data.release?.message) o.data.release.message = FIXED; edit(rec); });
+
 test('GCP B3 passes on claim and cloud with 437 polls, which is not a pass for the release', () => {
-  const r = report(runs.gcpB3(dir()));
+  const r = cleanB3();
   assert.deepEqual(open(r), PAGE);
   assert.equal(r.result, 'inconclusive');
   assert.deepEqual(r.scope, { name: 'cloud', result: 'pass', leftOut: PAGE });
@@ -45,7 +50,7 @@ test('GCP B3 passes on claim and cloud with 437 polls, which is not a pass for t
 });
 
 test('the cloud scope never hides a failed page or pipeline', () => {
-  const r = change(runs.gcpB3(dir()), (rec) => {
+  const r = cleanB3((rec) => {
     rec.observe('service-page', { ok: true, data: { matches: false, summary: 'the page says Released' } }, '2026-12-24T01:23:40Z');
     rec.observe('pipeline', { ok: true, data: { reportedSuccess: true, summary: 'reported success' } }, '2026-12-24T01:23:40Z');
   });
@@ -57,6 +62,17 @@ test('GCP B3 before PR 64 fails on the project ID in the message', () => {
   const r = report(runs.gcpB3(dir(), { fix: false }));
   assert.equal(r.result, 'fail');
   assert.equal(check(r, 'failure reason sanitized').result, 'fail');
+});
+
+test('an ID in any status message fails B3, also before the failure or when it is gone at the end', () => {
+  const reason = (edit) => check(cleanB3(edit), 'failure reason sanitized').result;
+  const claims = (rec, why) => rec.obs.filter((o) => o.source === 'claim' && o.ok && o.data.release?.reason === why);
+  const id = `projects/${'9'.repeat(12)}/x`;
+  assert.equal(reason(() => {}), 'pass');
+  assert.equal(reason((rec) => { claims(rec, 'RollingOut')[0].data.release.message = id; }), 'fail');
+  assert.equal(reason((rec) => { claims(rec, 'RolloutFailed')[0].data.release.message = id; }), 'fail');
+  assert.equal(reason((rec) => { claims(rec, 'RolloutFailed').at(-1).data.release.message = ''; }), 'fail', 'no reason at all');
+  assert.equal(check(report(runs.gcpB3(dir())), 'failure reason sanitized').result, 'fail', 'the real run, although it ends clean');
 });
 
 test('B3 counts only 23502 lines of this run and this revision', () => {
@@ -71,7 +87,24 @@ test('B3 released once needs a full watch, a caught up audit log and one update'
   const once = (edit) => check(change(runs.gcpB3(dir()), edit), 'released once').result;
   const writes = (rec) => last(rec, 'writes').data;
   assert.equal(once(() => {}), 'pass');
-  assert.equal(once((rec) => { writes(rec).newestAt = rec.run.finishedAt; }), 'not-observed');
+  assert.equal(once((rec) => { writes(rec).newestAt = rec.run.watchEnd; }), 'not-observed');
+  // A newer event alone is not enough. The read has to come after the lag of
+  // that cloud's log.
+  const read = (cloud, minutes) => once((rec) => { rec.run.cloud = cloud; last(rec, 'writes').at = new Date(Date.parse(rec.run.watchEnd) + minutes * 60e3).toISOString(); });
+  assert.equal(read('gcp', 14), 'not-observed');
+  assert.equal(read('gcp', 15), 'pass');
+  assert.equal(read('azure', 19), 'not-observed');
+  assert.equal(read('azure', 20), 'pass');
+  const aws = (minutes) => once((rec) => {
+    rec.run.cloud = 'aws';
+    // ECS shows the old revision again once it rolled back.
+    const tried = rec.obs.filter((o) => o.source === 'cloud' && o.ok && o.data.latest !== rec.run.revisionBefore && o.data.digest);
+    rec.obs.push({ ...tried[0], at: '2026-12-24T01:08:00Z', data: { ...tried[0].data, latest: rec.run.revisionBefore, ready: rec.run.revisionBefore } });
+    rec.obs.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+    last(rec, 'writes').at = new Date(Date.parse(rec.run.watchEnd) + minutes * 60e3).toISOString();
+  });
+  assert.equal(aws(14), 'not-observed');
+  assert.equal(aws(15), 'pass');
   assert.equal(once((rec) => { writes(rec).complete = false; }), 'not-observed');
   assert.equal(once((rec) => { rec.run.watchEnd = '2026-12-24T01:15:00Z'; }), 'not-observed');
   assert.equal(once((rec) => { writes(rec).events = []; }), 'not-observed');
@@ -219,7 +252,7 @@ test('Azure needs the readiness checker fresh and in agreement', () => {
 });
 
 test('a replayed report is masked, valid and never overwritten, and can be judged again', () => {
-  const r = report(runs.gcpB3(dir()));
+  const r = cleanB3();
   const out = dir();
   const path = write(r, out);
   assert.match(path, /cloud-part-only/);

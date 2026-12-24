@@ -34,8 +34,19 @@ export function sizeOf(cloud, size) {
   return `${pick('cpu')} cpu ${pick('mem')} memory`;
 }
 
+// What a B8 run starts beside the service. Its names all begin with this.
+export const THROWAWAY = 'idp-throwaway-b8-';
+
+// A ModifyRule event names the target groups the rule sends to. It belongs to
+// another service only if it names some and none is this service's. An event
+// that names none, or an unknown group of our own, counts.
+export function ruleIsMine(text, group) {
+  const named = text.match(/targetgroup\/[\w-]+\/[0-9a-f]+/g) ?? [];
+  const mine = group?.match(/targetgroup\/[\w-]+\/[0-9a-f]+/)?.[0];
+  return !mine || !named.length || named.includes(mine);
+}
+
 const aws = {
-  region: 'us-east-1',
   a: (args, map, o) => readJson('aws', [...args, '--region', 'us-east-1', '--output', 'json'], map, { env: awsEnv(), ...o }),
   do: (ctx, flag, args, o) => act(ctx, flag, 'aws', [...args, '--region', 'us-east-1', '--output', 'json'], { env: awsEnv(), ...o }),
   cluster: 'idp-platform-us-east',
@@ -66,8 +77,8 @@ const aws = {
     const td = s.ok ? await this.taskDefinition(s.data.taskDefinition) : s;
     return td.ok ? { ok: true, data: `${td.data.cpu} cpu ${td.data.memory} memory` } : td;
   },
-  // CloudTrail can lag 15 minutes. newestAt is the newest event of any kind, so
-  // the caller can tell whether the log has caught up.
+  // newestAt is the newest event of any kind. Events do not arrive in order, so
+  // the judge also wants the read to be later than the log's known lag.
   async audit(t, since) {
     const events = (name, kind) => this.a(['cloudtrail', 'lookup-events', '--lookup-attributes', `AttributeKey=EventName,AttributeValue=${name}`, '--start-time', since],
       (d) => d.Events.map((e) => ({ at: new Date(e.EventTime).toISOString(), kind, text: e.CloudTrailEvent })), { timeout: 60 });
@@ -75,8 +86,9 @@ const aws = {
     const updates = await events('UpdateService', 'update');
     const rules = await events('ModifyRule', 'rule');
     const bad = [newest, updates, rules].find((r) => !r.ok);
-    // A rule event names no service, so each ModifyRule in the account counts.
-    const mine = bad ? [] : [...updates.data.filter((e) => e.text.includes(t.service)), ...rules.data];
+    const own = await this.service(t);
+    const group = own.data?.loadBalancers?.[0]?.targetGroupArn;
+    const mine = bad ? [] : [...updates.data.filter((e) => new RegExp(`${t.service}(?![\\w-])`).test(e.text)), ...rules.data.filter((e) => ruleIsMine(e.text, group))];
     return bad ?? { ok: true, data: { complete: true, newestAt: newest.data, events: mine.map(({ at, kind }) => ({ at, kind })) } };
   },
   // A log stream names the task, and the task names its revision.
@@ -107,7 +119,11 @@ const aws = {
     if (!td.ok) return td;
     return { ok: true, data: { perApp: /:role\/idp-apps\//.test(td.data.executionRoleArn), extraRights: Boolean(td.data.taskRoleArn) } };
   },
-  regionOf(t) { return this.a(['rds', 'describe-db-instances', '--db-instance-identifier', `idp-${t.team}-${t.database}`], (d) => d.DBInstances[0].DBInstanceArn.split(':')[3]); },
+  async regionsOf(t) {
+    const s = await this.service(t);
+    const db = await this.a(['rds', 'describe-db-instances', '--db-instance-identifier', `idp-${t.team}-${t.database}`], (d) => d.DBInstances[0].DBInstanceArn.split(':')[3]);
+    return join4({ service: s.ok ? { ok: true, data: s.data.serviceArn.split(':')[3] } : s, database: db });
+  },
   async named(t) {
     const s = await this.service(t);
     const td = s.ok ? await this.taskDefinition(s.data.taskDefinition) : s;
@@ -120,7 +136,24 @@ const aws = {
       database: await this.a(['rds', 'describe-db-instances'], (d) => d.DBInstances.map((i) => i.DBInstanceIdentifier), GONE),
       secret: await this.a(['secretsmanager', 'list-secrets', '--include-planned-deletion'], (d) => d.SecretList.map((x) => x.Name), GONE),
       identity: await this.a(['iam', 'list-roles', '--path-prefix', '/idp-apps/'], (d) => d.Roles.map((r) => r.RoleName), GONE),
+      orphans: await this.throwawayTasks(),
     });
+  },
+  // Tasks that run or are about to, started by a B8 run. ECS lists tasks by ARN
+  // only, and filters on an exact starter, so each one is described.
+  async throwawayTasks() {
+    const all = await this.a(['ecs', 'list-tasks', '--cluster', this.cluster], (d) => d.taskArns, GONE);
+    if (!all.ok) return all;
+    const found = [];
+    for (let i = 0; i < all.data.length; i += 100) {
+      const r = await this.a(['ecs', 'describe-tasks', '--cluster', this.cluster, '--tasks', ...all.data.slice(i, i + 100)], (d) => {
+        if (d.failures?.length) throw new Error('a task went away while it was read');
+        return d.tasks.map((x) => x.startedBy ?? '').filter((x) => x.startsWith(THROWAWAY));
+      }, GONE);
+      if (!r.ok) return r;
+      found.push(...r.data);
+    }
+    return { ok: true, data: found };
   },
   // A one-off task that runs the app's own migrate command, pinned to one
   // secret version. It logs in, prints "schema is current" and exits.
@@ -163,19 +196,15 @@ const aws = {
       const log = await aws.a(['logs', 'get-log-events', '--log-group-name', group, '--log-stream-name', `${family}/app/${short(task)}`, '--start-from-head'], (d) => d.events.map((e) => ({ at: new Date(e.timestamp).toISOString(), text: e.message })));
       return loginResult(log, phase, stopped);
     },
-    async remove(ctx, t) {
-      if (t.kind === 'ECS task') {
-        const found = t.arn ? { ok: true, data: [t.arn] } : await aws.a(['ecs', 'list-tasks', '--cluster', aws.cluster, '--started-by', t.name], (d) => d.taskArns, GONE);
-        if (!found.ok) throw new Stop('the throwaway task cannot be listed', found.error);
-        for (const arn of found.data) await aws.do(ctx, 'delete', ['ecs', 'stop-task', '--cluster', aws.cluster, '--task', arn], { removesOwnThrowaway: true });
-        return;
-      }
-      const found = t.arn ? { ok: true, data: [t.arn] } : await aws.a(['ecs', 'list-task-definitions', '--family-prefix', t.name], (d) => d.taskDefinitionArns.filter((x) => x.split('/').at(-1).split(':')[0] === t.name), GONE);
-      if (!found.ok) throw new Stop('the throwaway task definition cannot be listed', found.error);
-      for (const arn of found.data) {
-        await aws.do(ctx, 'delete', ['ecs', 'deregister-task-definition', '--task-definition', arn], { removesOwnThrowaway: true });
-        await aws.do(ctx, 'delete', ['ecs', 'delete-task-definitions', '--task-definitions', arn], { removesOwnThrowaway: true });
-      }
+    async find(t) {
+      if (t.arn) return { ok: true, data: [t.arn] };
+      return t.kind === 'ECS task' ? aws.a(['ecs', 'list-tasks', '--cluster', aws.cluster, '--started-by', t.name], (d) => d.taskArns, GONE)
+        : aws.a(['ecs', 'list-task-definitions', '--family-prefix', t.name], (d) => d.taskDefinitionArns.filter((x) => x.split('/').at(-1).split(':')[0] === t.name), GONE);
+    },
+    async drop(ctx, t, arn) {
+      if (t.kind === 'ECS task') { await aws.do(ctx, 'delete', ['ecs', 'stop-task', '--cluster', aws.cluster, '--task', arn], { removesOwnThrowaway: true }); return; }
+      await aws.do(ctx, 'delete', ['ecs', 'deregister-task-definition', '--task-definition', arn], { removesOwnThrowaway: true });
+      await aws.do(ctx, 'delete', ['ecs', 'delete-task-definitions', '--task-definitions', arn], { removesOwnThrowaway: true });
     },
   },
 };
@@ -208,7 +237,6 @@ export const azureWrites = (events, service) => events.filter((e) => /^microsoft
 const APPS = 'rg-idp-platform-us-east-apps';
 const DATA = 'rg-idp-platform-us-east-data';
 const azure = {
-  region: 'eastus2',
   a: (args, map, o) => readJson('az', [...args, '-o', 'json'], map, o),
   async ids() {
     const [sub, tenant] = [await terraform('azure', 'subscription_id'), await terraform('azure', 'tenant_id')];
@@ -277,7 +305,12 @@ const azure = {
     if (!mine) return { ok: true, data: { perApp: false, extraRights: false } };
     return this.a(['role', 'assignment', 'list', '--assignee', mine[1].principalId, '--all'], (d) => ({ perApp: true, extraRights: d.length !== 1 || !/\/secrets\//.test(d[0].scope) }));
   },
-  async regionOf(t) { const r = await this.show(t); return r.ok ? { ok: true, data: r.data.location.toLowerCase().replaceAll(' ', '') } : r; },
+  async regionsOf(t) {
+    const plain = (x) => x.toLowerCase().replaceAll(' ', '');
+    const app = await this.show(t);
+    const db = await this.a(['postgres', 'flexible-server', 'list', '-g', DATA], (d) => plain(d.find((x) => x.name.startsWith(`idp-${t.team}-${t.database}-`)).location));
+    return join4({ service: app.ok ? { ok: true, data: plain(app.data.location) } : app, database: db });
+  },
   async named(t) {
     const db = await this.a(['postgres', 'flexible-server', 'list', '-g', DATA], (d) => {
       const [x, ...more] = d.map((i) => i.name).filter((n) => n.startsWith(`idp-${t.team}-${t.database}-`));
@@ -323,12 +356,13 @@ const azure = {
         },
       };
       const name = `${ctx.throwaway}-${phase}`;
-      ctx.plan('container app', name);
+      const plan = ctx.plan('container app', name);
       // The spec names the subscription, so it does not stay behind.
       const dir = mkdtempSync(join(tmpdir(), 'scenario-'));
       try {
         writeFileSync(join(dir, 'throwaway.yaml'), JSON.stringify(spec), { mode: 0o600 });
         await act(ctx, 'apply', 'az', ['containerapp', 'create', '-n', name, '-g', APPS, '--yaml', join(dir, 'throwaway.yaml'), '-o', 'none'], { timeout: 300 });
+        plan.set({ made: true });
       } finally { rmSync(dir, { recursive: true, force: true }); }
       let result = { ok: false, error: 'no log yet' };
       for (let i = 0; i < 20 && !result.ok; i += 1) {
@@ -338,17 +372,14 @@ const azure = {
       }
       return result;
     },
-    // Never made, or already gone, is fine. A list that fails is not.
-    async remove(ctx, t) {
-      const r = await azure.a(['containerapp', 'list', '-g', APPS], (d) => d.map((x) => x.name), GONE);
-      if (!r.ok) throw new Stop('the container apps cannot be listed', r.error);
-      if (r.data.includes(t.name)) await act(ctx, 'delete', 'az', ['containerapp', 'delete', '-n', t.name, '-g', APPS, '-y', '-o', 'none'], { timeout: 300, removesOwnThrowaway: true });
+    async find(t) {
+      return azure.a(['containerapp', 'list', '-g', APPS], (d) => d.map((x) => x.name).filter((n) => n === t.name), GONE);
     },
+    drop: (ctx, t, name) => act(ctx, 'delete', 'az', ['containerapp', 'delete', '-n', name, '-g', APPS, '-y', '-o', 'none'], { timeout: 300, removesOwnThrowaway: true }),
   },
 };
 
 const gcp = {
-  region: 'us-east1',
   async project() { const r = await terraform('gcp', 'project_id'); return r.ok && /^[a-z][a-z0-9-]{4,28}[a-z0-9]$/.test(r.data) ? r.data : undefined; },
   async g(args, map, o) {
     const p = await this.project();
@@ -424,7 +455,11 @@ const gcp = {
       perApp: /^idp-app-/.test(account), extraRights: d.bindings.some((b) => b.members.includes(`serviceAccount:${account}`)),
     }));
   },
-  async regionOf(t) { const r = await this.show(t.service); return r.ok ? { ok: true, data: r.data.metadata.labels['cloud.googleapis.com/location'] } : r; },
+  async regionsOf(t) {
+    const r = await this.show(t.service);
+    const db = await this.g(['sql', 'instances', 'list'], (d) => d.find((i) => i.name === `idp-${t.team}-${t.database}`).region);
+    return join4({ service: r.ok ? { ok: true, data: r.data.metadata.labels['cloud.googleapis.com/location'] } : r, database: db });
+  },
   async named(t) {
     const r = await this.show(t.service);
     if (!r.ok) return r;
@@ -454,10 +489,11 @@ const gcp = {
         if (!r.ok) return r;
         const s = r.data.spec.template.spec;
         const env = s.containers[0].env.filter((e) => e.value !== undefined).map((e) => `${e.name}=${e.value}`).join(',');
-        ctx.plan('Cloud Run service', ctx.throwaway);
+        const plan = ctx.plan('Cloud Run service', ctx.throwaway);
         await gcp.do(ctx, 'apply', ['run', 'deploy', ctx.throwaway, '--region', 'us-east1', '--image', s.containers[0].image, '--service-account', s.serviceAccountName, '--no-allow-unauthenticated', '--port', '8080',
           '--min-instances', '1', '--max-instances', '1', '--no-cpu-throttling', '--network', 'idp-platform-us-east', '--subnet', 'idp-platform-us-east', '--vpc-egress', 'private-ranges-only',
           '--set-env-vars', env, '--set-secrets', `DB_PASSWORD=idp-${ctx.target.team}-${ctx.target.database}:${version}`]);
+        plan.set({ made: true });
       }
       const svc = await gcp.show(ctx.throwaway);
       const token = await read('gcloud', ['auth', 'print-identity-token']);
@@ -477,11 +513,10 @@ const gcp = {
       }
       return result;
     },
-    async remove(ctx, t) {
-      const r = await gcp.g(['run', 'services', 'list'], (d) => d.map((x) => x.metadata.name), GONE);
-      if (!r.ok) throw new Stop('the Cloud Run services cannot be listed', r.error);
-      if (r.data.includes(t.name)) await gcp.do(ctx, 'delete', ['run', 'services', 'delete', t.name, '--region', 'us-east1'], { removesOwnThrowaway: true });
+    async find(t) {
+      return gcp.g(['run', 'services', 'list'], (d) => d.map((x) => x.metadata.name).filter((n) => n === t.name), GONE);
     },
+    drop: (ctx, t, name) => gcp.do(ctx, 'delete', ['run', 'services', 'delete', name, '--region', 'us-east1'], { removesOwnThrowaway: true }),
   },
 };
 
@@ -501,8 +536,10 @@ export async function before(t) {
 export async function after(t, names) {
   const lists = await CLOUDS[t.cloud].lists();
   if (!lists.ok) return lists;
+  // orphans are left behind whatever their name. A B8 throwaway is too, of any
+  // run, because it can hold an old password and costs money.
   const { orphans = [], ...kinds } = lists.data;
-  const mine = (n) => [`idp-${t.team}-`, `id-idp-${t.team}-`, `idp/${t.team}/`].some((p) => n.startsWith(p));
+  const mine = (n) => [`idp-${t.team}-`, `id-idp-${t.team}-`, `idp/${t.team}/`, THROWAWAY].some((p) => n.startsWith(p));
   const known = Object.values(names);
   return { ok: true, data: {
     present: Object.keys(names).filter((k) => kinds[k].includes(names[k])),

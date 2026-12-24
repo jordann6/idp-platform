@@ -1,11 +1,11 @@
 // The control plane. Its answers are what the scenarios test, so nothing here
 // decides that a release is ready.
 import { createHash } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { act, awsEnv, read, readJson } from './exec.mjs';
-import { withMain } from './github.mjs';
+import { mainFile, ROOT, withMain, yaml } from './github.mjs';
 
 const K = () => ['--kubeconfig', process.env.IDP_KUBECONFIG ?? join(homedir(), '.kube', 'idp-k3s.yaml'), '--context', 'idp-k3s', '--request-timeout=10s'];
 export const kube = (args, map) => readJson('kubectl', [...K(), ...args, '-o', 'json'], map);
@@ -77,16 +77,59 @@ export const vaultVersion = (t) => kube(['-n', t.team, 'get', 'secrets.keyvault.
   return mine[0].status.atProvider.version;
 });
 
-export const policy = (t) => kube(['-n', t.team, 'get', 'policyreports'], (d) => ({
-  reports: d.items.length, failed: d.items.reduce((n, i) => n + (i.summary?.fail ?? 0) + (i.summary?.error ?? 0), 0),
-}));
+// The kinds a policy with a background scan matches, as group/plural. Only
+// those can ever have a PolicyReport.
+export function reportedKinds() {
+  const dir = join(ROOT, 'policies');
+  const rules = readdirSync(dir).filter((f) => f.endsWith('.yaml')).map((f) => yaml().parse(readFileSync(join(dir, f), 'utf8')))
+    .filter((d) => d.spec.evaluation?.background?.enabled === true).flatMap((d) => d.spec.matchConstraints?.resourceRules ?? []);
+  return new Set(rules.flatMap((r) => r.apiGroups.flatMap((g) => r.resources.map((x) => `${g}/${x}`))));
+}
+const group = (r) => (r.apiVersion.includes('/') ? r.apiVersion.split('/')[0] : '');
+const plural = (kind) => kind.toLowerCase().replace(/([^aeiou])y$/, '$1ie').replace(/(s|x|ch|sh)$/, '$1e').concat('s');
+const id = (r) => `${group(r)}/${r.kind}/${r.name}`;
+
+// Each composed resource is held against its own report. A kind that no policy
+// matches never gets one, so those kinds are named instead.
+export async function policy(t) {
+  const reports = await kube(['-n', t.team, 'get', 'policyreports'], (d) => d.items.map((i) => ({ scope: i.scope && id(i.scope), pass: i.summary?.pass ?? 0, failed: (i.summary?.fail ?? 0) + (i.summary?.error ?? 0) })));
+  const refs = (kind, name) => kube(['-n', t.team, 'get', kind, name], (d) => {
+    const all = d.spec.crossplane?.resourceRefs;
+    if (!all?.length) throw new Error(`${kind} ${name} lists no composed resource`);
+    return all;
+  });
+  const [web, db] = [await refs('webservice', t.app), await refs('database', t.database)];
+  const failed = [reports, web, db].find((r) => !r.ok);
+  if (failed) return { ok: false, error: failed.error };
+  const kinds = reportedKinds();
+  const [covered, bare] = [[], []];
+  for (const r of [...web.data, ...db.data]) (kinds.has(`${group(r)}/${plural(r.kind)}`) ? covered : bare).push(r);
+  return { ok: true, data: {
+    reports: reports.data.length, failed: reports.data.reduce((n, r) => n + r.failed, 0), covered: covered.length,
+    missing: covered.filter((r) => !reports.data.some((x) => x.scope === id(r) && x.pass + x.failed > 0)).map((r) => `${r.kind} ${r.name}`),
+    noPolicy: [...new Set(bare.map((r) => r.kind))].sort(),
+  } };
+}
+
+// The cloud region the platform's own map on main gives for the region the
+// claim asks for.
+export async function mappedRegion(t) {
+  const asked = await kube(['-n', t.team, 'get', 'webservice', t.app], (d) => d.spec.region);
+  if (!asked.ok) return asked;
+  const text = await mainFile('crossplane/environment/platform-regions.yaml').catch(() => null);
+  if (text === null) return { ok: false, error: 'the region map on main cannot be read' };
+  const map = yaml().parseAllDocuments(text).map((d) => d.toJS());
+  const region = map.find((d) => d?.metadata?.labels?.['platform.jordandesigns.io/region'] === asked.data)?.data?.[t.cloud]?.region;
+  return region ? { ok: true, data: region } : { ok: false, error: 'the region map does not name the region of the claim' };
+}
 
 export const syncPolicy = (t) => kube(['-n', 'argocd', 'get', 'application', t.team], (d) => ({ policy: JSON.stringify(d.spec.syncPolicy), status: d.status?.sync?.status }));
 
 export const refresh = (ctx) => act(ctx, 'merge', 'kubectl', [...K(), '-n', 'argocd', 'annotate', 'application', ctx.target.team, 'argocd.argoproj.io/refresh=hard', '--overwrite']);
 // One sync. The application's own sync policy is not touched.
-export const pruneOnce = (ctx) => act(ctx, 'delete', 'kubectl', [...K(), '-n', 'argocd', 'patch', 'application', ctx.target.team, '--type', 'merge', '-p',
-  '{"operation":{"initiatedBy":{"username":"scenario-runner"},"sync":{"prune":true}}}']);
+const pruneArgs = (t) => ['-n', 'argocd', 'patch', 'application', t.team, '--type', 'merge', '-p', '{"operation":{"initiatedBy":{"username":"scenario-runner"},"sync":{"prune":true}}}'];
+export const pruneOnce = (ctx) => act(ctx, 'delete', 'kubectl', [...K(), ...pruneArgs(ctx.target)]);
+export const pruneByHand = (t) => `kubectl ${pruneArgs(t).map((a) => (a.startsWith('{') ? `'${a}'` : a)).join(' ')}`;
 
 const ORG = 'idp-platform-apps';
 const ecr = (args, map, o) => readJson('aws', ['ecr-public', ...args, '--region', 'us-east-1', '--output', 'json'], map, { env: awsEnv(), ...o });
@@ -109,6 +152,17 @@ export async function repository(t, digest) {
   return ci.ok ? { ok: true, data: { exists: true, pushProtection: repo.data, published: image.data && ci.data } } : ci;
 }
 
+// Which of the two halves outside the catalog are there. An empty answer means
+// something only when the right account is asked, so the runner checks the AWS
+// account first, and notes that both halves were seen before the removal.
+export async function halves(t) {
+  const name = `${t.team}.${t.app}`;
+  const github = await readJson('gh', ['repo', 'list', ORG, '--limit', '1000', '--json', 'name'], (d) => d.some((x) => x.name === name), { strict: true });
+  const images = await ecr(['describe-repositories'], (d) => d.repositories.some((x) => x.repositoryName === `${ORG}/${name}`), { strict: true });
+  if (!github.ok || !images.ok) return github.ok ? images : github;
+  return { ok: true, data: [github.data && 'GitHub', images.data && 'ECR Public'].filter(Boolean) };
+}
+
 // Read from a fresh checkout of main that holds the last merge. An old
 // checkout still has the catalog entry, and then nothing looks orphaned.
 export const orphans = (t, commit) => withMain(commit, async (dir) => {
@@ -120,11 +174,10 @@ export const orphans = (t, commit) => withMain(commit, async (dir) => {
   if (!lines.length && !(r.ok && /every service has all three halves/.test(r.out))) return { ok: false, error: r.error ?? 'the orphan check said nothing' };
   // The script accepts a service that has all three halves. A retired one has
   // to be in none of them.
-  const github = await readJson('gh', ['repo', 'list', ORG, '--limit', '1000', '--json', 'name'], (d) => d.some((x) => x.name === name), { strict: true });
-  const images = await ecr(['describe-repositories'], (d) => d.repositories.some((x) => x.repositoryName === `${ORG}/${name}`), { strict: true });
-  if (!github.ok || !images.ok) return github.ok ? images : github;
-  const halves = [github.data && 'GitHub', images.data && 'ECR Public', (existsSync(join(dir, entityPath(t))) || existsSync(join(dir, claimPath(t)))) && 'catalog'].filter(Boolean);
-  return { ok: true, data: { halves, others: lines.map((l) => l.split(':')[0]).filter((n) => n !== name) } };
+  const outside = await halves(t);
+  if (!outside.ok) return outside;
+  const left = [...outside.data, ...(existsSync(join(dir, entityPath(t))) || existsSync(join(dir, claimPath(t))) ? ['catalog'] : [])];
+  return { ok: true, data: { halves: left, others: lines.map((l) => l.split(':')[0]).filter((n) => n !== name) } };
 });
 
 export async function target(cloud) {
