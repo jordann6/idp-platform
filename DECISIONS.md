@@ -228,7 +228,9 @@ GCP live session, 2026-12-24. team-data is the GCP team, on main after #46 (rele
 
 Final teardown, 2026-12-24. The paused AWS provider configs were restored and every provider was healthy at 02:03:55Z, because the stop guard has to list every managed kind. No managed resource was left. make cp-stop saved an etcd snapshot and stopped the instance, and the destroy of bootstrap/aws/egress removed its 7 resources. A check of all three clouds then found no NAT gateway, database, load balancer, interface endpoint, running service or application secret from the session. What stays is the stopped control plane with its volume, and the standing networks, vault and identities.
 
-Still open. The three team repositories (team-demo, team-ops and team-data orders-api) are not deleted, so ecr-public-clean and the zero result of the orphan check are not shown for this session. B3 on Azure is failed and stops release 1 until the readiness checker exists and the scenario is rerun (docs/acceptance.md).
+Repositories. The three team repositories (team-demo, team-ops and team-data orders-api) were deleted after the teardown and ecr-public-clean ran for each. The orphan check then reported github 0, ecr-public 0 and catalog 0, which completes B10 on all three clouds.
+
+Still open. B3 on Azure is failed and stops release 1 until the readiness checker exists and the scenario is rerun (docs/acceptance.md).
 
 Consequences. Phase 3's offline work starts with the network and endpoint gaps above and the XRD fields (databaseRef, deletionPolicy, credentialGeneration), then builds decisions 1 to 3 as taken. The table rows become offline render cases where they can (no valueWo, recoveryWindowInDays 0, SecretVersion deletionPolicy DELETE, triggers present, vpcAccess present), so a regression fails CI before any session.
 
