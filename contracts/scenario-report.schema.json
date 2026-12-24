@@ -1,0 +1,247 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Scenario runner report, one scenario on one cloud",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "apiVersion",
+    "kind",
+    "runId",
+    "commit",
+    "environment",
+    "cloud",
+    "scenario",
+    "startedAt",
+    "finishedAt",
+    "result",
+    "checks",
+    "timings",
+    "cleanup",
+    "sanitized"
+  ],
+  "properties": {
+    "apiVersion": {
+      "const": "scenario.platform.jordandesigns.io/v1"
+    },
+    "kind": {
+      "const": "ScenarioReport"
+    },
+    "runId": {
+      "type": "string"
+    },
+    "commit": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{40}$"
+    },
+    "environment": {
+      "type": "string"
+    },
+    "cloud": {
+      "enum": [
+        "aws",
+        "azure",
+        "gcp",
+        "platform"
+      ]
+    },
+    "scenario": {
+      "type": "string",
+      "pattern": "^[OPBR][0-9]+$"
+    },
+    "startedAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "finishedAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "result": {
+      "enum": [
+        "pass",
+        "fail",
+        "inconclusive"
+      ]
+    },
+    "checks": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "expected",
+          "observed",
+          "result",
+          "evidence"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "expected": {
+            "type": "string"
+          },
+          "observed": {
+            "type": "string"
+          },
+          "result": {
+            "enum": [
+              "pass",
+              "fail",
+              "not-observed"
+            ]
+          },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "timings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "startEvent",
+          "endEvent",
+          "seconds"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "startEvent": {
+            "type": "string"
+          },
+          "endEvent": {
+            "type": "string"
+          },
+          "seconds": {
+            "type": "number",
+            "minimum": 0
+          }
+        }
+      }
+    },
+    "availability": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "polls",
+        "failed",
+        "longestGapSeconds",
+        "firstFailure",
+        "lastFailure"
+      ],
+      "properties": {
+        "polls": {
+          "type": "integer"
+        },
+        "failed": {
+          "type": "integer"
+        },
+        "longestGapSeconds": {
+          "type": "number"
+        },
+        "firstFailure": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "lastFailure": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "cleanup": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "result",
+        "leftovers"
+      ],
+      "properties": {
+        "result": {
+          "enum": [
+            "clean",
+            "leftovers",
+            "not-run"
+          ]
+        },
+        "leftovers": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "sanitized": {
+      "const": true
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "checks": {
+            "contains": {
+              "properties": {
+                "result": {
+                  "const": "fail"
+                }
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "result": {
+            "const": "fail"
+          }
+        }
+      },
+      "else": {
+        "if": {
+          "properties": {
+            "checks": {
+              "contains": {
+                "properties": {
+                  "result": {
+                    "const": "not-observed"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "then": {
+          "properties": {
+            "result": {
+              "const": "inconclusive"
+            }
+          }
+        },
+        "else": {
+          "properties": {
+            "result": {
+              "const": "pass"
+            }
+          }
+        }
+      }
+    }
+  ]
+}

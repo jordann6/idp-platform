@@ -1,0 +1,43 @@
+{
+  "apiVersion": "validate.platform.jordandesigns.io/v1",
+  "kind": "ClaimValidation",
+  "result": "refused",
+  "files": [
+    "claims/team-data/orders-api.webservice.yaml"
+  ],
+  "checks": [
+    {
+      "name": "parse",
+      "status": "pass"
+    },
+    {
+      "name": "schema",
+      "status": "pass"
+    },
+    {
+      "name": "context",
+      "status": "pass"
+    },
+    {
+      "name": "pairing",
+      "status": "pass"
+    },
+    {
+      "name": "policy",
+      "status": "fail"
+    },
+    {
+      "name": "image-signature",
+      "status": "skipped"
+    }
+  ],
+  "findings": [
+    {
+      "file": "claims/team-data/orders-api.webservice.yaml",
+      "check": "policy",
+      "rule": "restrict-team-clouds",
+      "field": "spec.crossplane.compositionSelector",
+      "message": "team-data may only use gcp"
+    }
+  ]
+}
