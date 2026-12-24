@@ -19,4 +19,8 @@ results:
   resources:
   - bad-rb-other-ns
   - bad-rb-admin
+  - bad-rb-other-ns-as-user
+  - bad-rb-other-ns-as-group
+  - bad-rb-everyone
+  - bad-rb-mixed
   result: fail
