@@ -24,7 +24,7 @@
 #      CI's keyless attestations are always logged to Rekor, so the pass
 #      path is step 1's reference image instead.
 #
-# Needs kyverno, crane, docker, and network for step 1 and 2 (public.ecr.aws,
+# Needs kyverno, crane, docker, jq, and network for step 1 and 2 (public.ecr.aws,
 # Rekor, the Sigstore TUF root). Uses COSIGN if set, else downloads cosign
 # v2.6.6 and checks its published SHA-256.
 set -euo pipefail
@@ -70,28 +70,43 @@ cosign_bin() {
 }
 
 # expect <policy> <claims> <name=pass|fail:message-fragment>...
+# Judges each claim by its own result in the policy report. An error means the
+# policy never reached a verdict (a registry, Rekor, or the Sigstore TUF root
+# did not answer), so it reads "could not verify" with the reason, never
+# admitted or refused, and still fails the check. Only errors are tried again,
+# so a retry cannot change a verdict.
 expect() {
-  local policy=$1 claims=$2 out
+  local policy=$1 claims=$2 report=$work/report.json attempt want
   shift 2
-  out=$(kyverno apply "$policy" --resource "$claims" --crd-paths "$tests/crd.yaml" 2>&1 || true)
+  for attempt in 1 2 3; do
+    kyverno apply "$policy" --resource "$claims" --crd-paths "$tests/crd.yaml" \
+      --policy-report --output-format json > "$report" 2> "$work/kyverno.err" || true
+    if ! jq -e '.results | length > 0' "$report" > /dev/null 2>&1; then
+      echo "attempt $attempt: no policy report: $(tail -n 2 "$work/kyverno.err" | tr '\n' ' ')"
+    elif jq -e 'any(.results[]; .result == "error")' "$report" > /dev/null; then
+      echo "attempt $attempt: $(jq -r '[.results[] | select(.result == "error") | .message] | unique | .[0:2] | join("; ") | .[0:400]' "$report")"
+    else
+      break
+    fi
+    [ "$attempt" -eq 3 ] || sleep "${RETRY_SECONDS:-10}"
+  done
   for want in "$@"; do
-    local claim=${want%%=*} result=${want#*=}
-    local block
-    block=$(printf '%s\n' "$out" | grep -A1 "WebService/$claim failed:" || true)
-    case "$result" in
-      pass)
-        if [ -n "$block" ]; then fail "$claim refused: $(printf '%s' "$block" | tail -n 1)"; else echo "ok   $claim admitted"; fi ;;
-      fail:*)
-        if printf '%s' "$block" | grep -qF "${result#fail:}"; then
-          echo "ok   $claim refused (${result#fail:})"
+    local claim=${want%%=*} expected=${want#*=} got message
+    got=$(jq -r --arg n "$claim" '[.results[]? | select(any(.resources[]?; .name == $n)) | .result] | unique | join(",")' "$report" 2> /dev/null || true)
+    message=$(jq -r --arg n "$claim" '[.results[]? | select(any(.resources[]?; .name == $n)) | .message // ""] | join(" ")' "$report" 2> /dev/null || true)
+    case "$got:$expected" in
+      pass:pass) echo "ok   $claim admitted" ;;
+      pass:fail:*) fail "$claim admitted, expected a refusal (${expected#fail:})" ;;
+      fail:pass) fail "$claim refused: $message" ;;
+      fail:fail:*)
+        if printf '%s' "$message" | grep -qF "${expected#fail:}"; then
+          echo "ok   $claim refused (${expected#fail:})"
         else
-          fail "$claim not refused for ${result#fail:}: ${block:-admitted}"
+          fail "$claim refused for another reason, expected ${expected#fail:}: $message"
         fi ;;
+      *) fail "$claim could not be verified, no verdict (${got:-no result}): ${message:0:300}" ;;
     esac
   done
-  if printf '%s\n' "$out" | grep -qE 'error: [1-9]'; then
-    fail "policy errors: $(printf '%s\n' "$out" | grep -E 'error' | head -n 3)"
-  fi
 }
 
 signer="must be signed"
