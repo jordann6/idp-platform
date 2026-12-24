@@ -199,6 +199,8 @@ jobs:
         run: npm ci --prefix tests --ignore-scripts --no-audit --no-fund
       - name: Render and check every template case
         run: scripts/check-templates.sh
+      - name: Check the platform contracts (ADR-0030)
+        run: scripts/check-contracts.sh
 
   # The tf-ci secret scan only runs when a Terraform root changed, so a PR
   # that touches only claims, Compositions, or Backstage still needs one.

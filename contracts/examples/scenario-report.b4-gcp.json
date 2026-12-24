@@ -1,0 +1,52 @@
+{
+  "apiVersion": "scenario.platform.jordandesigns.io/v1",
+  "kind": "ScenarioReport",
+  "runId": "example-b4-gcp",
+  "commit": "0000000000000000000000000000000000000000",
+  "environment": "dev",
+  "cloud": "gcp",
+  "scenario": "B4",
+  "startedAt": "2026-12-24T01:35:31Z",
+  "finishedAt": "2026-12-24T01:36:02Z",
+  "result": "pass",
+  "checks": [
+    {
+      "name": "previous digest ready",
+      "expected": "latest ready revision is on the v1 digest",
+      "observed": "ready 21s after the merge",
+      "result": "pass",
+      "evidence": [
+        "gcp-b4.log"
+      ]
+    },
+    {
+      "name": "earlier row",
+      "expected": "row 1 still reads",
+      "observed": "200",
+      "result": "pass",
+      "evidence": [
+        "gcp-b4.log"
+      ]
+    }
+  ],
+  "timings": [
+    {
+      "name": "recovery",
+      "startEvent": "rollback pull request merged",
+      "endEvent": "revision ready in Cloud Run",
+      "seconds": 21
+    }
+  ],
+  "availability": {
+    "polls": 146,
+    "failed": 0,
+    "longestGapSeconds": 3,
+    "firstFailure": null,
+    "lastFailure": null
+  },
+  "cleanup": {
+    "result": "not-run",
+    "leftovers": []
+  },
+  "sanitized": true
+}
