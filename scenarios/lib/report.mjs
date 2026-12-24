@@ -21,19 +21,29 @@ export function validate(report) {
   return compiled.check(report) ? [] : [compiled.ajv.errorsText(compiled.check.errors)];
 }
 
+// The partial verdict never stands alone. The full result comes first.
+export function headline(r) {
+  return `${r.result.toUpperCase()}${r.scope ? `. The ${r.scope.name} part alone is ${r.scope.result}, which does not count for the release` : ''}`;
+}
+
 export function readable(r) {
   const cell = (s) => String(s).replaceAll('|', '\\|').replaceAll('\n', ' ');
   return [
-    `# ${r.scenario} ${SCENARIOS[r.scenario] ?? ''} on ${r.cloud}, ${r.result.toUpperCase()}`, '',
+    `# ${r.scenario} ${SCENARIOS[r.scenario] ?? ''} on ${r.cloud}, ${headline(r)}`, '',
     `Run ${r.runId}, commit ${r.commit.slice(0, 7)}, environment ${r.environment}, ${r.startedAt} to ${r.finishedAt}.`, '',
+    ...(r.scope ? [`Left out of the ${r.scope.name} part, ${r.scope.leftOut.join(', ')}.`, ''] : []),
     '| Check | Expected | Observed | Result |', '|---|---|---|---|',
     ...r.checks.map((c) => `| ${cell(c.name)} | ${cell(c.expected)} | ${cell(c.observed)} | ${c.result} |`), '',
+    ...(r.findings ?? []).map((f) => `- finding, ${f}`),
+    ...(r.accepted ?? []).map((a) => `- accepted without evidence, ${a.scenario}, ${a.reason}`),
+    ...(r.basedOn ?? []).map((a) => `- relied on ${a.scenario} run ${a.runId}, ${a.result}`),
     ...r.timings.map((t) => `- ${t.name}, ${t.seconds}s, from ${t.startEvent} to ${t.endEvent}`),
     ...(r.availability ? [`- availability, ${r.availability.failed} of ${r.availability.polls} polls failed, longest gap ${r.availability.longestGapSeconds}s`] : []),
-    `- cleanup, ${r.cleanup.result}${r.cleanup.leftovers.length ? `, ${r.cleanup.leftovers.join(', ')}` : ''}`, '',
+    `- cleanup, ${r.cleanup.result}${r.cleanup.leftovers.length ? `, ${r.cleanup.leftovers.join(', ')}` : ''}${r.cleanup.reason ? `, ${r.cleanup.reason}` : ''}`, '',
   ].join('\n');
 }
 
+// A report is never overwritten. Judging a recording again writes the next one.
 export function write(report, dir, known = {}) {
   const text = mask(JSON.stringify(report, null, 2), known);
   const left = scan(text, known);
@@ -42,9 +52,10 @@ export function write(report, dir, known = {}) {
   const errors = validate(clean);
   if (errors.length) throw new Error(`report not written, it breaks the contract. ${errors.join('; ')}`);
   mkdirSync(dir, { recursive: true });
-  const path = join(dir, `${clean.scenario}-${clean.cloud}-${clean.runId}.json`);
-  if (existsSync(path)) throw new Error(`${path} exists, and a run is never overwritten`);
-  writeFileSync(path, `${text}\n`);
+  const base = join(dir, `${clean.scenario}-${clean.cloud}-${clean.scope ? `${clean.scope.name}-part-only-` : ''}${clean.runId}`);
+  let path = `${base}.json`;
+  for (let n = 2; existsSync(path); n += 1) path = `${base}-judged-${n}.json`;
+  writeFileSync(path, `${text}\n`, { flag: 'wx' });
   writeFileSync(path.replace(/\.json$/, '.md'), readable(clean));
   return path;
 }

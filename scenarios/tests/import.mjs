@@ -4,7 +4,9 @@
 // a summary, not copied. The GCP old-password proof kept a count of 40 log
 // entries and one full entry, so that entry is repeated 40 times. A step with
 // no time of its own, such as the login before the rotation, gets a time
-// inside the window the session order puts it in.
+// inside the window the session order puts it in. The clock difference was not
+// measured then and is taken as zero. The audit.txt files were read from the
+// clouds' own logs on 2026-12-24, after the runs.
 import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -18,7 +20,7 @@ const at = (day, time) => `${day}T${time}Z`;
 const COMMIT = '0'.repeat(40);
 
 function start(out, run) {
-  return Recording.create(out, { runId: `replay-${run.scenario}-${run.cloud}`.toLowerCase(), commit: COMMIT, environment: 'dev', scope: 'cloud', recording: 'changes', ...run });
+  return Recording.create(out, { runId: `replay-${run.scenario}-${run.cloud}`.toLowerCase(), commit: COMMIT, environment: 'dev', scope: 'cloud', recording: 'changes', clock: { offsetSeconds: 0, endOffsetSeconds: 0, note: 'not measured on that day, taken as equal' }, ...run });
 }
 
 // 01:06:51 claim[<digest> Ready=... ReleaseReady=.../<reason> (<message>)] google[<latest> <ready> <digest>]
@@ -48,21 +50,26 @@ const DAY = '2026-12-24';
 const V1 = '1a2d829ea2b4';
 const BROKEN = 'bacd967c90c8';
 
+function audit(path, name) {
+  const all = lines(path).map((l) => l.split(' '));
+  return { ok: true, data: { complete: true, newestAt: all.at(-1)[0], events: all.filter((e) => e[1] === name && !e[2].includes('throwaway')).map((e) => ({ at: e[0], kind: 'update' })) } };
+}
+
 export function gcpB3(out, { fix = true, scope = 'cloud' } = {}) {
   const rec = start(out, { scenario: 'B3', cloud: 'gcp', scope, requestedDigest: BROKEN, revisionBefore: '00002-j5w', rowId: 1, startedAt: at(DAY, '01:03:17'), mergedAt: at(DAY, '01:06:43'), finishedAt: at(DAY, '01:23:48') });
   gcpRelease(rec, 'gcp-b3/release.log', DAY);
   polls(rec, 'gcp-b3/avail.log', DAY);
   const ev = lines('gcp-b3/evidence.txt');
-  rec.observe('writes', { ok: true, data: { count: ev.filter((l) => l.includes('Services.UpdateService')).length, complete: true } }, at(DAY, '01:23:48'));
-  rec.log('app', { complete: false, lines: ev.filter((l) => /^\S+Z\t.*(Migration|STARTUP)/.test(l)).map((l) => ({ at: l.split('\t')[0], text: l })) });
+  rec.log('app', { complete: false, lines: ev.filter((l) => /^\S+Z\t.*(Migration|STARTUP)/.test(l)).map((l) => ({ at: l.split('\t')[0], text: l, revision: l.split('\t')[1].slice(-9) })) });
+  rec.run.pollsUntil = at(DAY, '01:23:48');
   if (fix) {
     // PR 64 merged after the watch, and the same failed release was read again.
     const m = lines('gcp-b3/message-fix.txt')[0].match(/^(\S+) ok=1 live message: (\w+) (.*)$/);
     rec.run.finishedAt = at(DAY, m[1]);
-    rec.run.pollsUntil = at(DAY, '01:23:48');
     rec.observe('claim', { ok: true, data: { digest: BROKEN, ready: 'False', release: { status: 'False', reason: m[2], message: m[3] } } }, at(DAY, m[1]));
-    rec.save();
   }
+  rec.observe('writes', audit('gcp-b3/audit.txt', 'UpdateService'), rec.run.finishedAt);
+  rec.save();
   return out;
 }
 
@@ -99,7 +106,7 @@ export function gcpB8(out, { truncated = false } = {}) {
   }
   const old = text('gcp-b8/oldpw.txt');
   rec.observe('old-password', { ok: true, data: { phase: 'before', succeeded: /before rotation: 200/.test(old) ? 1 : 0 } }, at(DAY, '01:36:40'));
-  rec.observe('old-password', { ok: true, data: { phase: 'after', attempts: Number(old.match(/^ +(\d+) 500$/m)[1]), succeeded: Number(old.match(/^ +(\d+) 200$/m)?.[1] ?? 0) } }, at(DAY, '01:48:08'));
+  rec.observe('old-password', { ok: true, data: { phase: 'after', attempts: Number(old.match(/^ +(\d+) 500$/m)[1]), succeeded: Number(old.match(/^ +(\d+) 200$/m)?.[1] ?? 0), noAnswer: 0 } }, at(DAY, '01:48:08'));
   // The first proof kept 220 characters of each line, which cut the code off.
   const short = old.split('\n').filter((l) => /^\S+Z\tfail/.test(l)).map((l) => ({ at: l.split('\t')[0], text: l }));
   const first = old.match(/\n(2026-\S+Z)\n(2026-\S+Z)\nentries with 28P01: (\d+), before the rotation: 0\n(28P01: [^\n]*)/);
@@ -123,11 +130,15 @@ export function azureB3(out) {
   const release = cond('ReleaseReady');
   rec.observe('claim', { ok: true, data: { digest: az.image, ready: cond('Ready')[1], release: { status: release[1], reason: release[2], message: release[3] } } }, '2026-12-24T00:18:10Z');
   rec.observe('cloud', { ok: true, data: { latest: az.latest.split('--')[1], ready: az.ready.split('--')[1], digest: az.image } }, '2026-12-24T00:18:10Z');
-  rec.observe('writes', { ok: true, data: { count: lines('azure-b3/activity.txt').filter((l) => l.includes('Started')).length, complete: true } }, '2026-12-24T00:18:10Z');
+rec.observe('writes', audit('azure-b3/audit.txt', 'Started'), '2026-12-24T00:18:10Z');
   polls(rec, 'azure-b3/avail.log');
   return out;
 }
 
+// Not imported, because it was not kept. The throwaway's log, the login before
+// the rotation, the write and read of row 2, and the claim's Ready condition.
+// The refusals the running app got with the old password are on file, they are
+// the 503 answers with 28P01 in avail.log.
 export function awsB8(out) {
   const day = '2026-12-23';
   const rec = start(out, { scenario: 'B8', cloud: 'aws', generation: 2, revisionBefore: '9', rowId: 1, startedAt: at(day, '22:15:49'), mergedAt: at(day, '22:17:25'), finishedAt: at(day, '22:24:09') });

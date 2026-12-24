@@ -1,0 +1,181 @@
+// The command line. run.mjs calls main with no second argument. Only the tests
+// pass one, to shorten the waits, and then every report says environment test.
+import { homedir } from 'node:os';
+import { basename, isAbsolute, join } from 'node:path';
+import { parseArgs } from 'node:util';
+import { randomBytes } from 'node:crypto';
+import { setTimeout as wait } from 'node:timers/promises';
+import { clock, now, Recording } from './record.mjs';
+import { judge, LIMITS, SCENARIOS, STUBS } from './judge.mjs';
+import { headline, write } from './report.mjs';
+import { mask } from './sanitize.mjs';
+import { flagName, FLAGS, read, Stop } from './exec.mjs';
+import { clockOffset, mainFile, ROOT } from './github.mjs';
+import { databaseOf } from './change.mjs';
+import * as cluster from './cluster.mjs';
+import { CLOUDS, flagsFor, lastLook, needsOf, runSteps, STEPS } from './steps.mjs';
+
+const usage = `usage: node scenarios/run.mjs <${Object.keys(SCENARIOS).join('|')}> --cloud <aws|azure|gcp> [options]
+       node scenarios/run.mjs judge <recording>    judge a recording again
+       node scenarios/run.mjs finish <recording>   B10 only, look again after the repository and images were removed by hand
+
+  --live            run it. Without this the plan is printed and nothing changes
+  --open-pr         may open the pull request
+  --merge           may merge the pull request and ask Argo to look now
+  --apply           may start the throwaway proof and write a row
+  --delete          may retire claims and remove this run's own throwaway
+  --pr <n[,n]>      use pull requests that are already open
+  --digest <sha256> the image digest to deploy (B2, B3, B4)
+  --size <size>     the new size (B2)
+  --row <id>        the row that must survive, default 1
+  --scope cloud     also say what the claim and the cloud alone would give. The result does not change
+  --accept <B2,..>  scenarios whose missing evidence B10 may ignore. The report names them
+  --database <name> the Database. Needed for B1, else read from the claim on main
+  --out <dir>       default ~/.idp-scenarios, outside the repository`;
+
+const options = {
+  cloud: { type: 'string' }, live: { type: 'boolean' }, 'open-pr': { type: 'boolean' }, merge: { type: 'boolean' }, apply: { type: 'boolean' }, delete: { type: 'boolean' },
+  pr: { type: 'string' }, digest: { type: 'string' }, size: { type: 'string' }, row: { type: 'string', default: '1' }, scope: { type: 'string', default: 'full' },
+  accept: { type: 'string', default: '' }, database: { type: 'string' }, out: { type: 'string', default: join(homedir(), '.idp-scenarios') }, help: { type: 'boolean' },
+};
+
+function fail(message) { console.error(message); process.exit(2); }
+
+async function identifiers(cloud) {
+  const r = await CLOUDS[cloud].ids();
+  if (!r.ok) { console.error(mask(r.error)); throw new Stop(`the ${cloud} account could not be read or is not the one Terraform names`); }
+  return r.data;
+}
+
+const seconds = (o) => (o ? { offsetSeconds: o.offsetMs / 1000, uncertainSeconds: o.uncertainMs / 1000 } : null);
+
+// Everything a step gets. Nothing in it can be set from the environment.
+function context(rec, v, given, cloud, target, limits) {
+  const stopper = new AbortController();
+  const stop = () => new Stop('stopped by the operator');
+  const ctx = {
+    live: true, allow: Object.fromEntries(FLAGS.map((f) => [f, given[f] === true])), rec, target, cloud, limits, digest: v.digest, size: v.size, rowId: Number(v.row),
+    accept: v.accept.split(',').filter(Boolean), reports: join(v.out, 'reports'), loops: [], throwaway: `idp-throwaway-b8-${rec.run.runId.slice(-4)}`,
+    get aborted() { return stopper.signal.aborted; },
+    say: (s) => console.log(mask(`${now().slice(11, 19)}Z ${s}`, rec.run.known)),
+    async pause(s) {
+      if (stopper.signal.aborted) throw stop();
+      try { await wait(s * 1000 * limits.pace, undefined, { signal: stopper.signal }); } catch { throw stop(); }
+    },
+    // Written to disk before the create, so a run that is killed in between
+    // still says what it may have left.
+    plan(kind, name) {
+      const entry = { kind, name, removed: false };
+      (rec.run.throwaways ??= []).push(entry);
+      rec.save();
+      return { get arn() { return entry.arn; }, set(x) { Object.assign(entry, x); rec.save(); } };
+    },
+  };
+  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
+    process.on(signal, () => {
+      if (ctx.aborted) return;
+      stopper.abort();
+      ctx.say(`${signal}, stopping. No further change is started, only this run's own throwaway may be removed`);
+    });
+  }
+  return ctx;
+}
+
+async function finishRun(ctx, limits) {
+  const { rec } = ctx;
+  const end = await clockOffset();
+  if (rec.run.clock) rec.run.clock.endOffsetSeconds = end ? end.offsetMs / 1000 : null;
+  rec.run.finishedAt = now();
+  rec.save();
+  return publish(rec, ctx.reports, limits, ctx.say);
+}
+
+function publish(rec, dir, limits, say) {
+  const report = judge(rec, rec.run.known, limits);
+  say(`${report.scenario} on ${report.cloud} is ${headline(report)}`);
+  try { say(`report ${basename(write(report, dir, rec.run.known))}`); } catch (e) { say(e.message); return 1; }
+  return report.result === 'pass' ? 0 : 1;
+}
+
+export async function main(argv, { limits: changed } = {}) {
+  const limits = { ...LIMITS, ...changed };
+  let parsed;
+  try { parsed = parseArgs({ args: argv, options, allowPositionals: true }); } catch (e) { fail(`${e.message}\n\n${usage}`); }
+  const { values: v, positionals: [scenario, path, ...rest] } = parsed;
+  if (v.help) { console.log(usage); return 0; }
+
+  if (scenario === 'judge' || scenario === 'finish') {
+    if (!path || rest.length) fail(usage);
+    const rec = Recording.load(isAbsolute(path) ? path : join(v.out, 'recordings', path));
+    if (scenario === 'judge') return publish(rec, join(v.out, 'reports'), limits, (s) => console.log(mask(s, rec.run.known)));
+    if (rec.run.scenario !== 'B10' || !rec.run.databaseMergedAt || rec.run.stopped) fail('finish is for a B10 run that got through its removals');
+    try { await identifiers(rec.run.cloud); } catch (e) { fail(`not started, ${e.message}`); }
+    const target = { ...await cluster.target(rec.run.cloud), database: rec.run.database };
+    const offset = await clockOffset();
+    clock.offsetMs = offset?.offsetMs ?? 0;
+    rec.run.clock = seconds(offset);
+    rec.run.finishing = (rec.run.finishing ?? 0) + 1;
+    rec.run.runId = `${rec.run.runId.replace(/-finish-\d+$/, '')}-finish-${rec.run.finishing}`;
+    const ctx = context(rec, v, {}, CLOUDS[rec.run.cloud], target, limits);
+    try { await lastLook(ctx); } catch (e) { rec.run.stopped = e instanceof Stop ? e.message : 'an unexpected error'; }
+    return finishRun(ctx, limits);
+  }
+
+  if (!STEPS[scenario]) fail(`${scenario ? `unknown scenario ${scenario}` : 'name a scenario'}\n\n${usage}`);
+  if (path || rest.length) fail(`unexpected argument ${path}\n\n${usage}`);
+  if (!Object.hasOwn(CLOUDS, v.cloud ?? '')) fail(`name the cloud with --cloud aws, azure or gcp\n\n${usage}`);
+  if (!['full', 'cloud'].includes(v.scope)) fail('--scope is full or cloud');
+  if (!/^\d+$/.test(v.row)) fail('--row takes a number');
+  const prs = (v.pr ?? '').split(',').filter(Boolean).map(Number);
+  if (prs.some((n) => !Number.isInteger(n) || n < 1)) fail('--pr takes pull request numbers');
+  const steps = STEPS[scenario];
+  const flags = flagsFor(scenario, prs);
+
+  if (!v.live) {
+    console.log(`PLAN ${scenario} ${SCENARIOS[scenario]} on ${v.cloud}. Nothing is changed.\n`);
+    steps.forEach((s, i) => {
+      const skip = needsOf(s).includes('openPr') && prs.length > 0 && scenario !== 'B1';
+      console.log(`${String(i + 1).padStart(2)}. [${needsOf(s).map(flagName).join(' ') || 'read only'}] ${skip ? 'Skipped, --pr is given. ' : ''}${s.text}`);
+    });
+    console.log(`\nTo run it: node scenarios/run.mjs ${scenario} --cloud ${v.cloud} --live${flags.map((f) => ` ${flagName(f)}`).join('')}`);
+    console.log('Final teardown is not part of any scenario.');
+    return 0;
+  }
+
+  const given = { openPr: v['open-pr'], merge: v.merge, apply: v.apply, delete: v.delete };
+  const missing = flags.filter((f) => given[f] !== true);
+  if (missing.length) fail(`${scenario} also needs ${missing.map(flagName).join(' and ')}, nothing was started`);
+  if (scenario === 'B1' && (![1, 2].includes(prs.length) || !v.database)) fail('B1 starts from the claim pull requests the Backstage templates opened. Give one or two with --pr, the database first, and --database');
+  if (scenario === 'B10' && ![0, 2].includes(prs.length)) fail('B10 takes two pull requests, the service first, or none with --open-pr');
+  if (['B2', 'B3', 'B4', 'B8'].includes(scenario) && prs.length > 1) fail(`${scenario} takes one pull request`);
+  if (['B2', 'B3', 'B4'].includes(scenario) && !/^sha256:[0-9a-f]{64}$/.test(v.digest ?? '')) fail(`${scenario} needs --digest sha256:<64 hex characters>, which the pull request is checked against`);
+  if (scenario === 'B2' ? !['small', 'medium', 'large'].includes(v.size ?? '') : v.size) fail(scenario === 'B2' ? 'B2 includes a size change, give --size' : '--size is for B2');
+
+  let known = {};
+  let commit;
+  let offset = null;
+  const target = await cluster.target(v.cloud);
+  try {
+    const head = await read('git', ['-C', ROOT, 'rev-parse', 'HEAD']);
+    if (!head.ok) throw new Stop('the commit cannot be read');
+    commit = head.out.trim();
+    if (!STUBS[scenario]) {
+      known = await identifiers(v.cloud);
+      offset = await clockOffset();
+      if (!offset || Math.abs(offset.offsetMs) > limits.clockOffset * 1000) throw new Stop(offset ? `this computer's clock is ${Math.round(offset.offsetMs / 1000)}s away from GitHub's` : 'the difference to GitHub\'s clock cannot be measured');
+      target.database = v.database ?? databaseOf(await mainFile(cluster.claimPath(target)));
+      if (!/^[a-z0-9-]+$/.test(target.database ?? '')) throw new Stop('the database name is not known, give --database');
+    }
+  } catch (e) { fail(mask(`not started, ${e instanceof Stop ? e.message : 'an unexpected error'}`, known)); }
+
+  clock.offsetMs = offset?.offsetMs ?? 0;
+  const startedAt = now();
+  const runId = `${startedAt.replace(/[-:]|\.\d+/g, '')}-${randomBytes(2).toString('hex')}`;
+  const rec = Recording.create(join(v.out, 'recordings', `${scenario}-${v.cloud}-${runId}`), {
+    runId, commit, environment: changed ? 'test' : 'dev', cloud: v.cloud, scenario, scope: v.scope, startedAt, rowId: Number(v.row), database: target.database, clock: seconds(offset), known, ...(changed ? { limits: changed } : {}),
+  });
+  const ctx = Object.assign(context(rec, v, given, CLOUDS[v.cloud], target, limits), { prs });
+  ctx.say(`the raw recording is in ${rec.dir.split('/').at(-1)}. It is not safe to publish`);
+  await runSteps(ctx, steps);
+  return finishRun(ctx, limits);
+}

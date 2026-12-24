@@ -3,16 +3,28 @@
 //
 // "Is it gone" is always asked with a list, never with a describe that fails,
 // so an expired login cannot look like an empty account.
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { act, read, readJson, sleep } from './exec.mjs';
+import { act, awsEnv, read, readJson, Stop } from './exec.mjs';
 import * as cluster from './cluster.mjs';
 import { ROOT } from './github.mjs';
+import { now } from './record.mjs';
 
-const list = (r) => (r.ok ? { ok: true, data: { items: r.data } } : r);
-const all = (...rs) => rs.find((r) => !r.ok) ?? { ok: true, data: { items: rs.flatMap((r) => r.data) } };
-const THROWAWAY = 'idp-throwaway-b8-proof';
+// { service: read, ... } to one answer, and one failed read fails them all.
+const join4 = (rs) => Object.values(rs).find((r) => !r.ok) ?? { ok: true, data: Object.fromEntries(Object.entries(rs).map(([k, r]) => [k, r.data])) };
+const GONE = { strict: true };
+
+// The account that is logged in has to be the platform's own, as Terraform
+// recorded it. Reading an empty wrong account would look like a clean one.
+const outputs = new Map();
+async function terraform(cloud, name) {
+  const root = process.env.IDP_TERRAFORM_ROOT ?? ROOT;
+  const key = `${cloud}/${name}`;
+  if (!outputs.has(key)) outputs.set(key, await read('terraform', [`-chdir=${join(root, 'bootstrap', cloud, 'crossplane-auth')}`, 'output', '-raw', name], { env: awsEnv(), timeout: 60 }));
+  const r = outputs.get(key);
+  return r.ok && r.out.trim() ? { ok: true, data: r.out.trim() } : { ok: false, error: r.error ?? 'empty' };
+}
 const short = (s) => s?.split(/--|\//).at(-1);
 
 // The size table lives in the Composition only, so it is read from there.
@@ -24,10 +36,16 @@ export function sizeOf(cloud, size) {
 
 const aws = {
   region: 'us-east-1',
-  a: (args, map, o) => readJson('aws', [...args, '--region', 'us-east-1', '--output', 'json'], map, { env: { AWS_PROFILE: process.env.AWS_PROFILE ?? 'mgmt' }, ...o }),
-  do: (ctx, flag, args) => act(ctx, flag, 'aws', [...args, '--region', 'us-east-1', '--output', 'json'], { env: { AWS_PROFILE: process.env.AWS_PROFILE ?? 'mgmt' } }),
+  a: (args, map, o) => readJson('aws', [...args, '--region', 'us-east-1', '--output', 'json'], map, { env: awsEnv(), ...o }),
+  do: (ctx, flag, args, o) => act(ctx, flag, 'aws', [...args, '--region', 'us-east-1', '--output', 'json'], { env: awsEnv(), ...o }),
   cluster: 'idp-platform-us-east',
-  async ids() { return this.a(['sts', 'get-caller-identity'], (d) => ({ ACCOUNT_ID: d.Account })); },
+  async ids() {
+    const want = await terraform('aws', 'provider_role_arn');
+    if (!want.ok) return want;
+    const have = await this.a(['sts', 'get-caller-identity'], (d) => d.Account);
+    if (!have.ok) return have;
+    return have.data === want.data.split(':')[4] ? { ok: true, data: { ACCOUNT_ID: have.data } } : { ok: false, error: 'the AWS login is another account than the platform uses' };
+  },
   async service(t) {
     return this.a(['ecs', 'describe-services', '--cluster', this.cluster, '--services', t.service], (d) => {
       if (d.failures?.length || d.services.length !== 1) throw new Error('the service is not there');
@@ -48,14 +66,29 @@ const aws = {
     const td = s.ok ? await this.taskDefinition(s.data.taskDefinition) : s;
     return td.ok ? { ok: true, data: `${td.data.cpu} cpu ${td.data.memory} memory` } : td;
   },
-  // CloudTrail can lag 15 minutes, so an update in the last minutes may be missing.
-  writes(t, since) {
-    return this.a(['cloudtrail', 'lookup-events', '--lookup-attributes', 'AttributeKey=EventName,AttributeValue=UpdateService', '--start-time', since],
-      (d) => ({ complete: true, count: d.Events.filter((e) => e.CloudTrailEvent.includes(t.service)).length }), { timeout: 60 });
+  // CloudTrail can lag 15 minutes. newestAt is the newest event of any kind, so
+  // the caller can tell whether the log has caught up.
+  async audit(t, since) {
+    const events = (name, kind) => this.a(['cloudtrail', 'lookup-events', '--lookup-attributes', `AttributeKey=EventName,AttributeValue=${name}`, '--start-time', since],
+      (d) => d.Events.map((e) => ({ at: new Date(e.EventTime).toISOString(), kind, text: e.CloudTrailEvent })), { timeout: 60 });
+    const newest = await this.a(['cloudtrail', 'lookup-events', '--start-time', since, '--max-items', '1'], (d) => (d.Events[0] ? new Date(d.Events[0].EventTime).toISOString() : null), { timeout: 60 });
+    const updates = await events('UpdateService', 'update');
+    const rules = await events('ModifyRule', 'rule');
+    const bad = [newest, updates, rules].find((r) => !r.ok);
+    // A rule event names no service, so each ModifyRule in the account counts.
+    const mine = bad ? [] : [...updates.data.filter((e) => e.text.includes(t.service)), ...rules.data];
+    return bad ?? { ok: true, data: { complete: true, newestAt: newest.data, events: mine.map(({ at, kind }) => ({ at, kind })) } };
   },
+  // A log stream names the task, and the task names its revision.
   async appLog(t, since) {
-    return this.a(['logs', 'filter-log-events', '--log-group-name', '/idp-platform/webservices/us-east', '--log-stream-name-prefix', `${t.team}/${t.app}`, '--start-time', String(Date.parse(since)), '--filter-pattern', '"Migration failed"'],
-      (d) => ({ complete: !d.nextToken, lines: d.events.map((e) => ({ at: new Date(e.timestamp).toISOString(), text: e.message })) }));
+    const r = await this.a(['logs', 'filter-log-events', '--log-group-name', '/idp-platform/webservices/us-east', '--log-stream-name-prefix', `${t.team}/${t.app}`, '--start-time', String(Date.parse(since)), '--filter-pattern', '"Migration failed"'],
+      (d) => ({ complete: !d.nextToken, lines: d.events.map((e) => ({ at: new Date(e.timestamp).toISOString(), text: e.message, task: short(e.logStreamName) })) }));
+    if (!r.ok || !r.data.lines.length) return r;
+    const ids = [...new Set(r.data.lines.map((l) => l.task))].slice(-100);
+    const tasks = await this.a(['ecs', 'describe-tasks', '--cluster', this.cluster, '--tasks', ...ids], (d) => new Map(d.tasks.map((x) => [short(x.taskArn), x.taskDefinitionArn.split(':').at(-1)])));
+    if (!tasks.ok) return tasks;
+    r.data.lines = r.data.lines.map(({ task, ...l }) => ({ ...l, revision: tasks.data.get(task) }));
+    return r;
   },
   databaseGeneration(t) {
     return this.a(['rds', 'describe-db-instances', '--db-instance-identifier', `idp-${t.team}-${t.database}`], (d) => {
@@ -75,22 +108,24 @@ const aws = {
     return { ok: true, data: { perApp: /:role\/idp-apps\//.test(td.data.executionRoleArn), extraRights: Boolean(td.data.taskRoleArn) } };
   },
   regionOf(t) { return this.a(['rds', 'describe-db-instances', '--db-instance-identifier', `idp-${t.team}-${t.database}`], (d) => d.DBInstances[0].DBInstanceArn.split(':')[3]); },
-  async inventory(t) {
-    const mine = `idp-${t.team}-`;
-    return all(
-      await this.a(['ecs', 'list-services', '--cluster', this.cluster], (d) => d.serviceArns.map(short).filter((n) => n.startsWith(mine))),
-      await this.a(['rds', 'describe-db-instances'], (d) => d.DBInstances.map((i) => i.DBInstanceIdentifier).filter((n) => n.startsWith(mine))),
-      await this.a(['secretsmanager', 'list-secrets'], (d) => d.SecretList.map((s) => s.Name).filter((n) => n.startsWith(`idp/${t.team}/`))),
-      await this.a(['iam', 'list-roles', '--path-prefix', '/idp-apps/'], (d) => d.Roles.map((r) => r.RoleName).filter((n) => n.startsWith(mine))),
-    );
+  async named(t) {
+    const s = await this.service(t);
+    const td = s.ok ? await this.taskDefinition(s.data.taskDefinition) : s;
+    if (!td.ok) return td;
+    return { ok: true, data: { service: t.service, database: `idp-${t.team}-${t.database}`, secret: `idp/${t.team}/${t.database}`, identity: td.data.executionRoleArn.split('/').at(-1) } };
   },
-  retained(t) {
-    return this.a(['rds', 'describe-db-snapshots', '--snapshot-type', 'manual'], (d) => d.DBSnapshots.map((s) => s.DBSnapshotIdentifier).filter((n) => n.includes(`${t.team}-${t.database}`)));
+  async lists() {
+    return join4({
+      service: await this.a(['ecs', 'list-services', '--cluster', this.cluster], (d) => d.serviceArns.map(short), GONE),
+      database: await this.a(['rds', 'describe-db-instances'], (d) => d.DBInstances.map((i) => i.DBInstanceIdentifier), GONE),
+      secret: await this.a(['secretsmanager', 'list-secrets', '--include-planned-deletion'], (d) => d.SecretList.map((x) => x.Name), GONE),
+      identity: await this.a(['iam', 'list-roles', '--path-prefix', '/idp-apps/'], (d) => d.Roles.map((r) => r.RoleName), GONE),
+    });
   },
   // A one-off task that runs the app's own migrate command, pinned to one
   // secret version. It logs in, prints "schema is current" and exits.
   proof: {
-    async pin(t) { return aws.storeVersion(t); },
+    pin: (t) => aws.storeVersion(t),
     async login(ctx, version, phase) {
       const s = await aws.service(ctx.target);
       if (!s.ok) return s;
@@ -99,68 +134,89 @@ const aws = {
       const c = td.data.containerDefinitions[0];
       const secret = c.secrets.find((x) => x.name === 'DB_PASSWORD').valueFrom.split(':').slice(0, 7).join(':');
       const group = c.logConfiguration.options['awslogs-group'];
+      const family = `${ctx.throwaway}-${phase}`;
       const definition = {
-        family: THROWAWAY, executionRoleArn: td.data.executionRoleArn, networkMode: 'awsvpc', requiresCompatibilities: ['FARGATE'],
+        family, executionRoleArn: td.data.executionRoleArn, networkMode: 'awsvpc', requiresCompatibilities: ['FARGATE'],
         cpu: td.data.cpu, memory: td.data.memory, runtimePlatform: td.data.runtimePlatform,
         containerDefinitions: [{ name: 'app', image: c.image, essential: true, command: ['migrate'], environment: c.environment,
           secrets: [{ name: 'DB_PASSWORD', valueFrom: `${secret}:::${version}` }],
-          logConfiguration: { logDriver: 'awslogs', options: { ...c.logConfiguration.options, 'awslogs-stream-prefix': THROWAWAY } } }],
+          logConfiguration: { logDriver: 'awslogs', options: { ...c.logConfiguration.options, 'awslogs-stream-prefix': family } } }],
       };
+      const def = ctx.plan('task definition', family);
       const reg = JSON.parse(await aws.do(ctx, 'apply', ['ecs', 'register-task-definition', '--cli-input-json', JSON.stringify(definition)]));
-      const arn = reg.taskDefinition.taskDefinitionArn;
-      ctx.leftovers.add(`task definition ${short(arn)}`);
-      const started = JSON.parse(await aws.do(ctx, 'apply', ['ecs', 'run-task', '--cluster', aws.cluster, '--launch-type', 'FARGATE', '--task-definition', arn, '--network-configuration', JSON.stringify(s.data.networkConfiguration)]));
+      def.set({ arn: reg.taskDefinition.taskDefinitionArn });
+      // startedBy finds the task again if this process dies before it can save
+      // the ARN it gets back.
+      const run = ctx.plan('ECS task', family);
+      const started = JSON.parse(await aws.do(ctx, 'apply', ['ecs', 'run-task', '--cluster', aws.cluster, '--launch-type', 'FARGATE', '--task-definition', def.arn, '--started-by', family, '--network-configuration', JSON.stringify(s.data.networkConfiguration)]));
       const task = started.tasks[0]?.taskArn;
       if (!task) return { ok: false, error: 'the throwaway task did not start' };
-      for (let i = 0; i < 60; i += 1) {
-        await sleep(5);
+      run.set({ arn: task });
+      let stopped = false;
+      for (let i = 0; i < 60 && !stopped; i += 1) {
+        await ctx.pause(5);
         const d = await aws.a(['ecs', 'describe-tasks', '--cluster', aws.cluster, '--tasks', task], (x) => x.tasks[0].lastStatus);
-        if (d.ok && d.data === 'STOPPED') break;
+        stopped = d.ok && d.data === 'STOPPED';
       }
-      await sleep(5);
-      const log = await aws.a(['logs', 'get-log-events', '--log-group-name', group, '--log-stream-name', `${THROWAWAY}/app/${short(task)}`, '--start-from-head'], (d) => d.events.map((e) => ({ at: new Date(e.timestamp).toISOString(), text: e.message })));
-      return loginResult(log, phase);
+      if (stopped) run.set({ removed: true });
+      await ctx.pause(5);
+      const log = await aws.a(['logs', 'get-log-events', '--log-group-name', group, '--log-stream-name', `${family}/app/${short(task)}`, '--start-from-head'], (d) => d.events.map((e) => ({ at: new Date(e.timestamp).toISOString(), text: e.message })));
+      return loginResult(log, phase, stopped);
     },
-    async remove(ctx) {
-      const defs = await aws.a(['ecs', 'list-task-definitions', '--family-prefix', THROWAWAY], (d) => d.taskDefinitionArns);
-      if (!defs.ok) throw new Error('cannot list the throwaway task definitions');
-      for (const arn of defs.data) {
-        await aws.do(ctx, 'delete', ['ecs', 'deregister-task-definition', '--task-definition', arn]);
-        await aws.do(ctx, 'delete', ['ecs', 'delete-task-definitions', '--task-definitions', arn]);
-        ctx.leftovers.delete(`task definition ${short(arn)}`);
+    async remove(ctx, t) {
+      if (t.kind === 'ECS task') {
+        const found = t.arn ? { ok: true, data: [t.arn] } : await aws.a(['ecs', 'list-tasks', '--cluster', aws.cluster, '--started-by', t.name], (d) => d.taskArns, GONE);
+        if (!found.ok) throw new Stop('the throwaway task cannot be listed', found.error);
+        for (const arn of found.data) await aws.do(ctx, 'delete', ['ecs', 'stop-task', '--cluster', aws.cluster, '--task', arn], { removesOwnThrowaway: true });
+        return;
+      }
+      const found = t.arn ? { ok: true, data: [t.arn] } : await aws.a(['ecs', 'list-task-definitions', '--family-prefix', t.name], (d) => d.taskDefinitionArns.filter((x) => x.split('/').at(-1).split(':')[0] === t.name), GONE);
+      if (!found.ok) throw new Stop('the throwaway task definition cannot be listed', found.error);
+      for (const arn of found.data) {
+        await aws.do(ctx, 'delete', ['ecs', 'deregister-task-definition', '--task-definition', arn], { removesOwnThrowaway: true });
+        await aws.do(ctx, 'delete', ['ecs', 'delete-task-definitions', '--task-definitions', arn], { removesOwnThrowaway: true });
       }
     },
   },
 };
 
 // ECS is ready on a task definition when its deployment is complete, at least
-// one task runs, and no older deployment is still there.
+// one task runs, and no older deployment is still there. serving is the moment
+// before that, when the old deployment has drained away and only the rollout
+// state is late.
 export function awsState(deployments, digest) {
   const rev = (d) => d?.taskDefinition.split(':').at(-1) ?? null;
   const primary = deployments.find((d) => d.status === 'PRIMARY');
   const old = deployments.find((d) => d.status === 'ACTIVE' && d.runningCount > 0);
-  const done = primary.rolloutState === 'COMPLETED' && primary.runningCount > 0 && deployments.length === 1;
-  return { latest: rev(primary), ready: done ? rev(primary) : rev(old), digest, settled: done };
+  const alone = primary.runningCount > 0 && deployments.length === 1;
+  const done = primary.rolloutState === 'COMPLETED' && alone;
+  return { latest: rev(primary), ready: done ? rev(primary) : rev(old), digest, settled: done, serving: alone && primary.rolloutState !== 'FAILED' };
 }
 
-function loginResult(log, phase) {
+function loginResult(log, phase, ended = true) {
   if (!log.ok) return log;
-  const said = (s) => log.data.some((l) => l.text.includes(s));
+  const said = (s) => log.data.filter((l) => l.text.includes(s)).length;
   if (!said('schema is current') && !said('28P01')) return { ok: false, error: 'the throwaway login ended without an answer', lines: log.data };
-  return { ok: true, data: { phase, attempts: 1, succeeded: said('schema is current') ? 1 : 0 }, lines: log.data, complete: true };
+  return { ok: true, data: { phase, attempts: 1, succeeded: said('schema is current') ? 1 : 0, noAnswer: 0 }, lines: log.data, complete: ended };
 }
 
 // One Started event per update. The correlation ID does not tell updates
 // apart, because Crossplane sent three real ones under the same ID.
 export const azureWrites = (events, service) => events.filter((e) => /^microsoft\.app\/containerapps\/write$/i.test(e.operationName.value)
-  && e.status.value === 'Started' && e.resourceId.toLowerCase().endsWith(`/${service}`)).length;
+  && e.status.value === 'Started' && e.resourceId.toLowerCase().endsWith(`/${service}`)).map((e) => ({ at: new Date(e.eventTimestamp).toISOString(), kind: 'update' }));
 
 const APPS = 'rg-idp-platform-us-east-apps';
 const DATA = 'rg-idp-platform-us-east-data';
 const azure = {
   region: 'eastus2',
   a: (args, map, o) => readJson('az', [...args, '-o', 'json'], map, o),
-  async ids() { return this.a(['account', 'show'], (d) => ({ SUBSCRIPTION_ID: d.id, TENANT_ID: d.tenantId })); },
+  async ids() {
+    const [sub, tenant] = [await terraform('azure', 'subscription_id'), await terraform('azure', 'tenant_id')];
+    if (!sub.ok || !tenant.ok) return sub.ok ? tenant : sub;
+    const have = await this.a(['account', 'show'], (d) => ({ SUBSCRIPTION_ID: d.id, TENANT_ID: d.tenantId }));
+    if (!have.ok) return have;
+    return have.data.SUBSCRIPTION_ID === sub.data && have.data.TENANT_ID === tenant.data ? have : { ok: false, error: 'the Azure login is another subscription or tenant than the platform uses' };
+  },
   show(t) { return this.a(['containerapp', 'show', '-n', t.service, '-g', APPS]); },
   async state(t) {
     const r = await this.show(t);
@@ -174,17 +230,22 @@ const azure = {
     const c = r.data?.properties.template.containers[0].resources;
     return r.ok ? { ok: true, data: `${c.cpu} cpu ${c.memory} memory` } : r;
   },
-  writes(t, since) {
-    return this.a(['monitor', 'activity-log', 'list', '-g', APPS, '--start-time', since, '--max-events', '1000'], (d) => ({
-      complete: d.length < 1000,
-      count: azureWrites(d, t.service),
-    }), { timeout: 60 });
+  // The whole subscription, so that newestAt can move on when this app is quiet.
+  audit(t, since) {
+    return this.a(['monitor', 'activity-log', 'list', '--start-time', since, '--max-events', '5000'], (d) => ({
+      complete: d.length < 5000,
+      newestAt: d.map((e) => new Date(e.eventTimestamp).toISOString()).sort().at(-1) ?? null,
+      events: azureWrites(d, t.service),
+    }), { timeout: 90 });
   },
   // The console log of a revision that fails is only there while a replica
   // runs, so the runner asks again and again during the watch.
   async appLog(t) {
     const s = await this.state(t);
-    return s.ok ? this.console(t.service, `${t.service}--${s.data.latest}`) : s;
+    if (!s.ok) return s;
+    const r = await this.console(t.service, `${t.service}--${s.data.latest}`);
+    if (r.ok) r.data.lines = r.data.lines.map((l) => ({ ...l, revision: s.data.latest }));
+    return r;
   },
   async console(name, revision) {
     const r = await read('az', ['containerapp', 'logs', 'show', '-n', name, '-g', APPS, ...(revision ? ['--revision', revision] : []), '--type', 'console', '--tail', '300', '--format', 'json'], { timeout: 40 });
@@ -217,11 +278,29 @@ const azure = {
     return this.a(['role', 'assignment', 'list', '--assignee', mine[1].principalId, '--all'], (d) => ({ perApp: true, extraRights: d.length !== 1 || !/\/secrets\//.test(d[0].scope) }));
   },
   async regionOf(t) { const r = await this.show(t); return r.ok ? { ok: true, data: r.data.location.toLowerCase().replaceAll(' ', '') } : r; },
-  async inventory(t) {
-    const mine = (d) => d.map((x) => x.name).filter((n) => n.startsWith(`idp-${t.team}-`) || n.startsWith(`id-idp-${t.team}-`));
-    return all(await this.a(['containerapp', 'list', '-g', APPS], mine), await this.a(['postgres', 'flexible-server', 'list', '-g', DATA], mine), await this.a(['identity', 'list', '-g', 'rg-idp-platform-app-identities'], mine));
+  async named(t) {
+    const db = await this.a(['postgres', 'flexible-server', 'list', '-g', DATA], (d) => {
+      const [x, ...more] = d.map((i) => i.name).filter((n) => n.startsWith(`idp-${t.team}-${t.database}-`));
+      if (!x || more.length) throw new Error('expected one server');
+      return x;
+    });
+    return db.ok ? { ok: true, data: { service: t.service, database: db.data, secret: `idp-${t.team}-${t.database}`, identity: `id-${t.service}` } } : db;
   },
-  retained(t) { return this.a(['postgres', 'flexible-server', 'list', '-g', DATA], (d) => d.map((x) => x.name).filter((n) => n.startsWith(`idp-${t.team}-${t.database}`))); },
+  // Secrets are listed through Resource Manager, which gives names and never
+  // values, so the runner needs no right on the vault's own data.
+  async lists() {
+    const names = (d) => d.map((x) => x.name);
+    const vault = await terraform('azure', 'key_vault_id');
+    return join4({
+      service: await this.a(['containerapp', 'list', '-g', APPS], names, GONE),
+      database: await this.a(['postgres', 'flexible-server', 'list', '-g', DATA], names, GONE),
+      secret: vault.ok ? await this.a(['rest', '--method', 'get', '--url', `${vault.data}/secrets?api-version=2023-07-01`], (d) => {
+        if (d.nextLink) throw new Error('more than one page');
+        return names(d.value);
+      }, GONE) : vault,
+      identity: await this.a(['identity', 'list', '-g', 'rg-idp-platform-app-identities'], names, GONE),
+    });
+  },
   // A throwaway app without ingress that runs the migrate command against one
   // vault version. It restarts until it is removed, and logs each login.
   proof: {
@@ -243,43 +322,45 @@ const azure = {
           template: { containers: [{ name: 'app', image: c.image, args: ['migrate'], env: c.env, resources: { cpu: c.resources.cpu, memory: c.resources.memory } }], scale: { minReplicas: 1, maxReplicas: 1 } },
         },
       };
-      const file = join(mkdtempSync(join(tmpdir(), 'scenario-')), 'throwaway.yaml');
-      writeFileSync(file, JSON.stringify(spec));
-      const name = `${THROWAWAY}-${phase}`;
-      ctx.leftovers.add(`container app ${name}`);
-      await act(ctx, 'apply', 'az', ['containerapp', 'create', '-n', name, '-g', APPS, '--yaml', file, '-o', 'none'], { timeout: 300 });
+      const name = `${ctx.throwaway}-${phase}`;
+      ctx.plan('container app', name);
+      // The spec names the subscription, so it does not stay behind.
+      const dir = mkdtempSync(join(tmpdir(), 'scenario-'));
+      try {
+        writeFileSync(join(dir, 'throwaway.yaml'), JSON.stringify(spec), { mode: 0o600 });
+        await act(ctx, 'apply', 'az', ['containerapp', 'create', '-n', name, '-g', APPS, '--yaml', join(dir, 'throwaway.yaml'), '-o', 'none'], { timeout: 300 });
+      } finally { rmSync(dir, { recursive: true, force: true }); }
       let result = { ok: false, error: 'no log yet' };
       for (let i = 0; i < 20 && !result.ok; i += 1) {
-        await sleep(5);
+        await ctx.pause(5);
         const log = await azure.console(name);
         result = loginResult(log.ok ? { ok: true, data: log.data.lines } : log, phase);
       }
       return result;
     },
-    async remove(ctx) {
-      const r = await azure.a(['containerapp', 'list', '-g', APPS], (d) => d.map((x) => x.name).filter((n) => n.startsWith(THROWAWAY)));
-      if (!r.ok) throw new Error('cannot list the throwaway apps');
-      for (const name of r.data) {
-        await act(ctx, 'delete', 'az', ['containerapp', 'delete', '-n', name, '-g', APPS, '-y', '-o', 'none'], { timeout: 300 });
-        ctx.leftovers.delete(`container app ${name}`);
-      }
+    // Never made, or already gone, is fine. A list that fails is not.
+    async remove(ctx, t) {
+      const r = await azure.a(['containerapp', 'list', '-g', APPS], (d) => d.map((x) => x.name), GONE);
+      if (!r.ok) throw new Stop('the container apps cannot be listed', r.error);
+      if (r.data.includes(t.name)) await act(ctx, 'delete', 'az', ['containerapp', 'delete', '-n', t.name, '-g', APPS, '-y', '-o', 'none'], { timeout: 300, removesOwnThrowaway: true });
     },
   },
 };
 
-let project;
 const gcp = {
   region: 'us-east1',
-  async project() {
-    project ??= process.env.IDP_GCP_PROJECT || (await read('terraform', [`-chdir=${join(ROOT, 'bootstrap/gcp/crossplane-auth')}`, 'output', '-raw', 'project_id'], { env: { AWS_PROFILE: process.env.AWS_PROFILE ?? 'mgmt' } })).out?.trim();
-    return /^[a-z][a-z0-9-]{4,28}[a-z0-9]$/.test(project ?? '') ? project : (project = undefined);
-  },
+  async project() { const r = await terraform('gcp', 'project_id'); return r.ok && /^[a-z][a-z0-9-]{4,28}[a-z0-9]$/.test(r.data) ? r.data : undefined; },
   async g(args, map, o) {
     const p = await this.project();
-    return p ? readJson('gcloud', [...args, '--project', p, '--format=json'], map, o) : { ok: false, error: 'the project ID is not known, set IDP_GCP_PROJECT' };
+    return p ? readJson('gcloud', [...args, '--project', p, '--format=json'], map, o) : { ok: false, error: 'the project ID is not known from Terraform' };
   },
   async do(ctx, flag, args, o) { return act(ctx, flag, 'gcloud', [...args, '--quiet', '--project', await this.project()], { timeout: 300, ...o }); },
-  async ids() { const p = await this.project(); return p ? { ok: true, data: { PROJECT_ID: p } } : { ok: false, error: 'the project ID is not known, set IDP_GCP_PROJECT' }; },
+  async ids() {
+    const p = await this.project();
+    const seen = await this.g(['projects', 'describe', p ?? 'unknown'], (d) => ({ PROJECT_ID: d.projectId, PROJECT_NUMBER: String(d.projectNumber) }));
+    if (!seen.ok) return seen;
+    return seen.data.PROJECT_ID === p ? seen : { ok: false, error: 'the GCP login does not reach the project the platform uses' };
+  },
   show(name) { return this.g(['run', 'services', 'describe', name, '--region', 'us-east1']); },
   async state(t) {
     const r = await this.show(t.service);
@@ -294,16 +375,18 @@ const gcp = {
     const l = r.data?.spec.template.spec.containers[0].resources.limits;
     return r.ok ? { ok: true, data: `${l.cpu} cpu ${l.memory} memory` } : r;
   },
-  async writes(t, since) {
+  async audit(t, since) {
     const p = await this.project();
-    return this.g(['logging', 'read', `logName="projects/${p}/logs/cloudaudit.googleapis.com%2Factivity" AND protoPayload.serviceName="run.googleapis.com" AND timestamp>="${since}"`, '--limit', '1000'], (d) => ({
+    const events = await this.g(['logging', 'read', `logName="projects/${p}/logs/cloudaudit.googleapis.com%2Factivity" AND protoPayload.serviceName="run.googleapis.com" AND timestamp>="${since}"`, '--limit', '1000'], (d) => ({
       complete: d.length < 1000,
-      count: d.filter((e) => /UpdateService|ReplaceService/.test(e.protoPayload.methodName) && e.protoPayload.resourceName.endsWith(`/${t.service}`) && e.operation?.last !== true).length,
+      events: d.filter((e) => /UpdateService|ReplaceService/.test(e.protoPayload.methodName) && e.protoPayload.resourceName.endsWith(`/${t.service}`) && e.operation?.last !== true).map((e) => ({ at: new Date(e.timestamp).toISOString(), kind: 'update' })),
     }), { timeout: 60 });
+    const newest = await this.g(['logging', 'read', `logName:"cloudaudit.googleapis.com" AND timestamp>="${since}"`, '--limit', '1', '--order', 'desc'], (d) => (d[0] ? new Date(d[0].timestamp).toISOString() : null), { timeout: 60 });
+    return !events.ok ? events : !newest.ok ? newest : { ok: true, data: { ...events.data, newestAt: newest.data } };
   },
   logs(service, since, extra = '') {
     return this.g(['logging', 'read', `resource.type="cloud_run_revision" AND resource.labels.service_name="${service}" AND timestamp>="${since}"${extra}`, '--limit', '1000'], (d) => ({
-      complete: d.length < 1000, lines: d.map((e) => ({ at: e.timestamp, text: e.textPayload ?? JSON.stringify(e.jsonPayload ?? e.protoPayload ?? {}) })),
+      complete: d.length < 1000, lines: d.map((e) => ({ at: e.timestamp, text: e.textPayload ?? JSON.stringify(e.jsonPayload ?? e.protoPayload ?? {}), revision: e.resource?.labels?.revision_name?.replace(`${service}-`, '') })),
     }), { timeout: 60 });
   },
   appLog(t, since) { return this.logs(t.service, since, ' AND textPayload:"Migration failed"'); },
@@ -342,15 +425,24 @@ const gcp = {
     }));
   },
   async regionOf(t) { const r = await this.show(t.service); return r.ok ? { ok: true, data: r.data.metadata.labels['cloud.googleapis.com/location'] } : r; },
-  async inventory(t) {
-    const mine = (d) => d.map((x) => (x.metadata?.name ?? x.name).split('/').at(-1)).filter((n) => n.startsWith(`idp-${t.team}-`));
-    return all(
-      await this.g(['run', 'services', 'list'], mine), await this.g(['sql', 'instances', 'list'], mine), await this.g(['secrets', 'list'], mine),
-      await this.g(['iam', 'service-accounts', 'list'], (d) => d.map((a) => a.email.split('@')[0]).filter((n) => n === t.account)),
-    );
+  async named(t) {
+    const r = await this.show(t.service);
+    if (!r.ok) return r;
+    return { ok: true, data: { service: t.service, database: `idp-${t.team}-${t.database}`, secret: `idp-${t.team}-${t.database}`, identity: r.data.spec.template.spec.serviceAccountName.split('@')[0] } };
   },
-  retained(t) { return this.g(['sql', 'instances', 'list'], (d) => d.map((i) => i.name).filter((n) => n.startsWith(`idp-${t.team}-${t.database}`))); },
-  async accountOf(t) { const r = await this.show(t.service); return r.ok ? r.data.spec.template.spec.serviceAccountName.split('@')[0] : undefined; },
+  // Accounts in use by a service that is still there are not orphans. Every
+  // other idp-app- account is.
+  async lists() {
+    const run = await this.g(['run', 'services', 'list'], (d) => d.map((x) => ({ name: x.metadata.name, account: x.spec?.template?.spec?.serviceAccountName?.split('@')[0] })), GONE);
+    const r = join4({
+      service: run.ok ? { ok: true, data: run.data.map((x) => x.name) } : run,
+      database: await this.g(['sql', 'instances', 'list'], (d) => d.map((i) => i.name), GONE),
+      secret: await this.g(['secrets', 'list'], (d) => d.map((x) => x.name.split('/').at(-1)), GONE),
+      identity: await this.g(['iam', 'service-accounts', 'list'], (d) => d.map((a) => a.email.split('@')[0]).filter((n) => n.startsWith('idp-app-')), GONE),
+    });
+    if (r.ok) r.data.orphans = r.data.identity.filter((n) => !run.data.some((x) => x.account === n));
+    return r;
+  },
   // The platform destroys the old secret version once the new one is in, so
   // the throwaway has to be running before the rotation. It keeps the old
   // password it started with. Only an identity token can call it.
@@ -362,37 +454,58 @@ const gcp = {
         if (!r.ok) return r;
         const s = r.data.spec.template.spec;
         const env = s.containers[0].env.filter((e) => e.value !== undefined).map((e) => `${e.name}=${e.value}`).join(',');
-        ctx.leftovers.add(`Cloud Run service ${THROWAWAY}`);
-        await gcp.do(ctx, 'apply', ['run', 'deploy', THROWAWAY, '--region', 'us-east1', '--image', s.containers[0].image, '--service-account', s.serviceAccountName, '--no-allow-unauthenticated', '--port', '8080',
+        ctx.plan('Cloud Run service', ctx.throwaway);
+        await gcp.do(ctx, 'apply', ['run', 'deploy', ctx.throwaway, '--region', 'us-east1', '--image', s.containers[0].image, '--service-account', s.serviceAccountName, '--no-allow-unauthenticated', '--port', '8080',
           '--min-instances', '1', '--max-instances', '1', '--no-cpu-throttling', '--network', 'idp-platform-us-east', '--subnet', 'idp-platform-us-east', '--vpc-egress', 'private-ranges-only',
           '--set-env-vars', env, '--set-secrets', `DB_PASSWORD=idp-${ctx.target.team}-${ctx.target.database}:${version}`]);
       }
-      const svc = await gcp.show(THROWAWAY);
+      const svc = await gcp.show(ctx.throwaway);
       const token = await read('gcloud', ['auth', 'print-identity-token']);
       if (!svc.ok || !token.ok) return { ok: false, error: svc.error ?? token.error };
-      const since = new Date().toISOString();
+      const since = now();
       const attempts = phase === 'before' ? 1 : 40;
       const ask = () => fetch(`${svc.data.status.url}/items/${ctx.rowId}`, { headers: { Authorization: `Bearer ${token.out.trim()}` }, signal: AbortSignal.timeout(20000) }).then((r) => r.status, () => 0);
       const codes = await Promise.all(Array.from({ length: attempts }, ask));
-      const result = { ok: true, data: { phase, attempts, succeeded: codes.filter((c) => c === 200).length }, lines: [], complete: true };
-      for (let i = 0; phase === 'after' && i < 8; i += 1) {
-        await sleep(10);
-        const log = await gcp.logs(THROWAWAY, since);
+      const result = { ok: true, data: { phase, attempts, succeeded: codes.filter((c) => c === 200).length, noAnswer: codes.filter((c) => c === 0).length }, lines: [], complete: phase === 'before' };
+      // One refusal per attempt has to be in the log, and logs arrive late.
+      for (let i = 0; phase === 'after' && i < ctx.limits.logWait / 10; i += 1) {
+        await ctx.pause(10);
+        const log = await gcp.logs(ctx.throwaway, since);
         if (!log.ok) continue;
         Object.assign(result, log.data);
-        if (result.lines.some((l) => l.text.includes('28P01'))) break;
+        if (result.lines.filter((l) => l.text.includes('28P01')).length >= attempts) break;
       }
       return result;
     },
-    async remove(ctx) {
-      const r = await gcp.g(['run', 'services', 'list'], (d) => d.map((x) => x.metadata.name).includes(THROWAWAY));
-      if (!r.ok) throw new Error('cannot list the Cloud Run services');
-      if (r.data) await gcp.do(ctx, 'delete', ['run', 'services', 'delete', THROWAWAY, '--region', 'us-east1']);
-      ctx.leftovers.delete(`Cloud Run service ${THROWAWAY}`);
+    async remove(ctx, t) {
+      const r = await gcp.g(['run', 'services', 'list'], (d) => d.map((x) => x.metadata.name), GONE);
+      if (!r.ok) throw new Stop('the Cloud Run services cannot be listed', r.error);
+      if (r.data.includes(t.name)) await gcp.do(ctx, 'delete', ['run', 'services', 'delete', t.name, '--region', 'us-east1'], { removesOwnThrowaway: true });
     },
   },
 };
 
 export const CLOUDS = { aws, azure, gcp };
-export const inventory = async (t) => CLOUDS[t.cloud].inventory(t);
-export const retained = async (t) => list(await CLOUDS[t.cloud].retained(t));
+
+// The four things a retirement has to remove, by name, and each one seen in
+// the cloud. Without this there is nothing to compare "gone" with.
+export async function before(t) {
+  const names = await CLOUDS[t.cloud].named(t);
+  if (!names.ok) return names;
+  const lists = await CLOUDS[t.cloud].lists();
+  if (!lists.ok) return lists;
+  const missing = Object.keys(names.data).filter((k) => !lists.data[k].includes(names.data[k]));
+  return missing.length ? { ok: false, error: `not found in the cloud by name, ${missing.join(', ')}` } : { ok: true, data: { names: names.data } };
+}
+
+export async function after(t, names) {
+  const lists = await CLOUDS[t.cloud].lists();
+  if (!lists.ok) return lists;
+  const { orphans = [], ...kinds } = lists.data;
+  const mine = (n) => [`idp-${t.team}-`, `id-idp-${t.team}-`, `idp/${t.team}/`].some((p) => n.startsWith(p));
+  const known = Object.values(names);
+  return { ok: true, data: {
+    present: Object.keys(names).filter((k) => kinds[k].includes(names[k])),
+    others: [...new Set([...Object.values(kinds).flat().filter(mine), ...orphans])].filter((n) => !known.includes(n)),
+  } };
+}

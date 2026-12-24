@@ -2,12 +2,11 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { act, read, readJson, sleep } from './exec.mjs';
-import * as change from './change.mjs';
+import { act, read, readJson, Stop } from './exec.mjs';
 
 export const REPO = 'jordann6/idp-platform';
 export const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
-const must = (r, what) => { if (!r.ok) throw new Error(`${what}. ${r.error}`); return r.data ?? r.out; };
+const must = (r, what) => { if (!r.ok) throw new Stop(what, r.error); return r.data ?? r.out; };
 
 // GitHub needs some seconds to register checks after a push. A required check
 // that is not there yet is waited for, never judged.
@@ -19,42 +18,75 @@ export function checksVerdict(checks, required) {
   return required.every((n) => named(n).every((c) => c.bucket === 'pass')) ? 'pass' : 'fail';
 }
 
-export async function mainFile(path) {
-  const r = await read('gh', ['api', '-H', 'Accept: application/vnd.github.raw', `repos/${REPO}/contents/${path}?ref=main`]);
-  return must(r, `cannot read ${path} on main`);
+// GitHub's clock minus this one, from the Date header. The header has whole
+// seconds, so half a second is added and half a second stays uncertain.
+export async function clockOffset() {
+  let best = null;
+  for (let i = 0; i < 3; i += 1) {
+    const before = Date.now();
+    const r = await read('gh', ['api', '-i', 'rate_limit']);
+    const after = Date.now();
+    const at = r.ok ? Date.parse(r.out.match(/^date: (.+?)\r?$/im)?.[1]) : NaN;
+    if (Number.isNaN(at)) continue;
+    const sample = { offsetMs: Math.round(at + 500 - (before + after) / 2), uncertainMs: Math.round((after - before) / 2 + 500) };
+    if (!best || sample.uncertainMs < best.uncertainMs) best = sample;
+  }
+  return best;
 }
+
+export const mainSha = async () => must(await readJson('gh', ['api', `repos/${REPO}/commits/main`], (d) => d.sha), 'main cannot be read');
+export async function fileAt(path, ref) {
+  return must(await read('gh', ['api', '-H', 'Accept: application/vnd.github.raw', `repos/${REPO}/contents/${path}?ref=${ref}`]), `${path} cannot be read`);
+}
+export const mainFile = async (path) => fileAt(path, 'main');
 
 export async function prInfo(n) {
-  return must(await readJson('gh', ['pr', 'view', String(n), '-R', REPO, '--json', 'state,headRefOid,mergeStateStatus,files,mergedAt,mergeCommit']), `cannot read PR ${n}`);
+  return must(await readJson('gh', ['pr', 'view', String(n), '-R', REPO, '--json', 'state,baseRefName,headRefOid,mergeStateStatus,files,mergedAt,mergeCommit']), `PR ${n} cannot be read`);
 }
 
-export async function prFile(n, path) {
-  const { headRefOid } = await prInfo(n);
-  return must(await read('gh', ['api', '-H', 'Accept: application/vnd.github.raw', `repos/${REPO}/contents/${path}?ref=${headRefOid}`]), `cannot read ${path} in PR ${n}`);
+const same = (a, b) => a.length === b.length && [...a].sort().join('\n') === [...b].sort().join('\n');
+
+// expect(get) returns { path: content }, null for a file that must be gone,
+// computed from main as it is now. The pull request must hold exactly that.
+async function verify(n, info, head, expect) {
+  const sha = await mainSha();
+  const want = await expect((path) => fileAt(path, sha), (path) => fileAt(path, head), info.files.map((f) => f.path));
+  if (!same(info.files.map((f) => f.path), Object.keys(want))) throw new Stop(`PR ${n} does not change exactly the expected files`);
+  const gone = Object.keys(want).filter((p) => want[p] === null);
+  if (gone.length) {
+    const tree = must(await readJson('gh', ['api', `repos/${REPO}/git/trees/${head}?recursive=1`], (d) => {
+      if (d.truncated || !d.tree.some((f) => f.path === 'README.md')) throw new Error('not the whole tree');
+      return d.tree.map((f) => f.path);
+    }), `the files of PR ${n} cannot be listed`);
+    if (gone.some((p) => tree.includes(p))) throw new Stop(`PR ${n} does not delete the file it should`);
+  }
+  for (const p of Object.keys(want)) if (want[p] !== null && await fileAt(p, head) !== want[p]) throw new Stop(`PR ${n} changes ${p} in another way than expected`);
 }
 
-async function patchId(n) {
-  const diff = must(await read('gh', ['pr', 'diff', String(n), '-R', REPO]), `cannot read the diff of PR ${n}`);
-  const id = must(await read('git', ['patch-id', '--stable'], { input: diff }), 'git patch-id failed').split(' ')[0];
-  if (!id) throw new Error(`PR ${n} has no diff`);
-  return id;
-}
-
-// Merges one pull request that touches nothing but the expected files. It
-// stops if the change itself differs after an update from main.
-export async function merge(ctx, n, allowed) {
-  const first = await prInfo(n);
-  if (first.state !== 'OPEN') throw new Error(`PR ${n} is ${first.state}, expected OPEN`);
-  const extra = first.files.map((f) => f.path).filter((p) => !allowed.includes(p));
-  if (extra.length) throw new Error(`PR ${n} also changes ${extra.join(', ')}`);
-  const required = must(await readJson('gh', ['api', `repos/${REPO}/branches/main/protection/required_status_checks`], (d) => d.contexts), 'cannot read the required checks');
-  const want = await patchId(n);
-  for (let attempt = 0; attempt < 5; attempt += 1) {
-    if ((await prInfo(n)).mergeStateStatus === 'BEHIND') {
+// Merges one pull request into main, pinned to one head commit from the first
+// read to the merge. Only this run's own update from main may move the head,
+// and then everything is read and checked again.
+export async function merge(ctx, n, expect) {
+  const required = must(await readJson('gh', ['api', `repos/${REPO}/branches/main/protection/required_status_checks`], (d) => d.contexts), 'the required checks cannot be read');
+  let pinned = null;
+  for (let round = 0; round < 5; round += 1) {
+    let info = await prInfo(n);
+    const check = (i) => {
+      if (i.state !== 'OPEN') throw new Stop(`PR ${n} is ${i.state}, expected OPEN`);
+      if (i.baseRefName !== 'main') throw new Stop(`PR ${n} does not target main`);
+      if (pinned && i.headRefOid !== pinned) throw new Stop(`PR ${n} got a new commit during the run`);
+    };
+    check(info);
+    pinned = info.headRefOid;
+    if (info.mergeStateStatus === 'BEHIND') {
+      await verify(n, info, pinned, expect);
       await act(ctx, 'merge', 'gh', ['pr', 'update-branch', String(n), '-R', REPO]);
-      await sleep(10);
+      for (let i = 0; i < 30 && info.headRefOid === pinned; i += 1) { await ctx.pause(4); info = await prInfo(n); }
+      if (info.headRefOid === pinned) throw new Stop(`PR ${n} was not updated from main`);
+      pinned = null;
+      continue;
     }
-    const { headRefOid } = await prInfo(n);
+    await verify(n, info, pinned, expect);
     let verdict = 'waiting';
     for (let i = 0; i < 180 && verdict === 'waiting'; i += 1) {
       const r = await read('gh', ['pr', 'checks', String(n), '-R', REPO, '--json', 'name,bucket']);
@@ -63,35 +95,37 @@ export async function merge(ctx, n, allowed) {
       let checks = [];
       try { checks = JSON.parse(r.out || '[]'); } catch { /* read again */ }
       verdict = checksVerdict(checks, required);
-      if (verdict === 'waiting') await sleep(10);
+      if (verdict === 'waiting') await ctx.pause(10);
     }
-    if (verdict !== 'pass') throw new Error(`PR ${n} not merged, its checks ended as ${verdict}`);
-    if (await patchId(n) !== want) throw new Error(`PR ${n} not merged, its diff changed`);
+    if (verdict !== 'pass') throw new Stop(`PR ${n} not merged, its checks ended as ${verdict}`);
+    info = await prInfo(n);
+    check(info);
+    if (info.mergeStateStatus === 'BEHIND') continue;
+    let failure = null;
     try {
-      await act(ctx, 'merge', 'gh', ['pr', 'merge', String(n), '-R', REPO, '--squash', '--match-head-commit', headRefOid]);
-    } catch (e) {
-      if (/refused/.test(e.message)) throw e;
-      ctx.say(`PR ${n} attempt ${attempt + 1} not accepted`);
+      await act(ctx, 'merge', 'gh', ['pr', 'merge', String(n), '-R', REPO, '--squash', '--match-head-commit', pinned]);
+    } catch (e) { failure = e; }
+    // Read the state even after a stop. A merge that went through is recorded.
+    for (let i = 0; i < 5; i += 1) {
+      info = await prInfo(n);
+      if (info.state === 'MERGED') return { mergedAt: info.mergedAt, commit: info.mergeCommit.oid };
+      if (failure && ctx.aborted) throw failure;
+      await ctx.pause(3);
     }
-    await sleep(4);
-    const after = await prInfo(n);
-    if (after.state === 'MERGED') return { mergedAt: after.mergedAt, commit: after.mergeCommit.oid };
+    ctx.say(`PR ${n} round ${round + 1} not accepted`);
   }
-  throw new Error(`PR ${n} not merged after 5 attempts`);
+  throw new Stop(`PR ${n} not merged after 5 rounds`);
 }
 
 // Writes the change on a new branch from main and opens the pull request.
-export async function openPr(ctx, { title, body, branch, edit }) {
+export async function openPr(ctx, { title, body, branch, expect }) {
   const dir = mkdtempSync(join(tmpdir(), 'scenario-pr-'));
   const git = (...args) => act(ctx, 'openPr', 'git', ['-C', dir, ...args]);
   await act(ctx, 'openPr', 'git', ['-C', ROOT, 'fetch', '-q', 'origin', 'main']);
   await act(ctx, 'openPr', 'git', ['-C', ROOT, 'worktree', 'add', '-q', '-b', branch, dir, 'origin/main']);
   try {
-    edit({
-      get: (p) => readFileSync(join(dir, p), 'utf8'),
-      set: (p, text) => writeFileSync(join(dir, p), text),
-      remove: (p) => rmSync(join(dir, p)),
-    });
+    const want = await expect((p) => readFileSync(join(dir, p), 'utf8'));
+    for (const [p, text] of Object.entries(want)) if (text === null) rmSync(join(dir, p)); else writeFileSync(join(dir, p), text);
     must(await read(join(dir, 'scripts', 'check-claim-entities.sh'), [], { cwd: dir }), 'the claim and catalog files do not match');
     await git('add', '-A', 'claims', 'backstage/catalog/resources');
     await git('commit', '-q', '-m', title);
@@ -102,4 +136,19 @@ export async function openPr(ctx, { title, body, branch, edit }) {
     await read('git', ['-C', ROOT, 'worktree', 'remove', '--force', dir]);
   }
 }
-export { change };
+
+// A fresh checkout of main that holds the given merge, for one read-only use.
+export async function withMain(commit, use) {
+  const dir = mkdtempSync(join(tmpdir(), 'scenario-main-'));
+  const git = async (...args) => must(await read('git', ['-C', ROOT, ...args]), 'a fresh checkout of main cannot be made');
+  try {
+    await git('fetch', '-q', 'origin', 'main');
+    await git('worktree', 'add', '-q', '--detach', dir, 'origin/main');
+    must(await read('git', ['-C', dir, 'merge-base', '--is-ancestor', commit, 'HEAD']), 'the fresh checkout does not hold the merge yet');
+    return await use(dir);
+  } catch (e) {
+    return { ok: false, error: `${e.message}. ${e.detail ?? ''}` };
+  } finally {
+    await read('git', ['-C', ROOT, 'worktree', 'remove', '--force', dir]);
+  }
+}

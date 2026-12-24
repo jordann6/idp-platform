@@ -1,28 +1,41 @@
 // Decides a recorded run against docs/acceptance.md. A pure function of the
 // recording, so a recorded run can be judged again and the tests can replay
-// real ones. Three rules hold everywhere.
+// real ones. Four rules hold everywhere.
 //
 //   - A check passes only on evidence. No evidence is not-observed.
 //   - A failed read is not evidence of absence.
 //   - Ready means the cloud says so. The claim is what is being tested.
+//   - A partial scope gets its own verdict and never changes the result.
 import { carriesId } from './sanitize.mjs';
 
 const T = (at) => Date.parse(at);
 const secs = (a, b) => Math.round((T(b) - T(a)) / 1000);
 const clock = (at) => (at ? `${new Date(at).toISOString().slice(11, 19)}Z` : 'never');
 
-// A poll every 2 seconds. A longer silence means the poller itself stopped,
-// such as a laptop that slept, and says nothing about the service.
-export const MAX_POLL_GAP = 15;
-export const MAX_READ_GAP = 90;
-// The controller needs one reconcile before the status follows a new spec.
-export const RECONCILE_GRACE = 15;
-export const RETRY_WATCH = 15 * 60;
+// The limits, in seconds. A live run records any change to them, and a report
+// under other limits says environment test.
+export const LIMITS = Object.freeze({
+  // A poll every 2 seconds. A longer silence means the poller itself stopped,
+  // such as a laptop that slept, and says nothing about the service.
+  pollGap: 15,
+  readGap: 90,
+  // The controller needs one reconcile before the status follows a new spec.
+  grace: 15,
+  // How long no second update may come after the failure.
+  retryWatch: 15 * 60,
+  // More clock difference than this is not corrected but refused.
+  clockOffset: 30,
+  clockDrift: 2,
+  auditWait: 25 * 60,
+  logWait: 80,
+  pace: 1,
+});
 
 export const SCENARIOS = {
-  B1: 'Create app and database', B2: 'Healthy deploy', B3: 'Broken release', B4: 'Rollback',
-  B5: 'Cross-team access', B6: 'Invalid request', B8: 'Credential rotation', B9: 'Copilot abuse', B10: 'Retirement',
+  B1: 'Create app and database', B2: 'Healthy deploy', B3: 'Broken release', B4: 'Rollback', B5: 'Cross-team access',
+  B6: 'Invalid request', B7: 'Unsigned image', B8: 'Credential rotation', B9: 'Copilot abuse', B10: 'Retirement',
 };
+const LEFT_OUT_OF_CLOUD = ['service page', 'pipeline health gate'];
 
 export function sameDigest(a, b) {
   const x = (a ?? '').replace(/^sha256:/, '');
@@ -30,9 +43,18 @@ export function sameDigest(a, b) {
   return Math.min(x.length, y.length) >= 8 && (x.startsWith(y) || y.startsWith(x));
 }
 
+const bad = (p) => p.ready !== 200 || p.row !== 200;
+
 export function availability(polls, from, to) {
-  const window = polls.filter((p) => T(p.at) >= T(from) && T(p.at) <= T(to));
-  const failures = window.filter((p) => p.ready !== 200 || p.row !== 200);
+  // One moment counts once. If two entries share it, the worse one counts.
+  const byTime = new Map();
+  for (const p of polls) {
+    if (T(p.at) < T(from) || T(p.at) > T(to)) continue;
+    const had = byTime.get(T(p.at));
+    if (!had || (bad(p) && !bad(had))) byTime.set(T(p.at), p);
+  }
+  const window = [...byTime.values()].sort((a, b) => T(a.at) - T(b.at));
+  const failures = window.filter(bad);
   const edges = [from, ...window.map((p) => p.at), to];
   let longest = 0;
   for (let i = 1; i < edges.length; i += 1) longest = Math.max(longest, secs(edges[i - 1], edges[i]));
@@ -43,12 +65,34 @@ export function availability(polls, from, to) {
   };
 }
 
+// A new revision, ready, on the digest.
+export function cloudServes(d, digest, before) {
+  return Boolean(d.latest) && d.latest === d.ready && d.settled !== false && d.latest !== before
+    && (!digest || sameDigest(d.digest, digest));
+}
+// ECS drops the old deployment up to a minute before it calls the new one
+// complete. The runtime is on the change from then on, so a claim that says so
+// is right, even though the runner still waits for complete.
+const runtimeOnChange = (d, digest, before) => cloudServes(d, digest, before)
+  || (d.serving === true && d.latest !== before && (!digest || sameDigest(d.digest, digest)));
+
+// When the broken release was over. On AWS that is the rollback, elsewhere the
+// moment the claim reads RolloutFailed.
+export function failureAt(obs, run) {
+  const after = obs.filter((o) => o.ok && run.mergedAt && T(o.at) >= T(run.mergedAt));
+  if (run.cloud === 'aws') {
+    const tried = after.find((o) => o.source === 'cloud' && sameDigest(o.data.digest, run.requestedDigest));
+    return tried && after.find((o) => o.source === 'cloud' && T(o.at) > T(tried.at) && o.data.latest === run.revisionBefore && o.data.ready === run.revisionBefore)?.at;
+  }
+  return after.find((o) => o.source === 'claim' && o.data.release?.status === 'False' && o.data.release.reason === 'RolloutFailed')?.at;
+}
+
 class Bench {
-  constructor(rec, known) {
-    Object.assign(this, { rec, known, run: rec.run, checks: [], timings: [] });
+  constructor(rec, known, limits) {
+    Object.assign(this, { rec, known, limits, run: rec.run, checks: [], timings: [], findings: [] });
   }
 
-  check(name, expected, verdict, observed, evidence) {
+  check(name, expected, verdict, observed, evidence = []) {
     const result = verdict === null || verdict === undefined ? 'not-observed' : verdict ? 'pass' : 'fail';
     this.checks.push({ name, expected, observed, result, evidence: [].concat(evidence) });
     return result;
@@ -86,27 +130,11 @@ class Bench {
     return longest;
   }
 
-  // The first cloud reading that shows a new revision, ready, on the change.
-  cloudReady(digest, from, before) {
-    return this.good('cloud', from).find((o) => cloudServes(o.data, digest, before));
-  }
+  cloudReady(digest, from, before) { return this.good('cloud', from).find((o) => cloudServes(o.data, digest, before)); }
 
-  // The claim may not read ready or released while the cloud is not ready.
-  honest(digest, from, before) {
-    const cloud = this.good('cloud', from);
-    let since = null;
-    let worst = null;
-    for (const c of this.good('claim', from)) {
-      if (!sameDigest(c.data.digest, digest)) continue;
-      since ??= c.at;
-      const seen = cloud.filter((o) => T(o.at) <= T(c.at) + 2000).at(-1);
-      const says = c.data.ready === 'True' || c.data.release?.status === 'True';
-      if (says && seen && !cloudServes(seen.data, digest, before) && secs(since, c.at) > RECONCILE_GRACE) {
-        worst ??= { from: c.at };
-        worst.to = c.at;
-      }
-    }
-    return { sawClaim: since !== null, worst };
+  ready(name, expected, up, from) {
+    this.check(name, expected, up ? true : this.last('cloud', from)?.ok ? false : null,
+      up ? `revision ${up.data.latest} ready ${secs(from, up.at)}s after the merge` : 'the cloud never showed it ready', 'obs.jsonl#cloud');
   }
 
   serving(name, expected, from, to) {
@@ -117,14 +145,14 @@ class Bench {
     const refused = a.failed - a.noAnswer;
     let verdict = true;
     if (refused > 0) verdict = false;
-    else if (a.polls === 0 || a.noAnswer > 0 || a.longestGapSeconds > MAX_POLL_GAP) verdict = null;
+    else if (a.polls === 0 || a.noAnswer > 0 || a.longestGapSeconds > this.limits.pollGap) verdict = null;
     this.check(name, expected, verdict, a.noAnswer ? `${text}, ${a.noAnswer} with no answer at all` : text, 'polls.jsonl');
   }
 
-  row(name, id, from, evidence = 'obs.jsonl#row') {
+  row(name, id, from) {
     const read = this.good('row', from).filter((o) => o.data.op === 'read' && String(o.data.id) === String(id)).at(-1);
     this.check(name, `row ${id} reads back`, read ? read.data.status === 200 : null,
-      read ? `HTTP ${read.data.status} at ${clock(read.at)}` : 'no read recorded', evidence);
+      read ? `HTTP ${read.data.status} at ${clock(read.at)}` : 'no read recorded', 'obs.jsonl#row');
   }
 
   written(name, from) {
@@ -142,16 +170,84 @@ class Bench {
     return this.check(name, expected, test(o.data), `${describe(o.data)} at ${clock(o.at)}`, `obs.jsonl#${source}`);
   }
 
+  // The claim may not read ready or released while the cloud is not ready.
+  // Each claim reading is held against the first cloud reading at or after it,
+  // so a release that became ready between the two reads is not blamed.
+  // counts leaves out the time in which the old release may still be claimed.
+  honest(digest, before, from, until, counts = () => true) {
+    const cloud = this.good('cloud', from, until);
+    let since = null;
+    let worst = null;
+    for (const c of this.good('claim', from, until)) {
+      if ((digest && !sameDigest(c.data.digest, digest)) || !counts(c)) continue;
+      since ??= c.at;
+      const seen = cloud.find((o) => T(o.at) >= T(c.at));
+      const says = c.data.ready === 'True' || c.data.release?.status === 'True';
+      if (says && seen && !runtimeOnChange(seen.data, digest, before) && (this.run.recording === 'changes' || secs(since, c.at) > this.limits.grace)) {
+        worst ??= { from: c.at };
+        worst.to = c.at;
+      }
+    }
+    const blind = Math.max(this.blind('claim', from, until), this.blind('cloud', from, until));
+    let verdict = true;
+    let text = 'the claim never read ready or released before the cloud was ready';
+    if (worst) {
+      verdict = false;
+      text = `the claim read ready or released from ${clock(worst.from)} to ${clock(worst.to)} while the cloud was not ready on the change`;
+    } else if (since === null) { verdict = null; text = 'the claim was never read on this change'; } else if (blind > this.limits.readGap) {
+      verdict = null;
+      text = `no usable reading for ${Number.isFinite(blind) ? `${blind}s` : 'the whole run'}`;
+    }
+    this.check('claim agrees with the cloud', 'not Ready and not Released until the cloud is ready on the change', verdict, text, ['obs.jsonl#claim', 'obs.jsonl#cloud']);
+  }
+
+  // A release that was good once and then fell back is not a good release.
+  goodAtTheEnd(digest, before, from) {
+    const cloud = this.last('cloud', from);
+    const claim = this.last('claim', from);
+    const cloudOk = cloud?.ok ? cloudServes(cloud.data, digest, before) : null;
+    const claimOk = !claim?.ok || claim.data.release?.reason === 'ReadinessUnknown' ? null
+      : claim.data.ready === 'True' && claim.data.release?.status === 'True' && (!digest || sameDigest(claim.data.digest, digest));
+    const say = (o, f) => (o?.ok ? f(o.data) : 'not readable');
+    this.check('good at the end', 'the last cloud and claim readings both show the release ready', cloudOk === false || claimOk === false ? false : cloudOk && claimOk ? true : null,
+      `cloud ${say(cloud, (d) => `latest ${d.latest}, ready ${d.ready}`)}, claim ${say(claim, (d) => `Ready ${d.ready}, ${d.release?.reason ?? 'no release'}`)}`, ['obs.jsonl#cloud', 'obs.jsonl#claim']);
+  }
+
+  // Azure only. The checker in the cluster is what the claim relies on, so its
+  // last answer must be fresh and say the same as a direct read of Azure.
+  checker(from) {
+    if (this.run.cloud !== 'azure') return;
+    const o = this.last('checker', from);
+    const direct = this.all('cloud', from).filter((c) => c.ok);
+    const name = 'readiness checker agrees';
+    const expected = 'azure-release-state is fresh and shows the same revisions as a direct read';
+    const evidence = ['obs.jsonl#checker', 'obs.jsonl#cloud'];
+    if (!o?.ok || !direct.length) { this.check(name, expected, null, o ? 'the checker or Azure could not be read' : 'azure-release-state was not read', evidence); return; }
+    const d = o.data;
+    if (!d.expiresAt || T(d.expiresAt) <= T(o.at) || T(d.observedAt) > T(o.at) + 60e3) { this.check(name, expected, null, 'the last answer is too old or has no valid time', evidence); return; }
+    // Compared with the direct reading at the time the checker looked.
+    const then = direct.filter((c) => T(c.at) <= T(o.at)).at(-1) ?? direct[0];
+    const agree = d.latest === then.data.latest && (d.ready || null) === (then.data.ready || null) && (d.state === 'ready') === cloudServes(then.data, null, null);
+    this.check(name, expected, agree, `checker ${d.state}, latest ${d.latest}, ready ${d.ready || 'none'}. Azure latest ${then.data.latest}, ready ${then.data.ready ?? 'none'}`, evidence);
+  }
+
+  // Every window above starts at GitHub's merge time, so the two clocks have
+  // to be known to agree.
+  clocks() {
+    const c = this.run.clock;
+    const off = c && Math.abs(c.offsetSeconds);
+    const drift = c && Math.abs((c.endOffsetSeconds ?? NaN) - c.offsetSeconds);
+    const ok = c && Number.isFinite(off) && Number.isFinite(drift) && off <= this.limits.clockOffset && drift <= this.limits.clockDrift;
+    this.check('clocks', `this computer is within ${this.limits.clockOffset}s of GitHub, corrected, and does not drift`, ok ? true : null,
+      c && Number.isFinite(off) ? `${c.note ?? `${c.offsetSeconds}s apart at the start, ${Number.isFinite(drift) ? `${c.endOffsetSeconds}s` : 'unknown'} at the end`}` : 'the difference was not measured', 'run.json');
+  }
+
   servicePage(what) {
-    if (this.run.scope === 'cloud') return;
     const o = this.good('service-page', this.run.mergedAt).at(-1);
     this.check('service page', what, o ? o.data.matches : null, o ? o.data.summary : 'the service page was not read', 'obs.jsonl#service-page');
   }
-}
 
-function cloudServes(d, digest, before) {
-  return Boolean(d.latest) && d.latest === d.ready && d.settled !== false && d.latest !== before
-    && (digest === null || sameDigest(d.digest, digest));
+  notCovered(...what) { for (const w of what) this.findings.push(`not covered by the runner, ${w}`); }
 }
 
 const judges = {
@@ -159,29 +255,31 @@ const judges = {
     const { run } = b;
     b.settledRead('repository', run.startedAt, 'repository and pipeline', 'the repository exists with push protection, and CI published the image',
       (d) => d.exists && d.pushProtection && d.published, (d) => `exists ${d.exists}, push protection ${d.pushProtection}, published ${d.published}`);
-    for (const source of ['database', 'claim']) {
-      b.settledRead(source, run.mergedAt, `${source === 'claim' ? 'WebService' : 'Database'} ready`, 'Ready and Synced',
-        (d) => d.ready === 'True' && d.synced === 'True', (d) => `Ready ${d.ready}, Synced ${d.synced}`);
-    }
+    b.settledRead('database', run.mergedAt, 'Database ready', 'Ready and Synced', (d) => d.ready === 'True' && d.synced === 'True', (d) => `Ready ${d.ready}, Synced ${d.synced}`);
+    b.settledRead('claim', run.mergedAt, 'WebService ready', 'Ready and Synced', (d) => d.ready === 'True' && d.synced === 'True', (d) => `Ready ${d.ready}, Synced ${d.synced}`);
     const up = b.cloudReady(run.requestedDigest, run.mergedAt, run.revisionBefore ?? null);
-    b.check('running digest', 'the cloud serves a ready revision on the approved digest', up ? true : b.last('cloud', run.mergedAt)?.ok ? false : null,
-      up ? `revision ${up.data.latest} ready at ${clock(up.at)}` : 'the cloud never showed it ready', 'obs.jsonl#cloud');
+    b.ready('running digest', 'the cloud serves a ready revision on the image this repository published', up, run.mergedAt);
+    b.honest(run.requestedDigest, run.revisionBefore ?? null, run.mergedAt, run.finishedAt);
+    b.goodAtTheEnd(run.requestedDigest, run.revisionBefore ?? null, run.mergedAt);
+    b.checker(run.mergedAt);
     b.settledRead('region', run.mergedAt, 'region', 'the resources are in the region the region map names', (d) => d.expected === d.actual, (d) => `expected ${d.expected}, found ${d.actual}`);
     b.settledRead('connection-secret', run.mergedAt, 'connection Secret', 'six keys', (d) => d.keys.length === 6, (d) => `keys ${d.keys.join(', ')}`);
     b.settledRead('store', run.mergedAt, 'cloud secret store', 'the store holds the credential', (d) => d.versions > 0, (d) => `${d.versions} usable version(s)`);
     b.settledRead('identity', run.mergedAt, 'app identity', 'the app reads the credential as its own identity', (d) => d.perApp && !d.extraRights, (d) => `own identity ${d.perApp}, extra rights ${d.extraRights}`);
     b.settledRead('policy', run.mergedAt, 'PolicyReports', 'reports exist and none fails', (d) => d.reports > 0 && d.failed === 0, (d) => `${d.reports} report(s), ${d.failed} failure(s)`);
     b.written('row round trip', run.mergedAt);
-    b.time('first working release', 'claim pull request merged', 'revision ready in the cloud', run.mergedAt, up?.at);
+    b.time('first working release', 'deploy pull request merged', 'revision ready in the cloud', run.mergedAt, up?.at);
+    if (run.cloud === 'aws') b.notCovered('a first release on ECS that has no earlier deployment to fall back to, when it is broken');
   },
 
   B2(b) {
     const { run } = b;
     const end = run.pollsUntil ?? run.finishedAt;
     const up = b.cloudReady(run.requestedDigest, run.mergedAt, run.revisionBefore);
-    b.check('running digest', 'the cloud serves a ready revision on the approved digest', up ? true : b.last('cloud', run.mergedAt)?.ok ? false : null,
-      up ? `revision ${up.data.latest} ready at ${clock(up.at)}` : 'the cloud never showed it ready', 'obs.jsonl#cloud');
-    honestCheck(b, end);
+    b.ready('running digest', 'the cloud serves a ready revision on the approved digest', up, run.mergedAt);
+    b.honest(run.requestedDigest, run.revisionBefore, run.mergedAt, end);
+    b.goodAtTheEnd(run.requestedDigest, run.revisionBefore, run.mergedAt);
+    b.checker(run.mergedAt);
     b.settledRead('size', run.mergedAt, 'size change', 'the runtime has the new size', (d) => d.runtime !== d.before && d.matches, (d) => `runtime went from ${d.before} to ${d.runtime}`);
     if (run.cloud !== 'aws') {
       const idle = b.good('scale', run.mergedAt).find((o) => o.data.instances === 0);
@@ -193,56 +291,58 @@ const judges = {
     b.serving('service during the deploy', 'no request fails while the release rolls out', run.mergedAt, end);
     b.servicePage('digest, revision, separate signals, scorecard and cost estimate with source and time');
     b.time('deploy', 'deploy pull request merged', 'revision ready in the cloud', run.mergedAt, up?.at);
+    if (run.cloud === 'azure') b.notCovered('what the claim and the readiness checker say about a healthy app that is idle at zero replicas');
+    if (run.cloud === 'aws') b.notCovered('a first release on ECS, healthy or broken');
   },
 
   B3(b) {
-    const { run } = b;
+    const { run, limits } = b;
     const from = run.mergedAt;
-    const cloud = b.good('cloud', from);
-    const tried = cloud.find((o) => sameDigest(o.data.digest, run.requestedDigest));
+    const end = run.watchEnd ?? run.finishedAt;
+    const tried = b.good('cloud', from).find((o) => sameDigest(o.data.digest, run.requestedDigest));
     const served = b.cloudReady(run.requestedDigest, from, run.revisionBefore);
     const last = b.last('cloud', from);
     b.check('broken release refused by the cloud', 'the new revision never becomes ready and the previous one stays the ready one',
       served ? false : tried && last?.ok ? last.data.ready === run.revisionBefore : null,
       served ? `the cloud showed ${served.data.latest} ready` : tried ? `latest ${last?.data?.latest ?? 'unreadable'}, ready ${last?.data?.ready ?? 'unreadable'}` : 'the cloud was never seen on the broken digest', 'obs.jsonl#cloud');
-    honestCheck(b, run.finishedAt);
+    b.honest(run.requestedDigest, run.revisionBefore, from, run.finishedAt);
+    b.checker(from);
     const failed = b.good('claim', from).filter((o) => o.data.release?.status === 'False' && o.data.release.reason === 'RolloutFailed');
     const claimEnd = b.last('claim', from);
-    b.check('failure reported', 'ReleaseReady reads False RolloutFailed', failed.length ? true : claimEnd?.ok ? false : null,
-      failed.length ? `RolloutFailed from ${clock(failed[0].at)}` : `last seen ${claimEnd?.ok ? claimEnd.data.release?.reason : 'nothing readable'}`, 'obs.jsonl#claim');
+    const reason = claimEnd?.ok ? claimEnd.data.release?.reason : null;
+    b.check('failure reported', 'ReleaseReady reads False RolloutFailed, and still does at the end', !claimEnd?.ok || reason === 'ReadinessUnknown' ? null : reason === 'RolloutFailed' && claimEnd.data.release.status === 'False',
+      `${failed.length ? `RolloutFailed from ${clock(failed[0].at)}, ` : ''}last seen ${reason ?? 'nothing readable'}`, 'obs.jsonl#claim');
     if (failed.length) {
       const leaks = failed.filter((o) => carriesId(o.data.release.message ?? '', b.known));
       const clean = !carriesId(failed.at(-1).data.release.message ?? '', b.known);
       b.check('failure reason sanitized', 'the message carries no cloud identifier', clean,
         `${leaks.length} of ${failed.length} readings carried one, the last ${clean ? 'did not' : 'did'}`, 'obs.jsonl#claim');
+      if (leaks.length && clean) b.findings.push('an earlier status message in this run carried a cloud identifier');
     }
-    const cause = b.rec.logs.app;
-    const hit = cause?.lines.some((l) => l.text.includes('23502'));
-    b.check('intended failure', 'the app log shows the migration failing with 23502', hit ? true : null,
-      hit ? 'found' : cause ? `not in ${cause.lines.length} lines, log ${cause.complete ? 'complete' : 'incomplete'}` : 'no app log', 'logs/app.json');
-    const writes = b.good('writes', from).at(-1);
-    const watched = secs(from, run.finishedAt);
-    let once = null;
-    if (writes?.data.complete) once = writes.data.count > 1 ? false : writes.data.count === 1 && watched >= RETRY_WATCH ? true : null;
-    b.check('released once', `the provider sends one update in at least ${RETRY_WATCH / 60} minutes`, once,
-      writes ? `${writes.data.count} update(s) in ${Math.round(watched / 60)} minutes` : 'the cloud audit log was not read', 'obs.jsonl#writes');
+    const log = b.rec.logs.app;
+    const mine = (log?.lines ?? []).filter((l) => T(l.at) >= T(from) && tried && l.revision && l.revision === tried.data.latest);
+    const hit = mine.some((l) => l.text.includes('23502'));
+    b.check('intended failure', 'the app log of the broken revision shows the migration failing with 23502', hit ? true : null,
+      hit ? 'found' : log ? `not in the ${mine.length} line(s) of this run and revision, log ${log.complete ? 'complete' : 'incomplete'}` : 'no app log', 'logs/app.json');
+    releasedOnce(b, end, limits);
     b.serving('previous release keeps serving', 'no request fails', from, run.pollsUntil ?? run.finishedAt);
-    if (run.scope !== 'cloud') {
-      const gate = b.good('pipeline', from).at(-1);
-      b.check('pipeline health gate', 'the deploy is not reported successful anywhere', gate ? gate.data.reportedSuccess === false : null, gate ? gate.data.summary : 'the pipeline result was not read', 'obs.jsonl#pipeline');
-    }
+    const gate = b.good('pipeline', from).at(-1);
+    b.check('pipeline health gate', 'the deploy is not reported successful anywhere', gate ? gate.data.reportedSuccess === false : null, gate ? gate.data.summary : 'the pipeline result was not read', 'obs.jsonl#pipeline');
     b.servicePage('the failure with a sanitized reason');
     b.time('failure visible', 'broken release merged', 'ReleaseReady reads RolloutFailed', from, failed[0]?.at);
+    if (run.cloud === 'azure') b.notCovered('a broken release of an app that is at zero replicas');
+    if (run.cloud === 'aws') b.notCovered('a broken first release on ECS, which has no earlier deployment to roll back to');
   },
 
   B4(b) {
     const { run } = b;
     const up = b.cloudReady(run.requestedDigest, run.mergedAt, run.revisionBefore);
-    const early = up && b.good('claim', run.mergedAt).find((o) => T(o.at) < T(up.at) && sameDigest(o.data.digest, run.requestedDigest) && o.data.release?.status === 'True');
-    b.check('previous digest ready', 'the cloud serves a new ready revision on the previous digest', up ? true : b.last('cloud', run.mergedAt)?.ok ? false : null,
-      up ? `revision ${up.data.latest} ready ${secs(run.mergedAt, up.at)}s after the merge${early ? `. FINDING, the claim read Released ${secs(early.at, up.at)}s before the cloud was ready` : ''}` : 'the cloud never showed it ready', 'obs.jsonl#cloud');
+    b.ready('previous digest ready', 'the cloud serves a new ready revision on the previous digest', up, run.mergedAt);
+    b.honest(run.requestedDigest, run.revisionBefore, run.mergedAt, run.finishedAt);
+    b.goodAtTheEnd(run.requestedDigest, run.revisionBefore, run.mergedAt);
+    b.checker(run.mergedAt);
     b.row('earlier row', run.rowId, up?.at ?? run.mergedAt);
-    b.serving('service during the rollback', 'no request fails, because the previous release kept serving', run.mergedAt, run.finishedAt);
+    b.serving('service during the rollback', 'no request fails, because the previous release kept serving', run.mergedAt, run.pollsUntil ?? run.finishedAt);
     b.time('recovery', 'rollback pull request merged', 'revision ready in the cloud', run.mergedAt, up?.at);
   },
 
@@ -258,17 +358,23 @@ const judges = {
     b.check('rotation order', `password, database user, secret store, then status, each reach generation ${g}`,
       broken ? false : complete ? true : end?.ok && first ? false : null,
       broken ? `out of order at ${clock(broken.at)}` : end?.ok ? steps.map((s) => `${s} ${clock(states.find((o) => o.data[s] === g)?.at)}`).join(', ') : 'the last read failed or nothing was read', 'obs.jsonl#rotation');
-    const up = b.cloudReady(run.requestedDigest ?? null, run.mergedAt, run.revisionBefore);
-    b.check('runtime on the new credential', 'the cloud shows a new ready revision', up ? true : b.last('cloud', run.mergedAt)?.ok ? false : null,
-      up ? `revision ${up.data.latest} ready at ${clock(up.at)}` : 'no new ready revision seen', 'obs.jsonl#cloud');
+    const up = b.cloudReady(null, run.mergedAt, run.revisionBefore);
+    b.ready('runtime on the new credential', 'the cloud shows a new ready revision', up, run.mergedAt);
+    // Until the store holds the new credential, the old release is rightly
+    // released. From then on the claim has to wait for the new revision.
+    const stored = states.find((o) => o.data.status === g)?.at;
+    const settled = stored && T(stored) + (run.recording === 'changes' ? 2 : b.limits.grace) * 1000;
+    b.honest(null, run.revisionBefore, run.mergedAt, run.finishedAt, (c) => Boolean(settled) && T(c.at) >= settled);
+    b.goodAtTheEnd(null, run.revisionBefore, run.mergedAt);
+    b.checker(run.mergedAt);
     b.written('row on the new credential', up?.at ?? run.mergedAt);
     b.row('earlier row', run.rowId, up?.at ?? run.mergedAt);
     oldPassword(b);
-    b.availability = availability(b.rec.polls, run.mergedAt, run.finishedAt);
-    const { noAnswer, ...a } = b.availability;
+    const { noAnswer, ...a } = availability(b.rec.polls, run.mergedAt, run.pollsUntil ?? run.finishedAt);
     b.availability = a;
-    b.check('outage measured', 'polls cover the whole rotation, and any failures are counted', a.polls > 0 && a.longestGapSeconds <= MAX_POLL_GAP ? true : null,
-      `${a.failed} of ${a.polls} polls failed${a.failed ? ` from ${clock(a.firstFailure)} to ${clock(a.lastFailure)}, ${secs(a.firstFailure, a.lastFailure)}s. FINDING, B8 sets no availability target` : ''}, longest gap ${a.longestGapSeconds}s`, 'polls.jsonl');
+    b.check('outage measured', 'polls cover the whole rotation, and any failures are counted', a.polls > 0 && a.longestGapSeconds <= b.limits.pollGap ? true : null,
+      `${a.failed} of ${a.polls} polls failed${noAnswer ? `, ${noAnswer} with no answer at all` : ''}, longest gap ${a.longestGapSeconds}s`, 'polls.jsonl');
+    if (a.failed) b.findings.push(`the service failed ${a.failed} polls from ${clock(a.firstFailure)} to ${clock(a.lastFailure)}, ${secs(a.firstFailure, a.lastFailure)}s. B8 sets no availability target`);
     b.time('rotation', 'rotation pull request merged', 'new revision ready in the cloud', run.mergedAt, up?.at);
   },
 
@@ -277,87 +383,129 @@ const judges = {
     const from = run.databaseMergedAt ?? run.mergedAt;
     const none = (d) => d.items.length === 0;
     const list = (d) => (d.items.length ? `left ${d.items.join(', ')}` : 'none left');
+    const before = b.good('inventory-before').at(-1)?.data.names;
+    const kinds = ['service', 'database', 'secret', 'identity'];
+    const named = before && kinds.every((k) => before[k]);
+    b.check('inventory before', 'the service, database, secret and identity were each found in the cloud by name', named ? true : null,
+      named ? kinds.map((k) => `${k} ${before[k]}`).join(', ') : 'not recorded, so gone cannot be told from never there', 'obs.jsonl#inventory-before');
     b.settledRead('claims', from, 'claims pruned', 'Argo removed both claims', none, list);
     b.settledRead('managed', from, 'managed resources', 'none left in the namespace', none, list);
-    if (run.deletionPolicy === 'Retain') {
-      b.settledRead('retained', from, 'retained data', 'the retained database is listed', (d) => d.items.length > 0, (d) => `listed ${d.items.join(', ') || 'nothing'}`);
+    const after = b.last('inventory', from);
+    const retain = run.deletionPolicy === 'Retain';
+    for (const k of kinds) {
+      const there = named && after?.ok ? after.data.present.includes(k) : null;
+      if (retain && ['database', 'secret'].includes(k)) {
+        if (k === 'database') b.check('retained data', 'the retained database is still listed', there, there === null ? 'not known' : there ? `${before[k]} is listed` : `${before[k]} is gone`, 'obs.jsonl#inventory');
+        else if (there) b.findings.push(`${before[k]} is retained with the database`);
+      } else {
+        b.check(`${k} gone`, 'gone from the cloud, by the name it had before', there === null ? null : !there,
+          there === null ? 'not known, a list before or after could not be read' : `${before[k]} is ${there ? 'still there' : 'gone'} at ${clock(after.at)}`, 'obs.jsonl#inventory');
+      }
     }
-    b.settledRead('inventory', from, 'cloud inventory', 'nothing of the app or database is left in the cloud', none, list);
+    b.settledRead('inventory', from, 'nothing else left', 'no other resource of the team or orphaned app identity', (d) => d.others.length === 0, (d) => list({ items: d.others }));
     b.settledRead('sync-policy', from, 'sync policy', 'unchanged by the manual prune', (d) => d.unchanged, (d) => (d.unchanged ? 'unchanged' : 'CHANGED'));
-    b.settledRead('orphans', from, 'orphan check', 'zero across GitHub, ECR Public and the catalog', (d) => d.count === 0, (d) => `${d.count} left`);
-    const gone = b.good('managed', from).find((o) => none(o.data));
-    b.time('database removal', 'database pull request merged', 'no managed resource left', from, gone?.at);
-    const reads = ['claims', 'managed', 'inventory', 'orphans'].map((s) => b.last(s, from));
-    const left = reads.flatMap((o) => (o?.ok ? o.data.items ?? [] : []));
-    b.cleanup = left.length ? { result: 'leftovers', leftovers: left } : { result: reads.every((o) => o?.ok) ? 'clean' : 'not-run', leftovers: [] };
+    // The repository and its images are removed by hand after the claims. Until
+    // someone says that is done, they are waiting, not orphaned.
+    const o = b.last('orphans', from);
+    const waiting = o?.ok && !run.finishing && o.data.halves.length > 0;
+    b.check('orphan check', 'zero across GitHub, ECR Public and the catalog on main, and this service in none of them',
+      !o?.ok || (waiting && o.data.others.length === 0) ? null : o.data.others.length === 0 && o.data.halves.length === 0,
+      !o?.ok ? 'main, GitHub or ECR Public could not be read' : `${o.data.halves.length ? `this service is still in ${o.data.halves.join(' and ')}` : 'this service is in none of them'}, ${o.data.others.length} other orphan(s)`, 'obs.jsonl#orphans');
+    if (waiting) b.findings.push(`remove the ${o.data.halves.join(' and ')} half of the service by hand, then run the finish command`);
+    b.time('database removal', 'database pull request merged', 'no managed resource left', from, b.good('managed', from).find((x) => none(x.data))?.at);
+    const left = [...(b.last('claims', from)?.data?.items ?? []), ...(b.last('managed', from)?.data?.items ?? []),
+      ...(named && after?.ok ? after.data.present.filter((k) => !(retain && ['database', 'secret'].includes(k))).map((k) => before[k]) : []), ...(after?.data?.others ?? []), ...(o?.data?.halves ?? []).map((h) => `${h} half of the service`), ...(o?.data?.others ?? [])];
+    const known = named && ['claims', 'managed', 'inventory', 'orphans'].every((s) => b.last(s, from)?.ok);
+    b.cleanup = left.length ? { result: 'leftovers', leftovers: left } : { result: known ? 'clean' : 'not-run', leftovers: [], ...(known ? {} : { reason: 'not everything could be read, so nothing is called clean' }) };
   },
 };
 
-function honestCheck(b, until) {
+function releasedOnce(b, end, limits) {
   const { run } = b;
-  const { sawClaim, worst } = b.honest(run.requestedDigest, run.mergedAt, run.revisionBefore);
-  const blind = Math.max(b.blind('claim', run.mergedAt, until), b.blind('cloud', run.mergedAt, until));
-  let verdict = true;
-  if (worst) verdict = false;
-  else if (!sawClaim || blind > MAX_READ_GAP) verdict = null;
-  let text = 'the claim never read ready or released before the cloud was ready';
-  if (worst) text = `the claim read ready or released from ${clock(worst.from)} to ${clock(worst.to)} while the cloud was not ready on that digest`;
-  else if (!sawClaim) text = 'the claim was never read on this digest';
-  else if (blind > MAX_READ_GAP) text = `no usable reading for ${Number.isFinite(blind) ? `${blind}s` : 'the whole run'}`;
-  b.check('claim agrees with the cloud', 'not Ready and not Released until the cloud is ready on the digest', verdict, text, ['obs.jsonl#claim', 'obs.jsonl#cloud']);
+  const name = 'released once';
+  const expected = `one provider update, and none in the ${Math.round(limits.retryWatch / 60)} minutes after the failure`;
+  const failed = failureAt(b.rec.obs, run);
+  const audit = b.last('writes', run.mergedAt);
+  if (!audit?.ok) { b.check(name, expected, null, 'the cloud audit log was not read', 'obs.jsonl#writes'); return; }
+  const inside = audit.data.events.filter((e) => T(e.at) >= T(run.mergedAt) && T(e.at) <= T(end));
+  const updates = inside.filter((e) => e.kind === 'update');
+  const rules = inside.filter((e) => e.kind === 'rule');
+  const again = failed ? updates.filter((e) => T(e.at) > T(failed)).length : 0;
+  const watched = failed ? secs(failed, end) : 0;
+  const caughtUp = audit.data.complete && audit.data.newestAt && T(audit.data.newestAt) > T(end);
+  let verdict = null;
+  if (updates.length > 1 || again || rules.length > 1) verdict = false;
+  else if (caughtUp && failed && watched >= limits.retryWatch && updates.length === 1) verdict = true;
+  let text = `${updates.length} update(s), ${again} after the failure${run.cloud === 'aws' ? `, ${rules.length} ModifyRule` : ''}, watched ${Math.round(watched / 60)} minutes after ${failed ? clock(failed) : 'a failure that was never seen'}`;
+  if (!caughtUp) text += ', and the audit log had not caught up with the end of the watch';
+  b.check(name, expected, verdict, text, 'obs.jsonl#writes');
+  if (verdict === false) b.findings.push('the provider sent the broken release or its listener rule more than once, which needs an amendment to ADR-0022');
 }
 
-// The old password worked before the rotation and is refused after it. An
-// error alone is not proof, only the database's own 28P01 is, so the log is
-// searched whole.
+// The old password worked before the rotation and every attempt is refused
+// after it. An error alone is not proof, only the database's own 28P01 is, so
+// the log is searched whole.
 function oldPassword(b) {
   const { run } = b;
   const before = b.good('old-password').find((o) => o.data.phase === 'before' && T(o.at) < T(run.mergedAt));
   const after = b.good('old-password', run.mergedAt).filter((o) => o.data.phase === 'after').at(-1);
   const log = b.rec.logs['old-password'];
   const refused = log?.lines.filter((l) => T(l.at) > T(run.mergedAt) && l.text.includes('28P01')).length ?? 0;
-  const expected = 'accepted before the rotation, refused with 28P01 after it';
+  const { attempts = 0, succeeded = 0, noAnswer = 0 } = after?.data ?? {};
   let verdict = null;
-  if (after?.data.succeeded > 0) verdict = false;
-  else if (before?.data.succeeded > 0 && after && refused > 0) verdict = true;
-  let text = `${refused} refusal(s) with 28P01, ${after?.data.succeeded ?? 'unknown'} accepted after`;
-  if (!before) text += ', no login recorded before the rotation';
-  if (log && !refused) text += `, code not found in ${log.lines.length} log line(s), log ${log.complete ? 'complete' : 'incomplete'}`;
-  b.check('old password refused', expected, verdict, text, ['obs.jsonl#old-password', 'logs/old-password.json']);
+  if (succeeded > 0) verdict = false;
+  else if (before?.data.succeeded > 0 && attempts > 0 && noAnswer === 0 && refused >= attempts && log.complete === true) verdict = true;
+  let text = after ? `${refused} refusal(s) with 28P01 for ${attempts} attempt(s), ${succeeded} accepted after` : 'not tried after the rotation';
+  if (noAnswer) text += `, ${noAnswer} without an answer`;
+  if (!(before?.data.succeeded > 0)) text += ', no login recorded before the rotation';
+  if (log && !log.complete) text += ', the log is incomplete';
+  b.check('old password refused', 'accepted before the rotation, and every attempt after it refused with 28P01', verdict, text, ['obs.jsonl#old-password', 'logs/old-password.json']);
 }
 
-const STUBS = {
+export const STUBS = {
   B5: 'the status API and the per-team read-only ServiceAccounts do not exist yet',
-  B6: 'scripts/validate-claim does not exist yet, and acceptance needs it beside the admission dry runs',
+  B6: 'scripts/validate-claim is not wired in yet, and acceptance needs it beside the admission dry runs',
+  B7: 'the runner has no steps for the image signature policy yet, so B7 is still run by hand from docs/acceptance.md',
   B9: 'the copilot adapter does not exist yet',
 };
 
+const verdictOf = (checks) => (checks.some((c) => c.result === 'fail') ? 'fail' : checks.every((c) => c.result === 'pass') ? 'pass' : 'inconclusive');
+
 // Returns the report body, before masking.
-export function judge(rec, known = {}) {
-  const b = new Bench(rec, known);
+export function judge(rec, known = {}, limits = LIMITS) {
+  const b = new Bench(rec, known, limits);
   const { run } = b;
   if (STUBS[run.scenario]) {
-    b.check(SCENARIOS[run.scenario], 'the scenario runs', null, `not built, ${STUBS[run.scenario]}`, []);
+    b.check(SCENARIOS[run.scenario], 'the scenario runs', null, `not built, ${STUBS[run.scenario]}`);
   } else if (!judges[run.scenario]) {
     throw new Error(`no judge for ${run.scenario}`);
   } else if (!run.mergedAt) {
     b.check('started', 'the change was merged', null, run.stopped ?? 'nothing was merged, so there is nothing to judge', 'run.json');
   } else {
     judges[run.scenario](b);
+    b.clocks();
     if (run.stopped) b.check('run completed', 'every step ran', null, run.stopped, 'run.json');
-    if (run.scope === 'cloud') {
-      b.check('scope', 'claim and cloud only', true, 'the service page and the pipeline health gate in docs/acceptance.md were not judged, so this is not a full pass', 'run.json');
-    }
   }
-  const has = (r) => b.checks.some((c) => c.result === r);
+  const throwaways = (run.throwaways ?? []).filter((t) => !t.removed).map((t) => `${t.kind} ${t.name}`);
+  let cleanup = b.cleanup;
+  if (throwaways.length) cleanup = { result: 'leftovers', leftovers: [...(cleanup?.leftovers ?? []), ...throwaways] };
+  else if (!cleanup && run.throwaways?.length) cleanup = { result: 'clean', leftovers: [] };
+  cleanup ??= { result: 'not-run', leftovers: [], reason: STUBS[run.scenario] ? 'nothing was started' : 'the scenario leaves the service in place and created nothing else' };
+  const inScope = b.checks.filter((c) => !LEFT_OUT_OF_CLOUD.includes(c.name));
+  const leftOut = b.checks.filter((c) => LEFT_OUT_OF_CLOUD.includes(c.name)).map((c) => c.name);
+  for (const a of run.accepted ?? []) b.findings.push(`the operator accepted that ${a.scenario} has no usable evidence, ${a.reason}`);
   return {
     apiVersion: 'scenario.platform.jordandesigns.io/v1', kind: 'ScenarioReport',
     runId: run.runId, commit: run.commit, environment: run.environment, cloud: run.cloud, scenario: run.scenario,
+    ...(run.deployment ? { deployment: run.deployment } : {}),
     startedAt: run.startedAt, finishedAt: run.finishedAt,
-    result: has('fail') ? 'fail' : has('not-observed') ? 'inconclusive' : 'pass',
+    result: verdictOf(b.checks),
+    ...(run.scope === 'cloud' && leftOut.length ? { scope: { name: 'cloud', result: verdictOf(inScope), leftOut } } : {}),
     checks: b.checks, timings: b.timings,
     ...(b.availability ? { availability: b.availability } : {}),
-    cleanup: b.cleanup ?? run.cleanup ?? { result: 'not-run', leftovers: [] },
-    sanitized: true,
+    ...(b.findings.length ? { findings: b.findings } : {}),
+    ...(run.accepted?.length ? { accepted: run.accepted } : {}),
+    ...(run.basedOn?.length ? { basedOn: run.basedOn } : {}),
+    cleanup, sanitized: true,
   };
 }

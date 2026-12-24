@@ -14,17 +14,19 @@ let failed = 0;
 const say = (ok, text) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${text}`); if (!ok) failed = 1; };
 
 const examples = {};
+const files = {};
 for (const f of readdirSync('contracts/examples')) {
   const name = f.split('.')[0];
   const doc = load(`contracts/examples/${f}`);
   examples[name] = doc;
+  files[f] = doc;
   const ok = schemas[name]?.(doc) ?? false;
   say(ok, `${f}${ok ? '' : `: ${ajv.errorsText(schemas[name]?.errors)}`}`);
 }
 for (const name of Object.keys(schemas)) if (!examples[name]) say(false, `${name} has no example`);
 
-const refuse = (name, text, change) => {
-  const doc = structuredClone(examples[name]);
+const refuse = (name, text, change, file) => {
+  const doc = structuredClone(file ? files[file] : examples[name]);
   change(doc);
   say(!schemas[name](doc), `${name} refuses ${text}`);
 };
@@ -38,4 +40,13 @@ refuse('validate-claim', 'valid with a failed check', (d) => { d.result = 'valid
 refuse('validate-claim', 'refused with a check that could not run', (d) => { d.checks[4].status = 'error'; });
 refuse('scenario-report', 'an unsanitized report', (d) => { d.sanitized = false; });
 refuse('scenario-report', 'a pass with a check not observed', (d) => { d.checks[0].result = 'not-observed'; });
+// Scope, findings and accepted gaps.
+refuse('scenario-report', 'a scoped pass that replaces the full result', (d) => { d.result = 'pass'; }, 'scenario-report.b3-gcp-cloud-part.json');
+refuse('scenario-report', 'a scope it does not know', (d) => { d.scope.name = 'everything'; }, 'scenario-report.b3-gcp-cloud-part.json');
+refuse('scenario-report', 'a scope that does not say what it left out', (d) => { d.scope.leftOut = []; }, 'scenario-report.b3-gcp-cloud-part.json');
+refuse('scenario-report', 'an accepted gap without a reason', (d) => { delete d.accepted[0].reason; }, 'scenario-report.b3-gcp-cloud-part.json');
+refuse('scenario-report', 'an inconclusive report as evidence', (d) => { d.basedOn[0].result = 'inconclusive'; }, 'scenario-report.b3-gcp-cloud-part.json');
+refuse('scenario-report', 'an empty finding', (d) => { d.findings = ['']; }, 'scenario-report.b3-gcp-cloud-part.json');
+refuse('scenario-report', 'a cleanup reason that says nothing', (d) => { d.cleanup.reason = ''; }, 'scenario-report.b3-gcp-cloud-part.json');
+refuse('scenario-report', 'a deployment that is a raw UID', (d) => { d.deployment = 'team-data/orders-api'; }, 'scenario-report.b3-gcp-cloud-part.json');
 process.exit(failed);

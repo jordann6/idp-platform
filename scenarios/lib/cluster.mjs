@@ -1,19 +1,43 @@
 // The control plane. Its answers are what the scenarios test, so nothing here
 // decides that a release is ready.
+import { createHash } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { act, read, readJson } from './exec.mjs';
-import { mainFile, ROOT } from './github.mjs';
+import { act, awsEnv, read, readJson } from './exec.mjs';
+import { withMain } from './github.mjs';
 
 const K = () => ['--kubeconfig', process.env.IDP_KUBECONFIG ?? join(homedir(), '.kube', 'idp-k3s.yaml'), '--context', 'idp-k3s', '--request-timeout=10s'];
 export const kube = (args, map) => readJson('kubectl', [...K(), ...args, '-o', 'json'], map);
 const condition = (d, type) => d.status?.conditions?.find((c) => c.type === type);
 const G = 'platform.jordandesigns.io/credential-generation';
 
-export async function names(args) {
-  const r = await read('kubectl', [...K(), 'get', ...args, '-o', 'name']);
+// Lists names in one namespace. The namespace is proven to exist first, since
+// kubectl answers a wrong one with the same "No resources found".
+export async function names(team, kinds) {
+  const ns = await read('kubectl', [...K(), 'get', 'namespace', team, '-o', 'name'], { strict: true });
+  if (!ns.ok) return { ok: false, error: ns.error };
+  if (ns.out.trim() !== `namespace/${team}`) return { ok: false, error: `the namespace ${team} is not there` };
+  const r = await read('kubectl', [...K(), '-n', team, 'get', kinds, '-o', 'name'], { strict: true });
   return r.ok ? { ok: true, data: { items: r.out.split('\n').filter(Boolean) } } : { ok: false, error: r.error };
 }
+
+// Ties reports to one deployment of the service. A claim that is deleted and
+// made again gets another UID.
+export async function deployment(t) {
+  const uid = (kind, name) => kube(['-n', t.team, 'get', kind, name], (d) => { if (!d.metadata.uid) throw new Error('no UID'); return d.metadata.uid; });
+  const [a, b] = [await uid('webservice', t.app), await uid('database', t.database)];
+  if (!a.ok || !b.ok) return a.ok ? b : a;
+  return { ok: true, data: createHash('sha256').update(`${a.data}/${b.data}`).digest('hex').slice(0, 12) };
+}
+
+// What the Azure readiness checker last wrote, which the claim relies on.
+export const releaseState = (t) => kube(['get', 'environmentconfig', 'azure-release-state'], (d) => {
+  const all = d.data?.azureReleases;
+  const mine = all?.apps?.[t.service];
+  if (!mine) throw new Error('the checker does not list this app');
+  return { state: mine.state, latest: mine.latestRevision.split('--').at(-1), ready: (mine.readyRevision ?? '').split('--').at(-1), observedAt: all.observedAt, expiresAt: all.expiresAt };
+});
 
 export const claim = (t) => kube(['-n', t.team, 'get', 'webservice', t.app], (d) => {
   const r = condition(d, 'ReleaseReady');
@@ -63,24 +87,44 @@ export const refresh = (ctx) => act(ctx, 'merge', 'kubectl', [...K(), '-n', 'arg
 export const pruneOnce = (ctx) => act(ctx, 'delete', 'kubectl', [...K(), '-n', 'argocd', 'patch', 'application', ctx.target.team, '--type', 'merge', '-p',
   '{"operation":{"initiatedBy":{"username":"scenario-runner"},"sync":{"prune":true}}}']);
 
+const ORG = 'idp-platform-apps';
+const ecr = (args, map, o) => readJson('aws', ['ecr-public', ...args, '--region', 'us-east-1', '--output', 'json'], map, { env: awsEnv(), ...o });
+
+// The digest of the newest image the service's own CI pushed. Signatures and
+// attestations carry sha256- tags and are not images to run.
+export const publishedDigest = (t) => ecr(['describe-images', '--repository-name', `${ORG}/${t.team}.${t.app}`], (d) => {
+  const images = d.imageDetails.filter((i) => i.imageTags?.some((x) => !x.startsWith('sha256-')));
+  if (!images.length) throw new Error('no image yet');
+  return images.sort((a, b) => Date.parse(a.imagePushedAt) - Date.parse(b.imagePushedAt)).at(-1).imageDigest;
+});
+
 export async function repository(t, digest) {
-  const name = `idp-platform-apps/${t.team}.${t.app}`;
+  const name = `${ORG}/${t.team}.${t.app}`;
   const repo = await readJson('gh', ['api', `repos/${name}`], (d) => d.security_and_analysis?.secret_scanning_push_protection?.status === 'enabled');
   if (!repo.ok) return repo;
-  const image = await readJson('aws', ['ecr-public', 'describe-images', '--region', 'us-east-1', '--repository-name', name, '--output', 'json'], (d) => d.imageDetails.some((i) => i.imageDigest === digest));
+  const image = await ecr(['describe-images', '--repository-name', name], (d) => d.imageDetails.some((i) => i.imageDigest === digest));
   if (!image.ok) return image;
   const ci = await readJson('gh', ['run', 'list', '-R', name, '--branch', 'main', '--limit', '20', '--json', 'conclusion'], (d) => d.some((r) => r.conclusion === 'success'));
   return ci.ok ? { ok: true, data: { exists: true, pushProtection: repo.data, published: image.data && ci.data } } : ci;
 }
 
-// The script exits 1 both for orphans and for a failed listing, so the lines
-// decide which one it was.
-export async function orphans() {
-  const r = await read(join(ROOT, 'scripts', 'check-scaffolded-repos.sh'), [], { cwd: ROOT, timeout: 120 });
-  const items = (r.out ?? '').split('\n').filter((l) => /: missing /.test(l));
-  if (items.length) return { ok: true, data: { count: items.length, items } };
-  return r.ok && /every service has all three halves/.test(r.out) ? { ok: true, data: { count: 0, items: [] } } : { ok: false, error: r.error ?? 'the orphan check said nothing' };
-}
+// Read from a fresh checkout of main that holds the last merge. An old
+// checkout still has the catalog entry, and then nothing looks orphaned.
+export const orphans = (t, commit) => withMain(commit, async (dir) => {
+  const name = `${t.team}.${t.app}`;
+  // The script exits 1 both for orphans and for a failed listing, so the lines
+  // decide which one it was.
+  const r = await read(join(dir, 'scripts', 'check-scaffolded-repos.sh'), [], { cwd: dir, timeout: 120, env: awsEnv() });
+  const lines = (r.out ?? '').split('\n').filter((l) => /: missing /.test(l));
+  if (!lines.length && !(r.ok && /every service has all three halves/.test(r.out))) return { ok: false, error: r.error ?? 'the orphan check said nothing' };
+  // The script accepts a service that has all three halves. A retired one has
+  // to be in none of them.
+  const github = await readJson('gh', ['repo', 'list', ORG, '--limit', '1000', '--json', 'name'], (d) => d.some((x) => x.name === name), { strict: true });
+  const images = await ecr(['describe-repositories'], (d) => d.repositories.some((x) => x.repositoryName === `${ORG}/${name}`), { strict: true });
+  if (!github.ok || !images.ok) return github.ok ? images : github;
+  const halves = [github.data && 'GitHub', images.data && 'ECR Public', (existsSync(join(dir, entityPath(t))) || existsSync(join(dir, claimPath(t)))) && 'catalog'].filter(Boolean);
+  return { ok: true, data: { halves, others: lines.map((l) => l.split(':')[0]).filter((n) => n !== name) } };
+});
 
 export async function target(cloud) {
   const team = { aws: 'team-demo', azure: 'team-ops', gcp: 'team-data' }[cloud];
@@ -89,4 +133,3 @@ export async function target(cloud) {
 export const claimPath = (t) => `claims/${t.team}/${t.app}.webservice.yaml`;
 export const entityPath = (t) => `backstage/catalog/resources/${t.team}/${t.app}.webservice.yaml`;
 export const databasePaths = (t) => [`claims/${t.team}/${t.database}.yaml`, `backstage/catalog/resources/${t.team}/${t.database}.yaml`];
-export { mainFile };
