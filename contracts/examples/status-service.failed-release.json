@@ -1,0 +1,55 @@
+{
+  "apiVersion": "status.platform.jordandesigns.io/v1",
+  "kind": "ServiceStatus",
+  "team": "team-data",
+  "name": "orders-api",
+  "cloud": "gcp",
+  "environment": "dev",
+  "owner": "jordann6",
+  "generatedAt": "2026-12-24T01:12:03Z",
+  "url": "https://orders-api.example.invalid",
+  "release": {
+    "requestedDigest": "sha256:bacd967c90c83057eed0b2fa1621af89b2b55b6528d0a63ee7c61009ab236ff6",
+    "runningDigest": "sha256:1a2d829ea2b4ba5feecaac63f89defee9959ac3ca2cb76bf25b44cad235247a9",
+    "runningRevision": "idp-team-data-orders-api-00002-j5w",
+    "state": "failed",
+    "confirmation": "none",
+    "reason": "RolloutFailed",
+    "message": "The container failed its startup probe. Deploy another digest to recover.",
+    "deployPullRequest": "https://github.com/jordann6/idp-platform/pull/61",
+    "mergedAt": "2026-12-24T01:06:43Z"
+  },
+  "signals": {
+    "gitops": {
+      "state": "ok",
+      "reason": "Synced",
+      "message": "",
+      "source": "argocd",
+      "observedAt": "2026-12-24T01:12:00Z"
+    },
+    "infrastructure": {
+      "state": "progressing",
+      "reason": "Creating",
+      "message": "",
+      "source": "crossplane",
+      "observedAt": "2026-12-24T01:12:00Z"
+    },
+    "health": {
+      "state": "ok",
+      "reason": "PreviousRevisionServing",
+      "message": "",
+      "source": "runtime",
+      "observedAt": "2026-12-24T01:12:00Z"
+    },
+    "database": {
+      "state": "ok",
+      "reason": "Bound",
+      "message": "",
+      "source": "crossplane",
+      "observedAt": "2026-12-24T01:12:00Z"
+    }
+  },
+  "links": {
+    "source": "https://github.com/idp-platform-apps/team-data.orders-api"
+  }
+}
