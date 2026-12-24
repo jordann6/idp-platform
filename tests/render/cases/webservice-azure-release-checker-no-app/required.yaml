@@ -1,0 +1,15 @@
+# What the release readiness checker wrote (platform/azure-release-checker).
+apiVersion: apiextensions.crossplane.io/v1beta1
+kind: EnvironmentConfig
+metadata:
+  name: azure-release-state
+data:
+  azureReleases:
+    observedAt: "2024-01-01T00:20:30Z"
+    expiresAt: "2099-01-01T00:00:00Z"
+    apps:
+      idp-team-ops-other:
+        release: "ea815373f321"
+        latestRevision: idp-team-ops-web-a--0000002
+        readyRevision: idp-team-ops-web-a--0000002
+        state: ready

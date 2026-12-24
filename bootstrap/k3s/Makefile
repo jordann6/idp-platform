@@ -374,9 +374,19 @@ azure-verify-delete:
 # nothing behind, unlike the ECR pull-through cache on AWS.
 azure-apps:
 	@env=$$(terraform -chdir=$(AZURE_APPS_TF) output -raw environment_id) && reg=$$(terraform -chdir=$(AZURE_APPS_TF) output -raw cache_registry) && id=$$(terraform -chdir=$(AZURE_APPS_TF) output -raw runtime_identity_id) && test -n "$$env" && test -n "$$reg" && test -n "$$id" && sed -e "s|__ENVIRONMENT_ID__|$$env|" -e "s|__CACHE_REGISTRY__|$$reg|" -e "s|__RUNTIME_IDENTITY_ID__|$$id|" ../../crossplane/providers/azure/platform-azure-apps.yaml | $(KCTL) apply -f -
+	@# The readiness checker. Its state object is created once and never applied
+	@# over, because the checker owns the data.
+	@client=$$(terraform -chdir=$(AZURE_AUTH_TF) output -raw release_checker_client_id) && tenant=$$(terraform -chdir=$(AZURE_AUTH_TF) output -raw tenant_id) && sub=$$(terraform -chdir=$(AZURE_AUTH_TF) output -raw subscription_id) && test -n "$$client" && test -n "$$tenant" && test -n "$$sub" && \
+	$(KCTL) create namespace azure-release-checker --dry-run=client -o yaml | $(KCTL) apply -f - && \
+	$(KCTL) -n azure-release-checker create configmap azure-release-checker-ids --from-literal=AZURE_CLIENT_ID=$$client --from-literal=AZURE_TENANT_ID=$$tenant --from-literal=AZURE_SUBSCRIPTION_ID=$$sub --from-literal=AZURE_RESOURCE_GROUP=rg-idp-platform-us-east-apps --dry-run=client -o yaml | $(KCTL) apply -f -
+	$(KCTL) get environmentconfig azure-release-state >/dev/null 2>&1 || $(KCTL) create -f ../../platform/azure-release-checker/state.yaml
+	$(KCTL) apply -k ../../platform/azure-release-checker
+	$(KCTL) -n azure-release-checker rollout status deployment/azure-release-checker --timeout=180s
 
 azure-apps-clean:
 	-$(KCTL) delete environmentconfig platform-azure-apps --ignore-not-found
+	-$(KCTL) delete -k ../../platform/azure-release-checker --ignore-not-found
+	-$(KCTL) delete environmentconfig azure-release-state --ignore-not-found
 
 # Sub-providers installed for the current phase; must match providers.yaml.
 GCP_SUBPROVIDERS := provider-gcp-cloudrun provider-gcp-sql

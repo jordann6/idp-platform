@@ -37,3 +37,8 @@ output "app_identities_resource_group" {
   description = "Resource group that holds the per-app identities WebService Compositions create (ADR-0029)."
   value       = azurerm_resource_group.app_identities.name
 }
+
+output "release_checker_client_id" {
+  description = "Client ID of the release readiness checker's identity (ADR-0022 amendment of 2026-12-24)."
+  value       = azurerm_user_assigned_identity.release_checker.client_id
+}

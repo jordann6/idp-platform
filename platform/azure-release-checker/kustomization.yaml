@@ -1,0 +1,11 @@
+# Applied by make azure-apps, not by Argo CD: it runs only while the per-session
+# Container Apps environment exists, and it needs IDs that stay out of git.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: azure-release-checker
+resources:
+  - checker.yaml
+configMapGenerator:
+  - name: checker-script
+    files:
+      - checker.py

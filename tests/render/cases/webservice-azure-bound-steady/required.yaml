@@ -21,3 +21,19 @@ status:
   port: 5432
   secretReference: https://kv-idp-00000000.vault.azure.net/secrets/idp-team-ops-orders
   credentialGeneration: 1
+---
+# What the release readiness checker wrote (platform/azure-release-checker).
+apiVersion: apiextensions.crossplane.io/v1beta1
+kind: EnvironmentConfig
+metadata:
+  name: azure-release-state
+data:
+  azureReleases:
+    observedAt: "2024-01-01T00:20:30Z"
+    expiresAt: "2099-01-01T00:00:00Z"
+    apps:
+      idp-team-ops-web-a:
+        release: "dd2c763faa0a"
+        latestRevision: idp-team-ops-web-a--0000002
+        readyRevision: idp-team-ops-web-a--0000002
+        state: ready

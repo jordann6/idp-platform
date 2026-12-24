@@ -683,6 +683,29 @@ Limits. Released on Azure means that the provider's update ended without an erro
 
 Live result, 2026-12-24. The decision does not hold on Azure. The update of a release that never became ready ended as Succeeded 16 seconds after it started, no "Operation expired" came, the latch had nothing to catch, and the claim read Released. Not retrying did hold. Jordan left the status as it is for now, and the fix is a read-only checker for latestReadyRevisionName (ADR-0029, Azure live session).
 
+Amendment, 2026-12-24. Azure readiness from a checker (B3). Proposed, built and tested offline. It has not run against Azure, and B3 on Azure stays a fail until the live rerun.
+
+Why the update's end is not enough. Azure Resource Manager ends an update when Container Apps has accepted the template. The two revision names on the app tell the rest. latestRevisionName is the newest revision, latestReadyRevisionName is the newest one that became ready, and in single revision mode traffic stays on the second until the first is ready. The names alone can also mislead. In the live samples of 2026-12-23, Azure returned the new Release tag while both names were still the previous release's and equal, and only provisioningState, then InProgress, showed that the update was still running. The check therefore takes the tag, both names and provisioningState from one answer.
+
+Options for reading it.
+- The Container Apps provider we run. The pinned v2.7.0 schema of ContainerApp has latestRevisionName and latestRevisionFqdn and no ready revision, running state or health. No other kind in that provider has them. Rejected, it cannot answer.
+- A second read-only provider resource. The crossplane-contrib organisation has no provider for Azure's generic API. Its provider-http can call any URL, but its documented way to authenticate is a token in a Secret, so something would still have to exchange and renew the Azure token and store it. It would also be another provider pod with its own CRDs. Rejected for the stored credential and the size.
+- A small checker in the cluster. Chosen. One pod with one Python file and no packages beyond the standard library, a 32 MiB request and a 64 MiB limit on a node near 72% memory. The process used 11 MiB at idle in the pinned image, before any TLS call.
+
+How it works. platform/azure-release-checker lists the container apps in the apps resource group every 15 seconds and writes one entry per app to the EnvironmentConfig azure-release-state, which Crossplane can already read. An entry is ready when the app carries a Release tag, provisioningState is Succeeded, and the latest revision is the latest ready one. Otherwise it is pending, and after 10 minutes not-ready. The Composition reads the entry and says Released only when the provider's own view agrees, as before, and the entry is for the requested release and ready. The claim's outcomes are these.
+- Released, when the requested release's revision is ready.
+- RollingOut, when Azure is still updating, or accepted the release and its revision is not ready yet.
+- RolloutFailed, when the revision was not ready within 10 minutes, or when the provider reports a failed update, as before.
+- ReadinessUnknown, with status Unknown, when there is no entry for the app or the result is too old.
+
+The time bound. The 10 minutes start when the checker first sees the release on the app, and the start is kept in the result, so a checker restart does not reset it. The startup probe allows about 50 seconds, the live releases were ready within 45 seconds, and Azure stopped trying the broken revision after about 5 minutes, so 10 leaves room for a slow image pull. The claim can show it up to about 75 seconds later, one checker poll plus one Crossplane poll. A timeout is not latched. Nothing retries the release, because the provider sees no drift, and if the revision does become ready later, the claim says Released, which is then true.
+
+Failing to unknown. A round that fails at the token, at Azure, on any page or at the write changes nothing. Each result carries an expiresAt 5 minutes after it was read, the limit in contracts/README.md, and the Composition ignores a result past it. So a stopped or refused checker turns a release Unknown within about 6 minutes, including one that was Released, and the claim's app is then not Ready. That is the intended cost. The service keeps serving, because nothing in Azure changes.
+
+Access. The checker has its own identity through workload identity federation. Its custom role holds Microsoft.App/containerApps/read on the apps resource group and nothing else, and secret values need the separate listSecrets action. In the cluster it can get and update that one EnvironmentConfig. The subscription, tenant and client IDs come from Terraform outputs at apply time, and are not written to git, the result or the log.
+
+Limits. latestReadyRevisionName was not sampled after an app scaled to zero, so whether it stays set is for the live rerun to show. If Azure cleared it, a healthy idle app would read as RollingOut and then RolloutFailed. The federated token exchange, the time until the claim follows the result, and memory under load are also unproven until then. A checker that loses its state object does not recreate it, and make azure-apps does.
+
 ---
 
 ## ADR-0021: Postgres Flexible Server leaks into the Database contract, and Azure RBAC cannot scope by name

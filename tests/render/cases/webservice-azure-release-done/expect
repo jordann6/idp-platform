@@ -1,4 +1,5 @@
-# The update ended without an error and Azure reports this release.
+# The update ended and the checker saw this release's revision ready.
 xr ready True
 xr condition ReleaseReady True Released
+xr message ReleaseReady Azure reports revision idp-team-ops-web-a--0000002 of release ea815373f321 ready
 field app spec.managementPolicies absent

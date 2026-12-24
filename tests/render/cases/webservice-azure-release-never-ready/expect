@@ -1,0 +1,6 @@
+# B3 as it happened live on Azure: the update succeeded, the revision never
+# became ready, and Azure kept traffic on the previous one.
+xr ready False
+xr condition ReleaseReady False RolloutFailed
+xr message ReleaseReady revision idp-team-ops-web-a--0000002 was not ready within 10 minutes; Azure keeps traffic on the previous ready revision idp-team-ops-web-a--0000001.
+field app spec.managementPolicies absent

@@ -344,3 +344,42 @@ resource "azurerm_role_assignment" "provider_app_identities_operator" {
   principal_id         = azurerm_user_assigned_identity.provider.principal_id
   principal_type       = "ServicePrincipal"
 }
+
+# ADR-0022 amendment of 2026-12-24: the release readiness checker's own
+# identity. It holds one action, read on container apps in the apps group.
+# That read returns no secret value, which needs listSecrets, and the checker
+# cannot use the provider's identity, which can write.
+resource "azurerm_user_assigned_identity" "release_checker" {
+  name                = "id-idp-azure-release-checker"
+  resource_group_name = azurerm_resource_group.identity.name
+  location            = azurerm_resource_group.identity.location
+  tags                = local.tags
+}
+
+resource "azurerm_federated_identity_credential" "release_checker" {
+  name                      = "k3s-azure-release-checker"
+  user_assigned_identity_id = azurerm_user_assigned_identity.release_checker.id
+  issuer                    = local.issuer_url
+  subject                   = "system:serviceaccount:azure-release-checker:azure-release-checker"
+  audience                  = ["api://AzureADTokenExchange"]
+}
+
+resource "azurerm_role_definition" "release_checker" {
+  name        = "idp-azure-release-checker"
+  scope       = local.network.apps_resource_group_id
+  description = "Read container apps in the apps resource group, for the idp-platform release readiness checker."
+
+  permissions {
+    actions     = ["Microsoft.App/containerApps/read"]
+    not_actions = []
+  }
+
+  assignable_scopes = [local.network.apps_resource_group_id]
+}
+
+resource "azurerm_role_assignment" "release_checker" {
+  scope              = local.network.apps_resource_group_id
+  role_definition_id = azurerm_role_definition.release_checker.role_definition_resource_id
+  principal_id       = azurerm_user_assigned_identity.release_checker.principal_id
+  principal_type     = "ServicePrincipal"
+}
