@@ -1,10 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { act } from '../lib/exec.mjs';
+import { act, read, Stop } from '../lib/exec.mjs';
 import { deploy, digestOf, field, rotate } from '../lib/change.mjs';
 import { awsState, azureWrites } from '../lib/clouds.mjs';
 import { checksVerdict } from '../lib/github.mjs';
@@ -12,7 +12,7 @@ import { judge } from '../lib/judge.mjs';
 import { Recording } from '../lib/record.mjs';
 import { validate, write } from '../lib/report.mjs';
 import { carriesId, mask, scan } from '../lib/sanitize.mjs';
-import { missingEvidence } from '../lib/steps.mjs';
+import { evidence } from '../lib/steps.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const tmp = () => mkdtempSync(join(tmpdir(), 'scenario-unit-'));
@@ -32,6 +32,56 @@ test('identifiers are masked, and a report that still has one is not written', (
   assert.ok(!carriesId('Cloud Run serves idp-team-data-orders-api-00002-j5w'));
   const r = judge(Recording.create(tmp(), { runId: 'r1', commit: '0'.repeat(40), environment: 'dev', cloud: 'gcp', scenario: 'B5', startedAt: '2026-12-24T00:00:00Z', finishedAt: '2026-12-24T00:00:01Z' }));
   assert.throws(() => write({ ...r, runId: ['-----BEGIN', 'PRIVATE', 'KEY-----'].join(' ') }, tmp()), /not written/);
+});
+
+// Every sample is built here, for the same reason as above.
+test('none of the forms the review found gets through', () => {
+  const word = 'real' + 'name';
+  const samples = {
+    email: [`ERROR: user ${word}.x@example.com lacks permission`, [word]],
+    url: [`postgres://app_admin:${'Sup3r'}Pw@db.example.internal:5432/app`, ['Sup3r', 'app_admin']],
+    'url without a user': [`redis://:${'Sup3r'}Pw@cache:6379`, ['Sup3r']],
+    'cloud run': [`https://orders-api-${'9'.repeat(12)}.us-east1.run.app/items/1`, ['9'.repeat(12), 'run.app']],
+    'container apps': ['orders.happyfield-1a2b3c4d.eastus2.azurecontainerapps.io', ['happyfield']],
+    'after a hyphen': [`bucket idp-tfstate-${ACCOUNT}`, [ACCOUNT]],
+    ipv6: [`dial tcp [${['2600', '1f18', 'abcd', '12', '', '1'].join(':')}]:443 refused`, ['1f18']],
+    'role session': [`arn:aws:sts::${ACCOUNT}:assumed-role/Admin/${word} is not authorized`, [ACCOUNT, word]],
+    'iam user': [`arn:aws:iam::${ACCOUNT}:user/${word}`, [ACCOUNT, word]],
+    'short password': [`password=${'abc12'} and "password": "${'xy9'}"`, ['abc12', 'xy9']],
+    'secret key': [`aws_secret_access_key = ${'wJalrXUtn'}FEMI`, ['wJalrXUtn']],
+    'access key': [`key ${'AKIA'}${'A1B2C3D4'.repeat(2)}`, ['A1B2C3D4']],
+    'home path': [`/Users/${word}/.kube/x and /home/${word}/x`, [word]],
+  };
+  for (const [name, [text, secrets]] of Object.entries(samples)) {
+    assert.notDeepEqual(scan(text), [], `${name} is seen`);
+    const clean = mask(text);
+    for (const x of secrets) assert.ok(!clean.includes(x), `${name} still says ${x} in ${clean}`);
+    assert.deepEqual(scan(clean), [], `${name} is clean after masking`);
+    assert.equal(mask(clean), clean, `${name} is stable`);
+  }
+  for (const text of ['at 07:05:30Z sync 10:20:30', 'Namespace::Type', '20261224T070530Z-963e', 'f'.repeat(40)]) assert.equal(mask(text), text);
+});
+
+test('a read for absence fails on any word but No resources found', async () => {
+  const say = (text) => read('sh', ['-c', `echo "${text}" >&2`], { strict: true });
+  assert.ok((await say('No resources found in team-data namespace.')).ok);
+  assert.ok((await say('No resources found')).ok);
+  for (const text of ['error: the server is currently unable to handle the request', 'WARNING: some regions were unreachable', 'No resources found in team-data namespace.\nE1224 memcache.go couldnt get resource list']) assert.equal((await say(text)).ok, false, text);
+  assert.ok((await read('sh', ['-c', 'echo warning >&2'])).ok, 'other reads allow a warning');
+});
+
+test('after a stop only this run\'s own throwaway may be removed', async () => {
+  const ctx = { live: true, allow: { openPr: true, merge: true, apply: true, delete: true }, aborted: true };
+  for (const f of ['openPr', 'merge', 'apply', 'delete']) await assert.rejects(act(ctx, f, 'true', []), /stopped/);
+  for (const f of ['openPr', 'merge', 'apply']) await assert.rejects(act(ctx, f, 'true', [], { removesOwnThrowaway: true }), /stopped/);
+  await act(ctx, 'delete', 'true', [], { removesOwnThrowaway: true });
+});
+
+test('a failed change is reported with a fixed sentence, and the raw text stays apart', async () => {
+  const e = await act({ live: true, allow: { merge: true } }, 'merge', 'sh', ['-c', 'echo raw-secret-text >&2; exit 1']).catch((x) => x);
+  assert.ok(e instanceof Stop);
+  assert.ok(!e.message.includes('raw-secret-text'));
+  assert.match(e.detail, /raw-secret-text/);
 });
 
 test('a change needs a live run and its own flag', async () => {
@@ -67,46 +117,105 @@ test('the claim edits change only what they should', () => {
 test('ECS is not ready while an old deployment is left', () => {
   const td = (n) => `arn:x:task-definition/a:${n}`;
   const old = { status: 'ACTIVE', rolloutState: 'COMPLETED', taskDefinition: td(7), runningCount: 1 };
-  assert.deepEqual(awsState([{ status: 'PRIMARY', rolloutState: 'IN_PROGRESS', taskDefinition: td(8), runningCount: 1 }, old], 'd'), { latest: '8', ready: '7', digest: 'd', settled: false });
+  assert.deepEqual(awsState([{ status: 'PRIMARY', rolloutState: 'IN_PROGRESS', taskDefinition: td(8), runningCount: 1 }, old], 'd'), { latest: '8', ready: '7', digest: 'd', settled: false, serving: false });
+  const late = awsState([{ status: 'PRIMARY', rolloutState: 'IN_PROGRESS', taskDefinition: td(8), runningCount: 1 }], 'd');
+  assert.deepEqual([late.settled, late.serving], [false, true], 'the old one is gone and only the state is late');
+  assert.equal(awsState([{ status: 'PRIMARY', rolloutState: 'FAILED', taskDefinition: td(8), runningCount: 1 }], 'd').serving, false);
   assert.equal(awsState([{ ...old, status: 'PRIMARY' }], 'd').ready, '7');
 });
 
 test('Azure updates under one correlation ID are still counted one by one', () => {
-  const event = (status, service = 'idp-team-ops-orders-api') => ({ operationName: { value: 'Microsoft.App/containerApps/write' }, status: { value: status }, correlationId: 'same', resourceId: `/x/containerApps/${service}` });
-  assert.equal(azureWrites([event('Started'), event('Accepted'), event('Succeeded'), event('Started'), event('Started', 'other')], 'idp-team-ops-orders-api'), 2);
+  const event = (status, service = 'idp-team-ops-orders-api') => ({ eventTimestamp: '2026-12-24T00:00:00Z', operationName: { value: 'Microsoft.App/containerApps/write' }, status: { value: status }, correlationId: 'same', resourceId: `/x/containerApps/${service}` });
+  assert.equal(azureWrites([event('Started'), event('Accepted'), event('Succeeded'), event('Started'), event('Started', 'other')], 'idp-team-ops-orders-api').length, 2);
 });
 
-function b10(change = {}) {
+const NAMES = { service: 'idp-team-data-orders-api', database: 'idp-team-data-orders-b', secret: 'idp-team-data-orders-b', identity: 'idp-app-1a2b3c' };
+function b10(change = {}, run = {}) {
   const at = (s) => `2026-12-24T02:0${s}:00Z`;
-  const rec = Recording.create(tmp(), { runId: 'b10', commit: '0'.repeat(40), environment: 'dev', cloud: 'gcp', scenario: 'B10', scope: 'full', deletionPolicy: 'Delete', startedAt: at(0), mergedAt: at(1), databaseMergedAt: at(2), finishedAt: at(9) });
-  const none = { ok: true, data: { items: [] } };
-  const all = { claims: none, managed: none, inventory: none, 'sync-policy': { ok: true, data: { unchanged: true } }, orphans: { ok: true, data: { count: 0, items: [] } }, ...change };
-  for (const [source, reading] of Object.entries(all)) rec.observe(source, reading, at(5));
+  const rec = Recording.create(tmp(), { runId: 'b10', commit: '0'.repeat(40), environment: 'dev', cloud: 'gcp', scenario: 'B10', scope: 'full', deletionPolicy: 'Delete', clock: { offsetSeconds: 0, endOffsetSeconds: 0 }, startedAt: at(0), mergedAt: at(1), databaseMergedAt: at(2), finishedAt: at(9), ...run });
+  const none = ok({ items: [] });
+  const all = { 'inventory-before': ok({ names: NAMES }), claims: none, managed: none, inventory: ok({ present: [], others: [] }), 'sync-policy': ok({ unchanged: true }), orphans: ok({ halves: [], others: [] }), ...change };
+  for (const [source, reading] of Object.entries(all)) if (reading) rec.observe(source, reading, at(source === 'inventory-before' ? 0 : 5));
   const r = judge(rec);
   assert.deepEqual(validate(r), []);
   return r;
 }
+const ok = (data) => ({ ok: true, data });
+const verdict = (r, name) => r.checks.find((c) => c.name === name)?.result;
 
-test('B10 passes only on readable, empty lists', () => {
+test('B10 passes only on readable, empty lists and four names seen before', () => {
   assert.equal(b10().result, 'pass');
   assert.equal(b10().cleanup.result, 'clean');
   assert.equal(b10({ managed: { ok: false, error: 'connection refused' } }).result, 'inconclusive');
-  assert.equal(b10({ inventory: { ok: false, error: 'token expired' } }).cleanup.result, 'not-run');
-  const left = b10({ inventory: { ok: true, data: { items: ['idp-team-data-orders-b'] } } });
-  assert.equal(left.result, 'fail');
-  assert.deepEqual(left.cleanup, { result: 'leftovers', leftovers: ['idp-team-data-orders-b'] });
+  const unread = b10({ inventory: { ok: false, error: 'token expired' } });
+  assert.equal(unread.result, 'inconclusive');
+  assert.equal(unread.cleanup.result, 'not-run');
+  assert.ok(unread.cleanup.reason);
+  assert.equal(b10({ 'inventory-before': null }).result, 'inconclusive');
+  assert.equal(b10({ 'inventory-before': ok({ names: { ...NAMES, identity: undefined } }) }).result, 'inconclusive');
+  assert.equal(b10({ 'sync-policy': ok({ unchanged: false }) }).result, 'fail');
 });
 
-test('removal waits for evidence, and an inconclusive run is not evidence', () => {
+test('B10 fails on each thing that is left', () => {
+  for (const kind of Object.keys(NAMES)) {
+    const r = b10({ inventory: ok({ present: [kind], others: [] }) });
+    assert.equal(verdict(r, `${kind} gone`), 'fail');
+    assert.deepEqual(r.cleanup, { result: 'leftovers', leftovers: [NAMES[kind]] });
+  }
+  const other = b10({ inventory: ok({ present: [], others: ['idp-app-9f9f9f'] }) });
+  assert.equal(verdict(other, 'nothing else left'), 'fail');
+  assert.deepEqual(other.cleanup.leftovers, ['idp-app-9f9f9f']);
+});
+
+test('B10 with Retain wants the database still there', () => {
+  const run = { deletionPolicy: 'Retain' };
+  assert.equal(b10({ inventory: ok({ present: ['database', 'secret'], others: [] }) }, run).result, 'pass');
+  assert.equal(b10({}, run).result, 'fail');
+});
+
+test('a repository that is left waits for the operator, and after that it is a fail', () => {
+  const left = { orphans: ok({ halves: ['GitHub', 'ECR Public'], others: [] }) };
+  assert.equal(verdict(b10(left), 'orphan check'), 'not-observed');
+  assert.notEqual(b10(left).cleanup.result, 'clean');
+  assert.equal(verdict(b10(left, { finishing: 1 }), 'orphan check'), 'fail');
+  assert.equal(verdict(b10({ orphans: ok({ halves: [], others: ['team-ops.x'] }) }), 'orphan check'), 'fail');
+  assert.equal(verdict(b10({ orphans: { ok: false, error: 'x' } }), 'orphan check'), 'not-observed');
+});
+
+test('removal waits for evidence about this deployment, and says what was accepted', () => {
   const dir = tmp();
-  const put = (s, result, n) => writeFileSync(join(dir, `${s}${n}.json`), JSON.stringify({ scenario: s, cloud: 'gcp', result, finishedAt: `2026-12-24T0${n}:00:00Z` }));
+  const run = { cloud: 'gcp', environment: 'dev', deployment: 'aaaaaaaaaaaa' };
+  const put = (s, result, n, more) => writeFileSync(join(dir, `${s}${n}.json`), JSON.stringify({ scenario: s, runId: `${s}-${n}`, ...run, result, finishedAt: `2026-12-24T0${n}:00:00Z`, ...more }));
   for (const s of ['B1', 'B2', 'B4', 'B8']) put(s, 'pass', 1);
   put('B3', 'fail', 1);
-  assert.deepEqual(missingEvidence(dir, 'gcp'), []);
+  const all = evidence(dir, run);
+  assert.deepEqual(all.missing, []);
+  assert.deepEqual(all.basedOn.find((x) => x.scenario === 'B3'), { scenario: 'B3', runId: 'B3-1', result: 'fail' });
   put('B8', 'inconclusive', 2);
-  assert.deepEqual(missingEvidence(dir, 'gcp'), ['B8']);
-  assert.deepEqual(missingEvidence(dir, 'gcp', ['B8']), []);
-  assert.equal(missingEvidence(dir, 'aws').length, 5);
+  assert.deepEqual(evidence(dir, run).missing, ['B8']);
+  const accepted = evidence(dir, run, ['B8', 'B2']);
+  assert.deepEqual(accepted.missing, []);
+  assert.deepEqual(accepted.accepted, [{ scenario: 'B8', reason: 'its last report, run B8-2, is inconclusive' }]);
+  assert.equal(evidence(dir, { ...run, cloud: 'aws' }).missing.length, 5);
+  assert.equal(evidence(dir, { ...run, environment: 'test' }).missing.length, 5);
+  assert.equal(evidence(dir, { ...run, deployment: 'bbbbbbbbbbbb' }).missing.length, 5);
+  assert.match(evidence(dir, { ...run, deployment: 'bbbbbbbbbbbb' }, ['B1']).accepted[0].reason, /another deployment/);
+});
+
+test('every stub is inconclusive, B7 among them', () => {
+  for (const scenario of ['B5', 'B6', 'B7', 'B9']) {
+    const r = judge(Recording.create(tmp(), { runId: 'r1', commit: '0'.repeat(40), environment: 'dev', cloud: 'gcp', scenario, startedAt: '2026-12-24T00:00:00Z', finishedAt: '2026-12-24T00:00:01Z' }));
+    assert.deepEqual(validate(r), []);
+    assert.equal(r.result, 'inconclusive');
+    assert.match(r.checks[0].observed, /not built/);
+  }
+});
+
+test('a recording says it is not safe to publish, and only its owner can open it', () => {
+  const dir = join(tmp(), 'rec');
+  Recording.create(dir, { runId: 'r1', startedAt: '2026-12-24T00:00:00Z' });
+  assert.ok(readdirSync(dir).includes('NOT-SAFE-TO-PUBLISH.txt'));
+  assert.equal(statSync(dir).mode & 0o077, 0);
 });
 
 test('the fixtures carry no cloud identifier or address', () => {

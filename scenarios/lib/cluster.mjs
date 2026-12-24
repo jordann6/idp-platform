@@ -23,12 +23,13 @@ export async function names(team, kinds) {
 }
 
 // Ties reports to one deployment of the service. A claim that is deleted and
-// made again gets another UID.
+// made again gets another UID. It starts with a letter, since twelve digits
+// would be masked as an account ID.
 export async function deployment(t) {
   const uid = (kind, name) => kube(['-n', t.team, 'get', kind, name], (d) => { if (!d.metadata.uid) throw new Error('no UID'); return d.metadata.uid; });
   const [a, b] = [await uid('webservice', t.app), await uid('database', t.database)];
   if (!a.ok || !b.ok) return a.ok ? b : a;
-  return { ok: true, data: createHash('sha256').update(`${a.data}/${b.data}`).digest('hex').slice(0, 12) };
+  return { ok: true, data: createHash('sha256').update(`${a.data}/${b.data}`).digest('hex').slice(0, 12).replace(/^\d/, (d) => 'abcdef'[d % 6]) };
 }
 
 // What the Azure readiness checker last wrote, which the claim relies on.

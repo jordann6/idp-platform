@@ -110,7 +110,8 @@ export async function merge(ctx, n, expect) {
       info = await prInfo(n);
       if (info.state === 'MERGED') return { mergedAt: info.mergedAt, commit: info.mergeCommit.oid };
       if (failure && ctx.aborted) throw failure;
-      await ctx.pause(3);
+      // Not ctx.pause, which ends at a stop. A merge that was sent is followed up.
+      await new Promise((r) => { setTimeout(r, 3000 * ctx.limits.pace); });
     }
     ctx.say(`PR ${n} round ${round + 1} not accepted`);
   }

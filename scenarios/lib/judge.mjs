@@ -76,12 +76,16 @@ export function cloudServes(d, digest, before) {
 const runtimeOnChange = (d, digest, before) => cloudServes(d, digest, before)
   || (d.serving === true && d.latest !== before && (!digest || sameDigest(d.digest, digest)));
 
+// A cloud reading with the change on a new revision. Cloud Run shows the new
+// image some seconds before it has made the revision.
+const isTried = (d, run) => sameDigest(d.digest, run.requestedDigest) && Boolean(d.latest) && d.latest !== run.revisionBefore;
+
 // When the broken release was over. On AWS that is the rollback, elsewhere the
 // moment the claim reads RolloutFailed.
 export function failureAt(obs, run) {
   const after = obs.filter((o) => o.ok && run.mergedAt && T(o.at) >= T(run.mergedAt));
   if (run.cloud === 'aws') {
-    const tried = after.find((o) => o.source === 'cloud' && sameDigest(o.data.digest, run.requestedDigest));
+    const tried = after.find((o) => o.source === 'cloud' && isTried(o.data, run));
     return tried && after.find((o) => o.source === 'cloud' && T(o.at) > T(tried.at) && o.data.latest === run.revisionBefore && o.data.ready === run.revisionBefore)?.at;
   }
   return after.find((o) => o.source === 'claim' && o.data.release?.status === 'False' && o.data.release.reason === 'RolloutFailed')?.at;
@@ -235,7 +239,7 @@ class Bench {
   // to be known to agree.
   clocks() {
     const c = this.run.clock;
-    const off = c && Math.abs(c.offsetSeconds);
+    const off = c && Math.abs(c.offsetSeconds ?? NaN);
     const drift = c && Math.abs((c.endOffsetSeconds ?? NaN) - c.offsetSeconds);
     const ok = c && Number.isFinite(off) && Number.isFinite(drift) && off <= this.limits.clockOffset && drift <= this.limits.clockDrift;
     this.check('clocks', `this computer is within ${this.limits.clockOffset}s of GitHub, corrected, and does not drift`, ok ? true : null,
@@ -299,7 +303,7 @@ const judges = {
     const { run, limits } = b;
     const from = run.mergedAt;
     const end = run.watchEnd ?? run.finishedAt;
-    const tried = b.good('cloud', from).find((o) => sameDigest(o.data.digest, run.requestedDigest));
+    const tried = b.good('cloud', from).find((o) => isTried(o.data, run));
     const served = b.cloudReady(run.requestedDigest, from, run.revisionBefore);
     const last = b.last('cloud', from);
     b.check('broken release refused by the cloud', 'the new revision never becomes ready and the previous one stays the ready one',
