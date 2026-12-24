@@ -152,6 +152,22 @@ jobs:
   # renders every Backstage template case the way the scaffolder would and
   # checks the claims, entities, and deploy diffs (scripts/check-templates.sh).
   # Both always run: they are cheap, and a required check must always report.
+  # The acceptance scenario runner. Replays recorded runs and walks its live
+  # path against stand-ins for every CLI, so it needs no credential and reaches
+  # no cloud.
+  scenario-runner:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - run: npm ci --prefix tests --ignore-scripts --no-audit --no-fund
+      - run: node --test scenarios/tests/*.test.mjs
+
   compositions-shard:
     runs-on: ubuntu-latest
     timeout-minutes: 20

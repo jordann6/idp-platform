@@ -14,7 +14,7 @@ export const V1 = `sha256:${'a'.repeat(64)}`;
 export const V2 = `sha256:${'b'.repeat(64)}`;
 export const MUTATING = /pr merge|pr create|update-branch|annotate|patch|run deploy|delete|register|run-task|stop-task|containerapp create|push|worktree add -q -b/;
 // How many runs at once. Too many, and slow processes look like poll gaps.
-export const PARALLEL = Math.max(2, Math.min(8, cpus().length - 2));
+export const PARALLEL = Math.max(4, Math.min(12, Math.round(cpus().length * 1.5)));
 
 const states = new Map();
 let server;

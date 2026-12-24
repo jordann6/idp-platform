@@ -42,7 +42,7 @@ describe('live path', { concurrency: PARALLEL }, () => {
       assert.deepEqual(r.report.accepted.map((a) => a.scenario), ['B1', 'B2', 'B3', 'B4', 'B8']);
       const i = (p) => r.calls.findIndex((c) => p.test(c));
       assert.ok(i(/^gh pr merge 7/) < i(/^gh pr merge 8/) && i(/^gh pr merge 8/) < i(/patch application.*"prune":true/));
-      assert.ok(i(/worktree add -q --detach/) > i(/"prune":true/));
+      assert.ok(i(/worktree add -q --detach \S+ origin\/main$/) > i(/"prune":true/));
     });
     test(`B10 on ${cloud} fails when the identity stays`, async () => {
       const r = await run(args.B10(cloud), { left: ['identity'] });
@@ -121,6 +121,11 @@ describe('live path', { concurrency: PARALLEL }, () => {
     assert.equal(orphan.report?.result, 'fail', orphan.why);
     const used = await run(args.B10('gcp'), { others: { identity: ['idp-app-9f9f9f'], service: ['idp-other-app'] }, owned: 'idp-app-9f9f9f' });
     assert.equal(used.report?.result, 'pass', used.why);
+  });
+  test('B10 fails when another database of the team is left', async () => {
+    const r = await run(args.B10('gcp'), { others: { database: ['idp-team-data-old'] } });
+    assert.equal(r.check('nothing else left'), 'fail', r.why);
+    assert.deepEqual(r.report.cleanup.leftovers, ['idp-team-data-old']);
   });
   test('B10 with an error on stderr and exit 0 is no pass', async () => {
     const r = await run(args.B10('gcp'), { stderr: { 'get webservice,database': 'E1224 the server is currently unable to handle the request\n' } });

@@ -71,7 +71,7 @@ test('B3 released once needs a full watch, a caught up audit log and one update'
   const once = (edit) => check(change(runs.gcpB3(dir()), edit), 'released once').result;
   const writes = (rec) => last(rec, 'writes').data;
   assert.equal(once(() => {}), 'pass');
-  assert.equal(once((rec) => { writes(rec).newestAt = rec.run.watchEnd; }), 'not-observed');
+  assert.equal(once((rec) => { writes(rec).newestAt = rec.run.finishedAt; }), 'not-observed');
   assert.equal(once((rec) => { writes(rec).complete = false; }), 'not-observed');
   assert.equal(once((rec) => { rec.run.watchEnd = '2026-12-24T01:15:00Z'; }), 'not-observed');
   assert.equal(once((rec) => { writes(rec).events = []; }), 'not-observed');
@@ -151,7 +151,13 @@ test('B8 needs a login before, and every attempt after refused in a complete log
 });
 
 test('B8 fails on a wrong order, and on a row that reads back as another', () => {
-  const order = change(runs.gcpB8(dir()), (rec) => { const o = rec.obs.find((x) => x.source === 'rotation' && x.data.password !== rec.run.generation); o.data.status = rec.run.generation; });
+  const order = change(runs.gcpB8(dir()), (rec) => {
+    // The first reading stays right. A second later the store is ahead of the
+    // password, and the end is right again.
+    const first = rec.obs.find((x) => x.source === 'rotation');
+    rec.obs.push({ ...first, at: new Date(Date.parse(first.at) + 1000).toISOString(), data: { ...first.data, store: rec.run.generation } });
+    rec.obs.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+  });
   assert.equal(check(order, 'rotation order').result, 'fail');
   const row = change(runs.gcpB8(dir()), (rec) => {
     const write = rec.obs.find((o) => o.source === 'row' && o.data.op === 'write');
