@@ -28,7 +28,9 @@ export const LIMITS = Object.freeze({
   clockDrift: 2,
   auditWait: 25 * 60,
   logWait: 80,
+  // Both 1 in a real run. pace shortens each wait, patience the number of tries.
   pace: 1,
+  patience: 1,
 });
 
 export const SCENARIOS = {

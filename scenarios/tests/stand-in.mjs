@@ -58,14 +58,15 @@ export async function run(args, config = {}, { signal, prepare, then } = {}) {
   const out = join(dir, 'out');
   prepare?.(out);
   const calls = () => (existsSync(join(dir, 'calls.log')) ? readFileSync(join(dir, 'calls.log'), 'utf8').split('\n').filter(Boolean) : []);
+  let r;
   const go = (argv) => new Promise((resolve) => {
     let watch;
     const child = execFile(process.execPath, [join(here, 'harness.mjs'), ...argv, '--out', out],
       { env: { PATH: `${bin}:/usr/bin:/bin`, HOME: dir, TMPDIR: join(dir, 'tmp'), FAKE_STATE: dir }, timeout: 90000, killSignal: 'SIGKILL' },
       (e, stdout, stderr) => { clearInterval(watch); resolve({ code: e ? e.code ?? e.signal : 0, stdout, stderr }); });
-    if (signal) watch = setInterval(() => { if (calls().some((c) => signal[0].test(c))) { clearInterval(watch); child.kill(signal[1]); } }, 15);
+    if (signal && !r) watch = setInterval(() => { if (calls().some((c) => signal[0].test(c))) { clearInterval(watch); child.kill(signal[1]); } }, 15);
   });
-  const r = await go(args);
+  r = await go(args);
   const read = () => {
     r.calls = calls();
     const reports = join(out, 'reports');

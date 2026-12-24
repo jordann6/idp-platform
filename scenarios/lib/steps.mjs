@@ -16,6 +16,7 @@ import { now } from './record.mjs';
 
 const parse = (text) => createRequire(join(github.ROOT, 'tests', 'package.json'))('yaml').parse(text);
 const code = (url, options) => fetch(url, { signal: AbortSignal.timeout(5000), ...options }).then(async (r) => ({ status: r.status, body: await r.text() }), () => ({ status: 0, body: '' }));
+const tries = (ctx, n) => Math.ceil(n * ctx.limits.patience);
 const seen = (ctx, what, r) => { if (!r.ok) throw new Stop(what, r.error); return r.data; };
 
 // Runs until the returned stop is awaited, or the run is stopped. An error is
@@ -35,7 +36,7 @@ function loop(ctx, seconds, body) {
 
 // pause throws once the run is stopped, so no wait outlives a stop.
 async function until(ctx, minutes, test) {
-  for (let left = minutes * 60; left > 0; left -= 2) {
+  for (let left = minutes * 60 * ctx.limits.patience; left > 0; left -= 2) {
     if (test()) return true;
     await ctx.pause(2);
   }
@@ -169,9 +170,9 @@ const writeRow = {
   },
 };
 
-const settle = async (ctx, source, ask, tries = 1) => {
+const settle = async (ctx, source, ask, times = 1) => {
   let r;
-  for (let i = 0; i < tries; i += 1) { r = await ask(); if (r.ok) break; await ctx.pause(5); }
+  for (let i = 0; i < times; i += 1) { r = await ask(); if (r.ok) break; await ctx.pause(5); }
   return ctx.rec.observe(source, r);
 };
 
@@ -237,7 +238,7 @@ export const STEPS = {
       needs: null, text: 'Wait up to 40 minutes for the database and the first release, and up to 30 more for CI to publish the service\'s own image',
       async run(ctx) {
         let c;
-        for (let i = 0; i < 480; i += 1) { c = await cluster.claim(ctx.target); if (c.ok && c.data.release?.status === 'True') break; await ctx.pause(5); }
+        for (let i = 0; i < tries(ctx, 480); i += 1) { c = await cluster.claim(ctx.target); if (c.ok && c.data.release?.status === 'True') break; await ctx.pause(5); }
         const s = seen(ctx, 'the cloud cannot be read after the first release', await ctx.cloud.state(ctx.target));
         if (!c.ok || c.data.release?.status !== 'True') throw new Stop('the first release did not finish in 40 minutes');
         ctx.url = c.data.url;
@@ -245,7 +246,7 @@ export const STEPS = {
         ctx.rec.run.revisionBefore = s.latest;
         ctx.rec.run.deployment = seen(ctx, 'the claims have no readable UID', await cluster.deployment(ctx.target));
         let d;
-        for (let i = 0; i < 180; i += 1) { d = await cluster.publishedDigest(ctx.target); if (d.ok) break; await ctx.pause(10); }
+        for (let i = 0; i < tries(ctx, 180); i += 1) { d = await cluster.publishedDigest(ctx.target); if (d.ok) break; await ctx.pause(10); }
         ctx.digest = seen(ctx, 'CI published no image', d);
       },
     },
@@ -289,7 +290,7 @@ export const STEPS = {
         await ctx.stopPolls();
         ctx.rec.run.pollsUntil = ctx.rec.polls.at(-1).at;
         if (ctx.target.cloud === 'aws') return;
-        for (let i = 0; i < 60; i += 1) {
+        for (let i = 0; i < tries(ctx, 60); i += 1) {
           const r = ctx.rec.observe('scale', await ctx.cloud.instances(ctx.target));
           if (r.ok && r.data.instances === 0) break;
           await ctx.pause(30);
@@ -312,7 +313,7 @@ export const STEPS = {
             if (log.ok && log.data.lines.length) { ctx.rec.log('app', log.data); found = log.data.lines.some((l) => l.text.includes('23502')); }
           }
           failed ??= failureAt(ctx.rec.obs, ctx.rec.run);
-          if (failed ? Date.parse(now()) - Date.parse(failed) > (ctx.limits.retryWatch + 5 * ctx.limits.pace) * 1000 : waited > 25 * 60) break;
+          if (failed ? Date.parse(now()) - Date.parse(failed) > (ctx.limits.retryWatch + 5 * ctx.limits.pace) * 1000 : waited > 25 * 60 * ctx.limits.patience) break;
           await ctx.pause(10);
         }
         ctx.rec.run.watchEnd = now();
@@ -431,7 +432,7 @@ export const STEPS = {
       needs: null, text: 'Wait up to 15 minutes until the WebService is gone. A read that fails is not gone',
       async run(ctx) {
         let r = { ok: false };
-        for (let i = 0; i < 180 && !gone(r); i += 1) { await ctx.pause(5); r = await cluster.names(ctx.target.team, 'webservice'); }
+        for (let i = 0; i < tries(ctx, 180) && !gone(r); i += 1) { await ctx.pause(5); r = await cluster.names(ctx.target.team, 'webservice'); }
         if (!gone(r)) throw new Stop('the service is not confirmed gone, so the database stays');
       },
     },
@@ -444,7 +445,7 @@ export const STEPS = {
       needs: 'delete', text: 'Wait for Argo to read OutOfSync, then run one sync with prune',
       async run(ctx) {
         let s;
-        for (let i = 0; i < 60; i += 1) { s = await cluster.syncPolicy(ctx.target); if (s.ok && s.data.status === 'OutOfSync') break; await ctx.pause(4); }
+        for (let i = 0; i < tries(ctx, 60); i += 1) { s = await cluster.syncPolicy(ctx.target); if (s.ok && s.data.status === 'OutOfSync') break; await ctx.pause(4); }
         if (!s.ok || s.data.status !== 'OutOfSync') throw new Stop('Argo never read OutOfSync');
         await cluster.pruneOnce(ctx);
       },
@@ -453,7 +454,7 @@ export const STEPS = {
       needs: null, text: 'Wait up to 25 minutes until no claim and no managed resource is left, then look for each of the four by name and run the orphan check on a fresh checkout of main',
       async run(ctx) {
         const t = ctx.target;
-        for (let i = 0; i < 300; i += 1) {
+        for (let i = 0; i < tries(ctx, 300); i += 1) {
           const c = await cluster.names(t.team, 'webservice,database');
           const m = ctx.rec.observe('managed', await cluster.names(t.team, 'managed'));
           if (gone(c) && gone(m)) break;

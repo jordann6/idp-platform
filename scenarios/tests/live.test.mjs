@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { ONLY_PAGE, open, PARALLEL, run, start, stop, V1, V2 } from './stand-in.mjs';
 
 const args = {
-  B1: (c) => ['B1', '--cloud', c, '--live', '--open-pr', '--merge', '--apply', '--pr', '7', '--database', 'orders'],
+  B1: (c) => ['B1', '--cloud', c, '--live', '--open-pr', '--merge', '--apply', '--pr', '5', '--database', 'orders'],
   B2: (c) => ['B2', '--cloud', c, '--live', '--merge', '--pr', '7', '--digest', V2, '--size', 'medium'],
   B3: (c) => ['B3', '--cloud', c, '--live', '--merge', '--pr', '7', '--digest', V2, '--scope', 'cloud'],
   B4: (c) => ['B4', '--cloud', c, '--live', '--merge', '--pr', '7', '--digest', V1],
@@ -31,7 +31,7 @@ describe('live path', { concurrency: PARALLEL }, () => {
       assert.notEqual(r.code, 0);
       assert.ok(r.files.every((f) => f.includes('cloud-part-only')));
       assert.match(r.stdout, /INCONCLUSIVE\. The cloud part alone is pass, which does not count/);
-      assert.ok(r.report.findings.some((f) => /not covered/.test(f)) === (cloud !== 'gcp'));
+      assert.ok((r.report.findings ?? []).some((f) => /not covered/.test(f)) === (cloud !== 'gcp'));
       assert.equal(r.report.environment, 'test');
     });
     test(`B10 on ${cloud} passes when all four are gone by name and main is read fresh`, async () => {
@@ -75,10 +75,12 @@ describe('live path', { concurrency: PARALLEL }, () => {
 
   test('B1 merges the claims, waits for the image, then opens and merges the deploy', async () => {
     const r = await run(args.B1('gcp'));
+    assert.equal(merged(r).length, 2, r.why);
+    assert.equal(r.run.requestedDigest, V2, 'the image, not the newer signature');
     assert.deepEqual(open(r), [], r.why);
   });
   test('B2 changes digest and size, scales to zero and wakes', async () => {
-    const r = await run(args.B2('gcp'));
+    const r = await run(args.B2('azure'));
     assert.deepEqual(open(r), ['service page'], r.why);
   });
   test('without --live nothing runs at all', async () => {
@@ -230,37 +232,32 @@ describe('live path', { concurrency: PARALLEL }, () => {
   });
 
   // The verdicts.
-  test('an audit log that lags is not a count', async () => {
-    for (const cloud of CLOUDS) {
-      const r = await run(args.B3(cloud), { auditLag: true });
-      assert.equal(r.check('released once'), 'not-observed', r.why);
+  for (const [name, cloud, config, check, want] of [
+    ...CLOUDS.map((c) => ['an audit log that lags is not a count', c, { auditLag: true }, 'released once', 'not-observed']),
+    ['a second provider update fails', 'aws', { retry: true }, 'released once', 'fail'],
+    ['a listener rule loop fails', 'aws', { ruleLoop: true }, 'released once', 'fail'],
+    ['a log line of an earlier run is not the failure', 'gcp', { oldLog: true }, 'intended failure', 'not-observed'],
+    ['a log line of another revision is not the failure', 'gcp', { otherRevision: true }, 'intended failure', 'not-observed'],
+    ['a log line of another revision is not the failure', 'aws', { otherRevision: true }, 'intended failure', 'not-observed'],
+    ['a claim that is released too early fails', 'azure', { claimLies: true }, 'claim agrees with the cloud', 'fail'],
+    ['a stale readiness checker is no evidence', 'azure', { checkerStale: true }, 'readiness checker agrees', 'not-observed'],
+    ['a wrong readiness checker fails', 'azure', { checkerWrong: true }, 'readiness checker agrees', 'fail'],
+  ]) {
+    test(`B3 on ${cloud}, ${name}`, async () => {
+      const r = await run(args.B3(cloud), config);
+      assert.equal(r.check(check), want, r.why);
       assert.notEqual(r.report.scope.result, 'pass');
-    }
-  });
-  test('a second provider update, and a listener rule loop, fail', async () => {
-    assert.equal((await run(args.B3('aws'), { retry: true })).check('released once'), 'fail');
-    assert.equal((await run(args.B3('aws'), { ruleLoop: true })).check('released once'), 'fail');
-  });
-  test('a log line of another run or another revision is not the failure', async () => {
-    assert.equal((await run(args.B3('gcp'), { oldLog: true })).check('intended failure'), 'not-observed');
-    assert.equal((await run(args.B3('gcp'), { otherRevision: true })).check('intended failure'), 'not-observed');
-    assert.equal((await run(args.B3('aws'), { otherRevision: true })).check('intended failure'), 'not-observed');
-  });
+    });
+  }
   test('an ID in the status message fails, and the report does not repeat it', async () => {
     const secret = '7'.repeat(12);
     const r = await run(args.B3('gcp'), { message: `service projects/${secret}/x failed` });
     assert.equal(r.check('failure reason sanitized'), 'fail', r.why);
     assert.ok(!r.markdown.includes(secret) && !JSON.stringify(r.report).includes(secret) && !r.stdout.includes(secret));
   });
-  test('a claim that is released too early, or ends failed, is no pass in B4', async () => {
-    const lies = await run(args.B3('azure'), { claimLies: true });
-    assert.equal(lies.check('claim agrees with the cloud'), 'fail', lies.why);
+  test('a claim that ends failed is no pass in B4', async () => {
     const ends = await run(args.B4('gcp'), { claimEnds: 'RolloutFailed' });
     assert.notEqual(ends.report?.result, 'pass', ends.why);
-  });
-  test('a stale or wrong readiness checker is no pass on Azure', async () => {
-    assert.equal((await run(args.B3('azure'), { checkerStale: true })).check('readiness checker agrees'), 'not-observed');
-    assert.equal((await run(args.B3('azure'), { checkerWrong: true })).check('readiness checker agrees'), 'fail');
   });
   test('B8 does not rotate without a login first', async () => {
     const r = await run(args.B8('azure'), { quiet: true });

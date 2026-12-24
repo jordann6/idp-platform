@@ -5,6 +5,7 @@ import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, writ
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { deploy, rotate } from '../lib/change.mjs';
+import { sizeOf } from '../lib/clouds.mjs';
 
 const [tool, ...args] = process.argv.slice(2);
 const dir = process.env.FAKE_STATE;
@@ -35,8 +36,8 @@ const image = (d) => `public.ecr.aws/x/${repo}@${d}`;
 const paths = [`claims/${team}/orders-api.webservice.yaml`, `backstage/catalog/resources/${team}/orders-api.webservice.yaml`, `claims/${team}/orders.yaml`, `backstage/catalog/resources/${team}/orders.yaml`];
 
 // B4 goes from V2 back to V1, B3 from V1 to V2. PR 7 is the change. In B10,
-// PR 7 retires the service and PR 8 the database.
-const [from, to] = { B4: [V2, V1], B3: [V1, V2] }[scenario] ?? [V1, V1];
+// PR 7 retires the service and PR 8 the database. In B1, PR 5 has the claims.
+const [from, to] = { B4: [V2, V1], B3: [V1, V2], B1: [V1, V2], B2: [V1, V2] }[scenario] ?? [V1, V1];
 const t = scenario === 'B10' ? -1 : age('merged-7');
 const b8 = scenario === 'B8';
 const b10 = scenario === 'B10';
@@ -52,17 +53,19 @@ const running = latest === newRev ? to : from;
 const serviceGone = b10 && age('merged-7') > 0.5;
 const dbGone = b10 && age('pruned') > 0.3;
 
+const meta = (name) => `metadata:\n  name: ${name}\n  namespace: ${team}\n`;
+const select = `  crossplane:\n    compositionSelector:\n      matchLabels:\n        platform.jordandesigns.io/cloud: ${cloud}\n`;
 const main = {
-  [paths[0]]: `kind: WebService\nspec:\n  image: ${image(from)}\n  size: small\n  databaseRef:\n    name: orders\n`,
+  [paths[0]]: `kind: WebService\n${meta('orders-api')}spec:\n${select}  image: ${image(from)}\n  size: small\n  databaseRef:\n    name: orders\n`,
   [paths[1]]: `metadata:\n  annotations:\n    platform.jordandesigns.io/image: "${image(from)}"\n    platform.jordandesigns.io/size: small\n`,
-  [paths[2]]: `kind: Database\nspec:\n  size: small\n  deletionPolicy: ${c.deletionPolicy ?? 'Delete'}\n`,
+  [paths[2]]: `kind: Database\n${meta('orders')}spec:\n${select}  size: small\n  deletionPolicy: ${c.deletionPolicy ?? 'Delete'}\n`,
   [paths[3]]: 'kind: Resource\n',
 };
 function head() {
   if (has('head.json')) return JSON.parse(readFileSync(file('head.json'), 'utf8'));
   if (b8) return { ...main, [paths[2]]: rotate(main[paths[2]]).claim, ...c.head };
-  if (b10) return main;
-  const d = deploy(main[paths[0]], main[paths[1]], to);
+  if (b10 || c.first) return main;
+  const d = deploy(main[paths[0]], main[paths[1]], to, scenario === 'B2' ? 'medium' : undefined);
   return { ...main, [paths[0]]: d.claim, [paths[1]]: d.entity, ...(c.extra ? { [paths[0]]: `${d.claim}${c.extra}` } : {}) };
 }
 
@@ -87,8 +90,8 @@ if (tool === 'git') {
 if (tool === 'gh') {
   const n = args[2];
   const second = n === '8' || /[bc]{39}8/.test(all);
-  const files = b10 ? (!second ? paths.slice(0, 2) : paths.slice(2)) : b8 ? [paths[2]] : paths.slice(0, 2);
-  const sha = c.headMoves && has('checked') ? '9'.repeat(40) : (has(`updated-${n}`) ? 'b' : 'c').repeat(39) + (n === '8' ? '8' : '7');
+  const files = n === '5' || /[bc]{39}5/.test(all) ? paths : b10 ? (!second ? paths.slice(0, 2) : paths.slice(2)) : b8 ? [paths[2]] : paths.slice(0, 2);
+  const sha = c.headMoves && has('checked') ? '9'.repeat(40) : (has(`updated-${n}`) ? 'b' : 'c').repeat(39) + (['5', '8'].includes(n) ? n : '7');
   if (is('api -i')) out(c.noDate ? 'HTTP/2.0 200 OK\r\n\r\n{}' : `HTTP/2.0 200 OK\r\nDate: ${new Date(Date.now() + ((c.skew ?? 0) + (c.drift && has(`merged-${b10 ? 8 : 7}`) ? c.drift : 0)) * 1000).toUTCString()}\r\n\r\n{}`);
   if (is('pr view')) {
     const m = has(`merged-${n}`);
@@ -99,7 +102,7 @@ if (tool === 'gh') {
   if (is('pr checks')) {
     const pending = !has('asked') || age('asked') < (c.pendingFor ?? 0);
     if (!has('asked')) mark('asked');
-    if (!pending) mark('checked');
+    if (!pending || !c.pendingFor) mark('checked');
     out(pending && c.pendingFor ? [] : [{ name: 'templates', bucket: 'pass' }, { name: 'other', bucket: 'skipping' }]);
   }
   if (is('pr merge')) { if (!is(`--match-head-commit ${sha}`)) die('head mismatch'); mark(`merged-${n}`); process.exit(0); }
@@ -109,8 +112,10 @@ if (tool === 'gh') {
   if (is('git/trees')) out({ truncated: false, tree: ['README.md', ...paths.filter((p) => !files.includes(p) || c.notDeleted)].map((path) => ({ path })) });
   if (is('/contents/')) {
     const [, path, ref] = all.match(/contents\/(\S+)\?ref=(\S+)/);
-    out((ref === 'main' || ref === 'e'.repeat(40) ? main : head())[path]);
+    out((ref === 'main' || ref === 'e'.repeat(40) || /5$/.test(ref) ? main : head())[path]);
   }
+  if (is('run list')) out([{ conclusion: 'success' }]);
+  if (is('/idp-platform-apps/') || is('api repos/idp-platform-apps')) out({ security_and_analysis: { secret_scanning_push_protection: { status: 'enabled' } } });
   if (is('repo list')) out(all.includes('--jq') ? `${(c.repos ?? []).join('\n')}\n` : (c.repos ?? []).map((name) => ({ name })));
 }
 
@@ -125,11 +130,13 @@ if (tool === 'kubectl') {
   if (is('get webservice orders-api')) {
     const wrong = c.claimLies && moved;
     const s = bad && ended ? ['False', 'RolloutFailed', c.message ?? 'the release failed'] : moving && !(b8 && t < 2) ? ['False', 'RollingOut', ''] : ['True', 'Released', ''];
-    const end = c.claimEnds && t > 3.2 ? ['False', c.claimEnds, ''] : wrong ? ['True', 'Released', ''] : s;
+    const end = c.claimEnds && ended ? ['False', c.claimEnds, ''] : wrong ? ['True', 'Released', ''] : s;
     out({ metadata: { uid: c.uid ?? 'uid-ws' }, spec: { image: image(t >= 0 ? to : from) }, status: { url: c.url, conditions: [{ type: 'Ready', status: end[0] }, { type: 'Synced', status: 'True' }, { type: 'ReleaseReady', status: end[0], reason: end[1], message: end[2] }] } });
   }
   if (is('get webservice')) out(serviceGone ? '' : 'webservice/orders-api\n');
-  if (is('get database orders')) out({ metadata: { uid: 'uid-db' }, status: { conditions: [], credentialGeneration: t > (c.statusEarly ? 0.1 : 1.6) ? 2 : 1 } });
+  if (is('get policyreports')) out({ items: [{ summary: { pass: 3 } }] });
+  if (is('go-template={{range')) out('a b c d e f ');
+  if (is('get database orders')) out({ metadata: { uid: 'uid-db' }, status: { conditions: [{ type: 'Ready', status: 'True' }, { type: 'Synced', status: 'True' }], connectionSecret: 'orders-connection', credentialGeneration: t > (c.statusEarly ? 0.1 : 1.6) ? 2 : 1 } });
   if (is('get secret orders-')) out(t > 0.4 ? '2' : '1');
   if (is('secrets.keyvault')) out({ items: [{ metadata: { labels: { 'crossplane.io/composite': 'orders' } }, status: { atProvider: { version: t > 1.2 ? 'v2' : 'v1' } } }] });
   if (is('azure-release-state')) {
@@ -175,17 +182,20 @@ if (tool === 'aws') {
   if (is('ecs list-services')) out({ serviceArns: left('service').map((n) => `arn:x/${n}`) });
   if (is('list-secrets')) out({ SecretList: left('secret').map((Name) => ({ Name })) });
   if (is('iam list-roles')) out({ Roles: left('identity').map((RoleName) => ({ RoleName })) });
+  if (is('ecr-public describe-images')) out({ imageDetails: [{ imageDigest: V2, imageTags: ['main'], imagePushedAt: '2026-12-24T01:00:00Z' }, { imageDigest: V1, imageTags: ['sha256-abc.sig'], imagePushedAt: '2026-12-24T02:00:00Z' }] });
   if (is('ecr-public describe-repositories', '--output text')) out((c.repos ?? []).map((r) => `idp-platform-apps/${r}`).join('\t'));
   if (is('ecr-public describe-repositories')) out({ repositories: (c.repos ?? []).map((r) => ({ repositoryName: `idp-platform-apps/${r}` })) });
   if (is('stop-task') || is('deregister-task-definition') || is('delete-task-definitions')) out({});
 }
 
 if (tool === 'az') {
+  const size = (x) => { const [cpu, , memory] = sizeOf('azure', x).split(' '); return { cpu, memory }; };
+  if (is('containerapp replica list')) out([]);
   const list = (k) => out(left(k).map((name) => ({ name })));
   if (is('account show')) out({ id: c.wrongAccount ? 'sub-other-1' : 'sub-real-1', tenantId: 'tenant-real-1' });
   if (is('containerapp show')) {
     out({ location: 'East US 2', identity: { userAssignedIdentities: { [`/x/id-${svc}`]: {} } }, properties: { provisioningState: 'Succeeded', latestRevisionName: `${svc}--${latest}`, latestReadyRevisionName: `${svc}--${readyRev}`,
-      configuration: { registries: [], secrets: [{ name: 'db-password', identity: 'i', keyVaultUrl: 'https://kv.example/secrets/x/v1' }] }, template: { containers: [{ image: image(running), env: [], resources: { cpu: 0.25, memory: '0.5Gi' } }] } } });
+      configuration: { registries: [], secrets: [{ name: 'db-password', identity: 'i', keyVaultUrl: 'https://kv.example/secrets/x/v1' }] }, template: { containers: [{ image: image(running), env: [], resources: size(latest === newRev && scenario === 'B2' ? 'medium' : 'small') }] } } });
   }
   if (is('containerapp list')) out([...left('service'), ...throwaways, 'idp-throwaway-b8-other'].map((name) => ({ name })));
   if (is('containerapp create')) { writeFileSync(file('spec-path'), args[args.indexOf('--yaml') + 1]); process.exit(0); }
@@ -203,10 +213,11 @@ if (tool === 'gcloud') {
   if (is('describe idp-throwaway')) out({ status: { url: `${c.url}/throwaway` } });
   if (is('run services describe')) {
     if (serviceGone) die('Cannot find service');
-    out({ status: { latestCreatedRevisionName: `${svc}-${latest}`, latestReadyRevisionName: `${svc}-${readyRev}` }, spec: { template: { spec: { serviceAccountName: `${names.identity}@p`, containers: [{ image: image(running), env: [{ name: 'DB_HOST', value: 'h' }, { name: 'DB_PASSWORD', valueFrom: {} }] }] } } } });
+    out({ metadata: { labels: { 'cloud.googleapis.com/location': 'us-east1' } }, status: { latestCreatedRevisionName: `${svc}-${latest}`, latestReadyRevisionName: `${svc}-${readyRev}` }, spec: { template: { spec: { serviceAccountName: `${names.identity}@p`, containers: [{ image: image(running), env: [{ name: 'DB_HOST', value: 'h' }, { name: 'DB_PASSWORD', valueFrom: {} }] }] } } } });
   }
   if (is('run deploy idp-throwaway')) { mark('throwaway'); process.exit(0); }
   if (is('run services delete')) process.exit(0);
+  if (is('get-iam-policy')) out({ bindings: [] });
   if (is('run services list')) out([...left('service'), ...throwaways, 'idp-throwaway-b8-other'].map((name) => ({ metadata: { name }, spec: { template: { spec: { serviceAccountName: `${name === svc ? names.identity : c.owned ?? 'x'}@p` } } } })));
   if (is('secrets versions list')) out([{ name: `x/${t > 1.2 ? 2 : 1}`, state: 'ENABLED' }]);
   if (is('secrets list')) out(left('secret').map((name) => ({ name: `projects/p/secrets/${name}` })));

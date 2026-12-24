@@ -88,7 +88,7 @@ export async function merge(ctx, n, expect) {
     }
     await verify(n, info, pinned, expect);
     let verdict = 'waiting';
-    for (let i = 0; i < 180 && verdict === 'waiting'; i += 1) {
+    for (let i = 0; i < 180 * ctx.limits.patience && verdict === 'waiting'; i += 1) {
       const r = await read('gh', ['pr', 'checks', String(n), '-R', REPO, '--json', 'name,bucket']);
       // gh exits non-zero while checks are pending or failed, with the list on
       // stdout. No list means not registered yet, or unreadable.

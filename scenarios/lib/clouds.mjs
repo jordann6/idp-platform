@@ -153,7 +153,7 @@ const aws = {
       if (!task) return { ok: false, error: 'the throwaway task did not start' };
       run.set({ arn: task });
       let stopped = false;
-      for (let i = 0; i < 60 && !stopped; i += 1) {
+      for (let i = 0; i < 60 * ctx.limits.patience && !stopped; i += 1) {
         await ctx.pause(5);
         const d = await aws.a(['ecs', 'describe-tasks', '--cluster', aws.cluster, '--tasks', task], (x) => x.tasks[0].lastStatus);
         stopped = d.ok && d.data === 'STOPPED';
