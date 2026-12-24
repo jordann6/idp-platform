@@ -16,7 +16,8 @@ const has = (n) => existsSync(file(n));
 const when = (n) => (has(n) ? Number(readFileSync(file(n), 'utf8')) : null);
 const age = (n) => (has(n) ? (Date.now() - when(n)) / 1000 : -1);
 const mark = (n) => writeFileSync(file(n), String(Date.now()));
-const out = (x, err = '') => { process.stderr.write(err); process.stdout.write(typeof x === 'string' ? x : JSON.stringify(x)); process.exit(0); };
+// Written in one go. An exit while a pipe still drains cuts the answer short.
+const out = (x, err = '') => { if (err) writeFileSync(2, err); writeFileSync(1, typeof x === 'string' ? x : JSON.stringify(x)); process.exit(0); };
 const die = (m) => { process.stderr.write(`${m}\n`); process.exit(1); };
 const is = (...parts) => parts.every((p) => all.includes(p));
 const time = (ms) => new Date(ms + (c.skew ?? 0) * 1000).toISOString();
@@ -161,7 +162,7 @@ if (tool === 'aws') {
     out({ taskDefinition: { cpu: '256', memory: '512', executionRoleArn: `arn:aws:iam::${'1'.repeat(12)}:role/idp-apps/${names.identity}`, containerDefinitions: [{ image: image(all.includes(`:${newRev} `) ? to : from), environment: [],
       secrets: [{ name: 'DB_PASSWORD', valueFrom: 'arn:aws:secretsmanager:us-east-1:1:secret:x' }], logConfiguration: { options: { 'awslogs-group': '/g' } } }] } });
   }
-  if (is('register-task-definition')) out({ taskDefinition: { taskDefinitionArn: `arn:x:task-definition/${JSON.parse(args[3]).family}:1` } });
+  if (is('ecs register-task-definition')) out({ taskDefinition: { taskDefinitionArn: `arn:x:task-definition/${JSON.parse(args[3]).family}:1` } });
   if (is('ecs run-task')) { mark('task'); out({ tasks: [{ taskArn: `arn:x:task/c/${args[args.indexOf('--started-by') + 1]}` }] }); }
   if (is('ecs describe-tasks')) out({ tasks: args.slice(args.indexOf('--tasks') + 1, args.indexOf('--region')).map((a) => ({ taskArn: a, lastStatus: c.taskHangs ? 'RUNNING' : 'STOPPED', taskDefinitionArn: td(c.otherRevision ? '3' : newRev) })) });
   if (is('logs get-log-events')) out({ events: [{ timestamp: Date.now(), message: loginText() }] });
