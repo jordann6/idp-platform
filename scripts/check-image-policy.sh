@@ -75,16 +75,23 @@ cosign_bin() {
 # did not answer), so it reads "could not verify" with the reason, never
 # admitted or refused, and still fails the check. Only errors are tried again,
 # so a retry cannot change a verdict.
+# When only the Sigstore trust root is down, Kyverno reports a plain fail with
+# the policy's own message, which looks like a correct refusal. Its log has the
+# real reason, so any reason that is not about the image counts as an error.
+about_image='no signatures found|none of the expected identities matched|no matching attestations|cosign bundle verification failed'
 expect() {
-  local policy=$1 claims=$2 report=$work/report.json attempt want
+  local policy=$1 claims=$2 report=$work/report.json attempt want reason
   shift 2
   for attempt in 1 2 3; do
     kyverno apply "$policy" --resource "$claims" --crd-paths "$tests/crd.yaml" \
-      --policy-report --output-format json > "$report" 2> "$work/kyverno.err" || true
+      -v 2 --policy-report --output-format json > "$report" 2> "$work/kyverno.err" || true
     if ! jq -e '.results | length > 0' "$report" > /dev/null 2>&1; then
       echo "attempt $attempt: no policy report: $(tail -n 2 "$work/kyverno.err" | tr '\n' ' ')"
     elif jq -e 'any(.results[]; .result == "error")' "$report" > /dev/null; then
       echo "attempt $attempt: $(jq -r '[.results[] | select(.result == "error") | .message] | unique | .[0:2] | join("; ") | .[0:400]' "$report")"
+    elif reason=$(sed $'s/\x1b\\[[0-9;]*m//g' "$work/kyverno.err" | grep 'image verification failed' | grep -vE "$about_image" | head -n 1) && [ -n "$reason" ]; then
+      echo "attempt $attempt: verifier unavailable: ${reason:0:300}"
+      echo '{"results":[]}' > "$report"
     else
       break
     fi
