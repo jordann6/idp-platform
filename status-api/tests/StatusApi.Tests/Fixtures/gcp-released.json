@@ -1,0 +1,347 @@
+{
+  "service": {
+    "apiVersion": "platform.jordandesigns.io/v1alpha1",
+    "kind": "WebService",
+    "metadata": {
+      "name": "web-a",
+      "namespace": "team-data"
+    },
+    "spec": {
+      "costCenter": "cc-1001",
+      "crossplane": {
+        "compositionSelector": {
+          "matchLabels": {
+            "platform.jordandesigns.io/cloud": "gcp"
+          }
+        },
+        "resourceRefs": [
+          {
+            "apiVersion": "cloudplatform.gcp.m.upbound.io/v1beta1",
+            "kind": "ServiceAccount",
+            "name": "web-a-6f7a8b9c0d1e"
+          },
+          {
+            "apiVersion": "cloudrun.gcp.m.upbound.io/v1beta1",
+            "kind": "V2Service",
+            "name": "web-a-1a2b3c4d5e6f"
+          },
+          {
+            "apiVersion": "protection.crossplane.io/v1beta1",
+            "kind": "Usage",
+            "name": "web-a-33ca479005be"
+          },
+          {
+            "apiVersion": "protection.crossplane.io/v1beta1",
+            "kind": "Usage",
+            "name": "web-a-7c42cfb0e0bd"
+          },
+          {
+            "apiVersion": "secretmanager.gcp.m.upbound.io/v1beta1",
+            "kind": "SecretIAMMember",
+            "name": "web-a-5d6e7f8a9b0c"
+          }
+        ]
+      },
+      "databaseRef": {
+        "name": "orders"
+      },
+      "environment": "dev",
+      "healthPath": "/",
+      "image": "public.ecr.aws/nginx/nginx-unprivileged@sha256:59678856b05324b7f6371f26eb1520be7fcd8bdc8ab380fc4913db8503e5a842",
+      "maxInstances": 1,
+      "owner": "jordann6",
+      "port": 8080,
+      "region": "us-east",
+      "size": "small",
+      "visibility": "public"
+    },
+    "status": {
+      "binding": {
+        "credentialGeneration": 2,
+        "database": "orders",
+        "state": "Bound"
+      },
+      "conditions": [
+        {
+          "lastTransitionTime": "2024-01-01T00:00:00Z",
+          "reason": "WatchCircuitClosed",
+          "status": "True",
+          "type": "Responsive"
+        },
+        {
+          "lastTransitionTime": "2024-01-01T00:00:00Z",
+          "message": "Cloud Run serves revision idp-team-data-web-a-00002-abc",
+          "reason": "Released",
+          "status": "True",
+          "type": "ReleaseReady"
+        },
+        {
+          "lastTransitionTime": "2024-01-01T00:00:00Z",
+          "reason": "ReconcileSuccess",
+          "status": "True",
+          "type": "Synced"
+        },
+        {
+          "lastTransitionTime": "2024-01-01T00:00:00Z",
+          "reason": "Available",
+          "status": "True",
+          "type": "Ready"
+        }
+      ],
+      "url": "https://idp-team-data-web-a-abcdefghij-ue.a.run.app"
+    }
+  },
+  "managed": [
+    {
+      "apiVersion": "secretmanager.gcp.m.upbound.io/v1beta1",
+      "kind": "SecretIAMMember",
+      "metadata": {
+        "annotations": {
+          "crossplane.io/composition-resource-name": "secret-reader"
+        },
+        "name": "web-a-5d6e7f8a9b0c",
+        "namespace": "team-data"
+      },
+      "spec": {
+        "forProvider": {
+          "role": "roles/secretmanager.secretAccessor",
+          "member": "serviceAccount:idp-app-8ab1ebe42a72@idp-platform-test.iam.gserviceaccount.com",
+          "project": "idp-platform-test",
+          "secretId": "projects/idp-platform-test/secrets/idp-team-data-orders"
+        },
+        "providerConfigRef": {
+          "kind": "ClusterProviderConfig",
+          "name": "gcp"
+        }
+      },
+      "status": {
+        "atProvider": {
+          "id": "projects/idp-platform-test/secrets/idp-team-data-orders/roles/secretmanager.secretAccessor/serviceAccount:x"
+        },
+        "conditions": [
+          {
+            "type": "Ready",
+            "status": "True",
+            "reason": "Available",
+            "lastTransitionTime": "2024-01-01T00:00:00Z"
+          },
+          {
+            "type": "Synced",
+            "status": "True",
+            "reason": "ReconcileSuccess",
+            "lastTransitionTime": "2024-01-01T00:00:00Z"
+          }
+        ]
+      }
+    },
+    {
+      "apiVersion": "cloudrun.gcp.m.upbound.io/v1beta1",
+      "kind": "V2Service",
+      "metadata": {
+        "annotations": {
+          "crossplane.io/composition-resource-name": "service",
+          "crossplane.io/external-name": "idp-team-data-web-a"
+        },
+        "name": "web-a-1a2b3c4d5e6f",
+        "namespace": "team-data"
+      },
+      "spec": {
+        "forProvider": {
+          "location": "us-east1",
+          "deletionProtection": false,
+          "ingress": "INGRESS_TRAFFIC_ALL",
+          "invokerIamDisabled": true,
+          "labels": {
+            "cost-center": "cc-1001",
+            "environment": "dev",
+            "managed-by": "crossplane",
+            "owner": "jordann6",
+            "project": "idp-platform",
+            "team": "team-data",
+            "webservice": "web-a"
+          },
+          "template": {
+            "containers": [
+              {
+                "env": [
+                  {
+                    "name": "DB_HOST",
+                    "value": "10.80.0.3"
+                  },
+                  {
+                    "name": "DB_PORT",
+                    "value": "5432"
+                  },
+                  {
+                    "name": "DB_NAME",
+                    "value": "app"
+                  },
+                  {
+                    "name": "DB_USER",
+                    "value": "app_admin"
+                  },
+                  {
+                    "name": "DB_SSLMODE",
+                    "value": "require"
+                  },
+                  {
+                    "name": "DB_CREDENTIAL_GENERATION",
+                    "value": "2"
+                  },
+                  {
+                    "name": "DB_PASSWORD",
+                    "valueSource": {
+                      "secretKeyRef": {
+                        "secret": "idp-team-data-orders",
+                        "version": "3"
+                      }
+                    }
+                  }
+                ],
+                "image": "us-east1-docker.pkg.dev/idp-platform-test/ecr-public/nginx/nginx-unprivileged@sha256:59678856b05324b7f6371f26eb1520be7fcd8bdc8ab380fc4913db8503e5a842",
+                "name": "app",
+                "ports": {
+                  "containerPort": 8080
+                },
+                "resources": {
+                  "cpuIdle": true,
+                  "limits": {
+                    "cpu": "1",
+                    "memory": "512Mi"
+                  }
+                },
+                "startupProbe": {
+                  "failureThreshold": 12,
+                  "httpGet": {
+                    "path": "/",
+                    "port": 8080
+                  },
+                  "periodSeconds": 5
+                }
+              }
+            ],
+            "maxInstanceRequestConcurrency": 80,
+            "scaling": {
+              "maxInstanceCount": 1,
+              "minInstanceCount": 0
+            },
+            "serviceAccount": "idp-app-8ab1ebe42a72@idp-platform-test.iam.gserviceaccount.com",
+            "vpcAccess": {
+              "egress": "PRIVATE_RANGES_ONLY",
+              "networkInterfaces": [
+                {
+                  "network": "idp-platform-us-east",
+                  "subnetwork": "idp-platform-us-east"
+                }
+              ]
+            }
+          }
+        },
+        "providerConfigRef": {
+          "kind": "ClusterProviderConfig",
+          "name": "gcp"
+        }
+      },
+      "status": {
+        "atProvider": {
+          "uri": "https://idp-team-data-web-a-abcdefghij-ue.a.run.app",
+          "latestCreatedRevision": "projects/idp-platform-test/locations/us-east1/services/idp-team-data-web-a/revisions/idp-team-data-web-a-00002-abc",
+          "latestReadyRevision": "projects/idp-platform-test/locations/us-east1/services/idp-team-data-web-a/revisions/idp-team-data-web-a-00002-abc",
+          "template": {
+            "containers": [
+              {
+                "name": "app",
+                "image": "us-east1-docker.pkg.dev/idp-platform-test/ecr-public/nginx/nginx-unprivileged@sha256:59678856b05324b7f6371f26eb1520be7fcd8bdc8ab380fc4913db8503e5a842",
+                "env": [
+                  {
+                    "name": "DB_HOST",
+                    "value": "10.80.0.3"
+                  },
+                  {
+                    "name": "DB_CREDENTIAL_GENERATION",
+                    "value": "2"
+                  },
+                  {
+                    "name": "DB_PASSWORD",
+                    "valueSource": {
+                      "secretKeyRef": {
+                        "secret": "idp-team-data-orders",
+                        "version": "3"
+                      }
+                    }
+                  }
+                ],
+                "resources": {
+                  "limits": {
+                    "cpu": "1",
+                    "memory": "512Mi"
+                  }
+                }
+              }
+            ]
+          },
+          "reconciling": false,
+          "terminalCondition": [
+            {
+              "type": "Ready",
+              "state": "CONDITION_SUCCEEDED",
+              "message": ""
+            }
+          ]
+        },
+        "conditions": [
+          {
+            "type": "Ready",
+            "status": "True",
+            "reason": "Available",
+            "lastTransitionTime": "2024-01-01T00:00:00Z"
+          },
+          {
+            "type": "Synced",
+            "status": "True",
+            "reason": "ReconcileSuccess",
+            "lastTransitionTime": "2024-01-01T00:00:00Z"
+          }
+        ]
+      }
+    },
+    {
+      "apiVersion": "cloudplatform.gcp.m.upbound.io/v1beta1",
+      "kind": "ServiceAccount",
+      "metadata": {
+        "annotations": {
+          "crossplane.io/composition-resource-name": "app-account"
+        },
+        "name": "web-a-6f7a8b9c0d1e",
+        "namespace": "team-data"
+      },
+      "spec": {
+        "forProvider": {
+          "project": "idp-platform-test",
+          "description": "Runtime identity of one bound WebService, reads its Database's secret only (ADR-0029).",
+          "displayName": "WebService team-data/web-a"
+        },
+        "providerConfigRef": {
+          "kind": "ClusterProviderConfig",
+          "name": "gcp"
+        }
+      },
+      "status": {
+        "conditions": [
+          {
+            "type": "Ready",
+            "status": "True",
+            "reason": "Available",
+            "lastTransitionTime": "2024-01-01T00:00:00Z"
+          },
+          {
+            "type": "Synced",
+            "status": "True",
+            "reason": "ReconcileSuccess",
+            "lastTransitionTime": "2024-01-01T00:00:00Z"
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,190 @@
+# The read-only status API (ADR-0031). Not in any Argo CD Application yet. The
+# platform AppProject allows neither these kinds nor this namespace.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: status-api
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: status-api
+  namespace: status-api
+automountServiceAccountToken: false
+---
+# In the cluster at large this account can verify a token, act as a
+# ServiceAccount named status-reader, and read the Azure checker's result. A
+# status-reader exists only where manifests/teams creates one. A Role per team
+# would be narrower, but the least-privilege-connsecret policy refuses a
+# RoleBinding in a team namespace whose subject is from another namespace, and
+# that rule is worth more.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: status-api
+rules:
+  - apiGroups: [authentication.k8s.io]
+    resources: [tokenreviews]
+    verbs: [create]
+  - apiGroups: [""]
+    resources: [serviceaccounts]
+    resourceNames: [status-reader]
+    verbs: [impersonate]
+  - apiGroups: [apiextensions.crossplane.io]
+    resources: [environmentconfigs]
+    resourceNames: [azure-release-state]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: status-api
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: status-api
+subjects:
+  - kind: ServiceAccount
+    name: status-api
+    namespace: status-api
+---
+# Whether Crossplane and the providers run, so a stopped controller's last
+# conditions are not reported as current.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: status-api-controllers
+  namespace: crossplane-system
+rules:
+  - apiGroups: [apps]
+    resources: [deployments]
+    verbs: [list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: status-api-controllers
+  namespace: crossplane-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: status-api-controllers
+subjects:
+  - kind: ServiceAccount
+    name: status-api
+    namespace: status-api
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: status-api
+  namespace: status-api
+  labels:
+    app.kubernetes.io/name: status-api
+spec:
+  replicas: 1
+  revisionHistoryLimit: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: status-api
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: status-api
+    spec:
+      serviceAccountName: status-api
+      automountServiceAccountToken: true
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1654
+        runAsGroup: 1654
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: status-api
+          # Not published yet. Name and digest are placeholders until CI pushes one.
+          image: public.ecr.aws/idp-platform/status-api@sha256:0000000000000000000000000000000000000000000000000000000000000000
+          env:
+            # Comma separated names to mask that have no fixed shape, such as a
+            # GCP project ID. Created at deploy time and never committed.
+            - name: MASK_LITERALS
+              valueFrom:
+                configMapKeyRef:
+                  name: status-api-mask
+                  key: literals
+                  optional: true
+            - name: DOTNET_EnableDiagnostics
+              value: "0"
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 30
+          resources:
+            requests:
+              cpu: 10m
+              memory: 64Mi
+            limits:
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: status-api
+  namespace: status-api
+spec:
+  selector:
+    app.kubernetes.io/name: status-api
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+---
+# In from Backstage only. Out only to private addresses on the Kubernetes API's
+# ports, 443 for the Service and 6443 for the node behind it. The instance
+# metadata address is outside these ranges, so the pod cannot reach the node's
+# cloud credentials.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: status-api
+  namespace: status-api
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: backstage
+      ports:
+        - protocol: TCP
+          port: 8080
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 10.0.0.0/8
+        - ipBlock:
+            cidr: 172.16.0.0/12
+        - ipBlock:
+            cidr: 192.168.0.0/16
+      ports:
+        - protocol: TCP
+          port: 443
+        - protocol: TCP
+          port: 6443
