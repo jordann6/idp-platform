@@ -8,6 +8,22 @@ Format: Context, Decision, Consequences.
 
 ---
 
+## ADR-0030: One contract each for status, claim validation and scenario reports
+
+Status. Proposed, 2026-12-24.
+
+Context. Phase 4 adds a status API, Phase 5 a shared claim validator and Phase 6 a scenario runner. Backstage, the copilot, a CLI and CI all consume them, and the parts are built in parallel. Azure B3 also showed on 2026-12-24 that "released" needs one meaning on every cloud.
+
+Decision. The shapes live in contracts/ as JSON Schema with examples, and scripts/check-contracts.sh validates them on every pull request and proves the important rules refuse a broken variant.
+
+- Released means the cloud confirmed that the new revision is ready. Accepted alone reads rolling-out.
+- Signals from GitOps, infrastructure and health stay separate, and an unreadable source reads unknown, never ok.
+- The caller's team comes from the verified token. Another team's path answers 403 before the cluster is read.
+- validate-claim exits 2 when a check could not run, and callers treat that as a refusal.
+- A scenario check with no evidence makes the run inconclusive, never a pass.
+
+Consequences. A breaking change needs a new apiVersion. The Azure readiness checker has to exist before any Azure service can read released through the status API.
+
 ## ADR-0029: Phase 3 groundwork, checked against each cloud's documentation and the pinned provider schemas before any design or code
 
 Status: Proposed (2026-12-12), GCP leg proven live 2026-12-15, AWS leg run live 2026-12-20 and 2026-12-21 with B3 partial and B8 failed, both fixed in PR #35 and re-proven live on 2026-12-23, Azure leg run live 2026-12-23 with B3 failed on the release status and B4 and B8 passed (evidence for all at the end). v2 Phase 3, step 1. Research only, nothing here is built. The three decisions at the end were reviewed and taken on 2026-12-12, each as recommended. Provider schemas were read from the packages themselves at the versions bootstrap pins (provider-family-aws v2.8.1, provider-family-azure v2.7.0, provider-family-gcp v3.0.0), always from the namespaced .m. API groups that Crossplane v2 composes.

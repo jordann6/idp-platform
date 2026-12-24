@@ -1,0 +1,232 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Status API v1, one WebService",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "apiVersion",
+    "kind",
+    "team",
+    "name",
+    "cloud",
+    "environment",
+    "owner",
+    "generatedAt",
+    "url",
+    "release",
+    "signals",
+    "links"
+  ],
+  "properties": {
+    "apiVersion": {
+      "const": "status.platform.jordandesigns.io/v1"
+    },
+    "kind": {
+      "const": "ServiceStatus"
+    },
+    "team": {
+      "type": "string",
+      "pattern": "^[a-z]([a-z0-9-]{0,28}[a-z0-9])?$"
+    },
+    "name": {
+      "type": "string",
+      "pattern": "^[a-z]([a-z0-9-]{0,28}[a-z0-9])?$"
+    },
+    "cloud": {
+      "enum": [
+        "aws",
+        "azure",
+        "gcp"
+      ]
+    },
+    "environment": {
+      "enum": [
+        "dev",
+        "staging",
+        "prod"
+      ]
+    },
+    "owner": {
+      "type": "string"
+    },
+    "generatedAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "url": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "release": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "requestedDigest",
+        "runningDigest",
+        "runningRevision",
+        "state",
+        "confirmation",
+        "reason",
+        "message",
+        "deployPullRequest",
+        "mergedAt"
+      ],
+      "properties": {
+        "requestedDigest": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^sha256:[a-f0-9]{64}$"
+        },
+        "runningDigest": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^sha256:[a-f0-9]{64}$"
+        },
+        "runningRevision": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "state": {
+          "enum": [
+            "released",
+            "rolling-out",
+            "failed",
+            "unknown"
+          ]
+        },
+        "confirmation": {
+          "enum": [
+            "ready",
+            "accepted",
+            "none"
+          ]
+        },
+        "reason": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string",
+          "maxLength": 512
+        },
+        "deployPullRequest": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "mergedAt": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        }
+      }
+    },
+    "signals": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "gitops",
+        "infrastructure",
+        "health"
+      ],
+      "properties": {
+        "gitops": {
+          "$ref": "#/$defs/signal"
+        },
+        "infrastructure": {
+          "$ref": "#/$defs/signal"
+        },
+        "health": {
+          "$ref": "#/$defs/signal"
+        },
+        "database": {
+          "$ref": "#/$defs/signal"
+        }
+      }
+    },
+    "links": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string",
+        "format": "uri"
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "release": {
+            "properties": {
+              "state": {
+                "const": "released"
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "release": {
+            "properties": {
+              "confirmation": {
+                "const": "ready"
+              }
+            }
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "signal": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "state",
+        "reason",
+        "message",
+        "source",
+        "observedAt"
+      ],
+      "properties": {
+        "state": {
+          "enum": [
+            "ok",
+            "progressing",
+            "failed",
+            "unknown",
+            "stale"
+          ]
+        },
+        "reason": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string",
+          "maxLength": 512
+        },
+        "source": {
+          "type": "string"
+        },
+        "observedAt": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        }
+      }
+    }
+  }
+}
