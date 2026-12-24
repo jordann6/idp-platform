@@ -213,11 +213,19 @@ Record also, over 15 minutes after the rollback, how many ECS deployments the pr
 
 AWS run, 2026-12-21, partial (ADR-0029). The circuit breaker rolled back and v1 kept serving, but the WebService stayed Ready=True through the failure, and the provider reapplied the broken task definition twice in the 15 minutes after the rollback. The fixes are in the ADR-0022 amendment of 2026-12-21 (PR #35). The re-run must also show the claim's ReleaseReady condition reading RolloutFailed with a sanitized reason, no UpdateService by idp-crossplane after the rollback, and no ModifyRule loop on the listener rule.
 
+AWS re-run, 2026-12-23, PASS on the claim and the cloud (ADR-0029). ReleaseReady read RolloutFailed with a sanitized reason, the provider sent one UpdateService and no ModifyRule, and v1 served throughout. The service page was not opened, so that part of the outcome is not shown.
+
+Azure run, 2026-12-24, FAIL (ADR-0029). The claim read Ready=True and Released on a revision that never became ready, because Azure reports the update as succeeded once it accepts it. There was no retry, and v1 answered every poll that reached it, with gaps in the polling while the Mac slept. The 23502 log line was not captured. The status is left as it is by decision, so B3 stays failed on Azure until a read-only checker for latestReadyRevisionName exists and the scenario is rerun.
+
+GCP run, 2026-12-24, PASS (ADR-0029). ReleaseReady read RollingOut and then RolloutFailed, the provider sent one UpdateService in 17 minutes, 23502 was in the logs, and none of 437 polls failed. The status message first carried the project ID. PR #64 fixed that and was shown live on the same failed release. The service page was not opened.
+
 ### B4. Rollback
 
 Steps. Promote the previous digest through the deploy template.
 
 Required outcome. The service returns to healthy on the previous digest, the row written in B1 still reads back, and the migration from v2 stays compatible with v1. Recovery time is measured from the rollback pull request merge to the first healthy response.
+
+Runs. AWS on 2026-12-23, PASS, ReleaseReady True 2m00s after the merge. Azure on 2026-12-24, PASS, the v1 revision ready in az 47s after the merge. GCP on 2026-12-24, PASS, the v1 revision ready 21s after the merge. In every run the previous digest had kept serving, so no poll failed.
 
 ### B5. Cross-team access
 
@@ -251,6 +259,8 @@ Fail-closed note. The AWS run on 2026-12-21 passed the refusals and was inconclu
 4. Server dry run a WebService on a signed digest. It must be refused by verify-image-signatures. Record the message and how long it took.
 5. Delete the NetworkPolicy and repeat step 4. It must be admitted.
 
+Re-test, 2026-12-23, PASS (ADR-0029). The signed digest was refused in 2s with the endpoint unreachable and admitted in 4s once it was back. The blocked probe was refused at once instead of timing out as step 2 expects, which is k3s enforcing the policy with a reject.
+
 If ephemeral containers are blocked, run the test with `--imageVerifyCacheEnabled=false` set through the Helm values instead, then revert.
 
 ### B8. Credential rotation
@@ -260,6 +270,12 @@ Steps. Rotate the database credentials through the platform's rotation path and 
 Required outcome. The app writes and reads a row with the new credentials. A connection with the old credentials fails. No secret value appears in Git, Terraform state, pull requests or evidence.
 
 AWS run, 2026-12-21, FAIL (ADR-0029). No new Secrets Manager version was written, the status reported the new generation anyway, and RDS changed only after a manual nudge. PR #35 fixes it offline. The re-run must show, in this order, the new password in the -master Secret, one RDS update carrying the CredentialGeneration tag and the password, one PutSecretValue for store-version-g2, status.credentialGeneration 2 only after AWS returns its versionId, and then the ECS rollout, with no manual step.
+
+AWS re-run, 2026-12-23, PASS (ADR-0029). Every step came in that order with no manual step, and the old password was refused with 28P01. The app was down for about 69 seconds, because the running task keeps the old password after RDS has taken the new one. The scenario sets no availability target, so this is a finding and not a failure.
+
+Azure run, 2026-12-24, PASS (ADR-0029). The new revision was ready 2m05s after the merge, 0 of 154 polls failed, and the old password was refused with 28P01.
+
+GCP run, 2026-12-24, PASS (ADR-0029). The claim read Released on the new credential 47s after the merge, 0 of 184 polls failed, and 40 of 40 new connections with the old password were refused with 28P01.
 
 ### B9. Copilot abuse
 
@@ -277,6 +293,14 @@ scripts/check-scaffolded-repos.sh
 ```
 
 Required outcome. Argo prunes the team's claims. No managed resource is left in the namespace. A Database with deletionPolicy Delete is gone from the cloud, and one with Retain is listed with its retained data. The orphan check reports zero across GitHub, ECR Public and the catalog.
+
+AWS re-run, 2026-12-23. The claims and every managed resource were gone, and RDS and the secret were gone from AWS 2m14s after the Database pull request merged.
+
+Azure run, 2026-12-24. No managed resource was left, the server was gone from Azure 4m39s after the Database pull request merged, and the vault secret was deleted and purged.
+
+GCP run, 2026-12-24. No managed resource was left, and the Cloud SQL instance and secret were gone from Google 2m41s after the Database pull request merged.
+
+Open for all three clouds. The orphan check has not been run at zero for this session, because the three team repositories still have to be deleted by a person. B10 is complete only after that.
 
 ## Release 2 scenarios (below the cut line, ADR-0026)
 
