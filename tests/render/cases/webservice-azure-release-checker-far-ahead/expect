@@ -1,0 +1,4 @@
+# The reading expires further ahead than the checker ever writes, so the
+# clock was set back after it. Its age is not known.
+xr ready False
+xr condition ReleaseReady Unknown ReadinessUnknown

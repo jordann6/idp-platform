@@ -1,0 +1,3 @@
+# The first release expired, so no earlier revision can be serving.
+xr condition ReleaseReady False RolloutFailed
+xr message ReleaseReady failed and is not retried. Deploy another digest to recover.

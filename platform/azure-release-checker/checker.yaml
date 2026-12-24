@@ -40,10 +40,43 @@ subjects:
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: deny-ingress
+  name: release-checker-traffic
 spec:
   podSelector: {}
-  policyTypes: [Ingress]
+  policyTypes: [Ingress, Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    # Azure's login and Resource Manager. A NetworkPolicy cannot name a host,
+    # so this is port 443 to anywhere.
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+      ports:
+        - protocol: TCP
+          port: 443
+    # The API server listens on the node, not in a pod, and the policy is
+    # checked after the service address becomes the node's private one.
+    - to:
+        - ipBlock:
+            cidr: 10.0.0.0/8
+        - ipBlock:
+            cidr: 172.16.0.0/12
+        - ipBlock:
+            cidr: 192.168.0.0/16
+      ports:
+        - protocol: TCP
+          port: 6443
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -62,6 +95,7 @@ spec:
         app: azure-release-checker
     spec:
       serviceAccountName: azure-release-checker
+      terminationGracePeriodSeconds: 5
       automountServiceAccountToken: true
       securityContext:
         runAsNonRoot: true

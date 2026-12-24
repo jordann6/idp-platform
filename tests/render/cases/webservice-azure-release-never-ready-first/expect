@@ -1,0 +1,4 @@
+# The first release never became ready, so nothing is serving.
+xr ready False
+xr condition ReleaseReady False RolloutFailed
+xr message ReleaseReady (update Succeeded). No revision of this app has become ready. Deploy another digest to recover.

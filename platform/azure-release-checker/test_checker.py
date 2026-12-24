@@ -44,18 +44,50 @@ class Judge(unittest.TestCase):
         ]), ["pending", "pending", "pending", "ready"])
 
     def test_broken_release_times_out(self):
-        self.assertEqual(self.states([(0, app()), (599, app()), (600, app()), (900, app())]),
-                         ["pending", "pending", "not-ready", "not-ready"])
+        self.assertEqual(self.states([(0, app()), (290, app()), (580, app()), (599, app()), (600, app()), (880, app())]),
+                         ["pending"] * 4 + ["not-ready"] * 2)
 
     def test_late_revision_still_becomes_ready(self):
-        self.assertEqual(self.states([(0, app()), (700, app()), (715, app(ready="web--2"))])[-1], "ready")
+        self.assertEqual(self.states([(0, app()), (290, app()), (580, app()), (700, app()), (715, app(ready="web--2"))])[-2:],
+                         ["not-ready", "ready"])
 
     def test_next_release_gets_its_own_time(self):
-        self.assertEqual(self.states([(0, app()), (700, app()), (715, app(release="next"))]),
-                         ["pending", "not-ready", "pending"])
+        self.assertEqual(self.states([(0, app()), (290, app()), (580, app()), (700, app()), (715, app(release="next"))]),
+                         ["pending"] * 3 + ["not-ready", "pending"])
+
+    def test_next_revision_of_the_release_gets_its_own_time(self):
+        self.assertEqual(self.states([(0, app()), (300, app()), (599, app(latest="web--3")), (601, app(latest="web--3"))]),
+                         ["pending"] * 4)
+
+    def test_no_time_is_counted_across_an_outage(self):
+        # Gaps under 5 minutes count, a gap in which the result expired does not.
+        self.assertEqual(self.states([(0, app()), (290, app()), (580, app()), (610, app())])[-1], "not-ready")
+        self.assertEqual(self.states([(0, app()), (3600, app()), (3900, app())]), ["pending"] * 3)
+
+    def test_failed_update_is_not_a_slow_one(self):
+        for end in ("Failed", "Canceled"):
+            entry = checker.judge(app(ready="web--2", state=end), None, T0)
+            self.assertEqual((entry["state"], entry["provisioningState"]), ("failed", end))
+
+    def test_damaged_result_counts_as_absent(self):
+        good = checker.build([app()], {}, T0)
+        entry = {**good["apps"]["web"], "notReadySince": "garbage"}
+        for old in ({**good, "apps": {"web": entry}}, {**good, "expiresAt": 7}, {**good, "apps": ["x"]},
+                    {**good, "apps": {"web": "x"}}, "x", None):
+            self.assertEqual(checker.build([app()], old, at(5))["apps"]["web"]["notReadySince"], checker.stamp(at(5)))
+            self.assertTrue(checker.should_write(old, checker.build([app()], old, at(5)), at(5)))
+
+    def test_clock_set_back(self):
+        old = checker.build([app()], {}, at(3600))
+        new = checker.build([app()], old, T0)
+        self.assertEqual(new["apps"]["web"]["notReadySince"], checker.stamp(T0))
+        ready = checker.build([app(ready="web--2")], {}, at(3600))
+        self.assertTrue(checker.should_write(ready, checker.build([app(ready="web--2")], ready, T0), T0))
+        far = {**checker.build([app(ready="web--2")], {}, T0), "expiresAt": "2099-01-01T00:00:00Z"}
+        self.assertTrue(checker.should_write(far, checker.build([app(ready="web--2")], far, at(5)), at(5)))
 
     def test_missing_fields_are_never_ready(self):
-        for change in ({"release": ""}, {"latest": "", "ready": ""}, {"state": None}, {"state": "Failed"}, {"state": "Canceled"}):
+        for change in ({"release": ""}, {"latest": "", "ready": ""}, {"state": None}, {"state": "InProgress"}):
             item = app(**{"ready": "web--2", **change})
             self.assertEqual(checker.judge(item, None, T0)["state"], "pending", change)
         self.assertEqual(checker.judge({"name": "web"}, None, T0)["state"], "pending")
@@ -74,6 +106,8 @@ class Fake(http.server.BaseHTTPRequestHandler):
         self.server.seen.append((self.command, self.path, body, self.headers.get("Authorization")))
         code, answer = self.server.answer(self.command, self.path, body)
         self.send_response(code)
+        if code == 302:
+            self.send_header("Location", answer)
         self.end_headers()
         self.wfile.write(json.dumps(answer).encode())
     do_GET = do_POST = do_PUT = do
@@ -87,6 +121,7 @@ class Round(unittest.TestCase):
         self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Fake)
         self.base = f"http://127.0.0.1:{self.server.server_port}"
         self.server.seen, self.pages, self.arm_code = [], [{"value": [app(ready="web--2")]}], 200
+        self.login_code = 200
         self.config = {"metadata": {"resourceVersion": "7"}, "data": {}}
         self.server.answer = self.answer
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
@@ -107,7 +142,7 @@ class Round(unittest.TestCase):
 
     def answer(self, method, path, body):
         if path.endswith("/token"):
-            return 200, {"access_token": "arm", "expires_in": 3600}
+            return self.login_code, self.base + "/stolen" if self.login_code == 302 else {"access_token": "arm", "expires_in": 3600}
         if path == checker.STATE_PATH:
             if method == "PUT":
                 self.config = json.loads(body)
@@ -137,6 +172,22 @@ class Round(unittest.TestCase):
             with self.assertRaises((checker.ReadError, urllib.error.HTTPError)):
                 checker.round_once(self.azure, self.state, T0)
         self.assertEqual(self.writes(), [])
+
+    def test_redirects_are_not_followed(self):
+        for login, arm in ((302, 200), (200, 302)):
+            self.login_code, self.arm_code, self.pages = login, arm, [self.base + "/stolen"]
+            self.azure.token_until = 0.0
+            with self.assertRaises(urllib.error.HTTPError):
+                checker.round_once(self.azure, self.state, T0)
+        self.assertEqual([s for s in self.server.seen if s[1] == "/stolen"], [])
+        self.assertEqual(self.writes(), [])
+
+    def test_refused_token_is_not_used_again(self):
+        for code, logins in ((500, 1), (401, 1), (200, 2)):
+            self.arm_code = code
+            with contextlib.suppress(urllib.error.HTTPError):
+                checker.round_once(self.azure, self.state, T0)
+            self.assertEqual(len([s for s in self.server.seen if s[1].endswith("/token")]), logins, code)
 
     def test_log_line_has_no_id(self):
         self.arm_code, self.pages = 403, [{"error": f"/subscriptions/{SUB}"}]

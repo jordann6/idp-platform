@@ -12,4 +12,5 @@ data:
         release: "ea815373f321"
         latestRevision: idp-team-ops-web-a--0000002
         readyRevision: idp-team-ops-web-a--0000002
+        provisioningState: Succeeded
         state: ready

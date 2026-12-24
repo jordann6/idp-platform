@@ -44,36 +44,54 @@ def stamp(when):
 
 
 def parse(text):
-    return dt.datetime.strptime(text, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=dt.timezone.utc)
+    """The time in a stored result, or None. A damaged one counts as absent."""
+    try:
+        return dt.datetime.strptime(text, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=dt.timezone.utc)
+    except (TypeError, ValueError):
+        return None
+
+
+def mapping(value):
+    return value if isinstance(value, dict) else {}
 
 
 def judge(app, previous, now):
     """One app's entry: its release, revision names, and state.
 
     ready       Azure ended the update and the latest revision is the ready one
+    failed      Azure ended the update as Failed or Canceled
     pending     not ready yet, since notReadySince
-    not-ready   still not ready READY_TIMEOUT_SECONDS after the release showed
+    not-ready   still not ready READY_TIMEOUT_SECONDS after this revision of
+                this release was first seen
 
     provisioningState is part of ready. In the first seconds of an update Azure
     already returns the new tag while both revision names are still the old
     release's, and only provisioningState (InProgress) gives that away.
     """
-    props = app.get("properties") or {}
-    release = (app.get("tags") or {}).get("Release") or ""
+    props = mapping(app.get("properties"))
+    release = mapping(app.get("tags")).get("Release") or ""
+    update = props.get("provisioningState") or ""
     latest = props.get("latestRevisionName") or ""
     ready = props.get("latestReadyRevisionName") or ""
-    entry = {"release": release, "latestRevision": latest, "readyRevision": ready}
-    if release and latest and latest == ready and props.get("provisioningState") == "Succeeded":
+    entry = {"release": release, "latestRevision": latest, "readyRevision": ready, "provisioningState": update}
+    if release and latest and latest == ready and update == "Succeeded":
         return {**entry, "state": "ready"}
+    if update in ("Failed", "Canceled"):
+        return {**entry, "state": "failed"}
     since = now
-    if previous and previous.get("release") == release and previous.get("notReadySince"):
-        since = parse(previous["notReadySince"])
+    previous = mapping(previous)
+    if previous.get("release") == release and previous.get("latestRevision") == latest:
+        since = min(parse(previous.get("notReadySince")) or now, now)
     late = (now - since).total_seconds() >= READY_TIMEOUT_SECONDS
     return {**entry, "state": "not-ready" if late else "pending", "notReadySince": stamp(since)}
 
 
 def build(apps, old, now):
-    before = (old or {}).get("apps") or {}
+    # A result that expired before this round leaves a gap in which nobody
+    # looked, so no time is counted across it.
+    old = mapping(old)
+    until = parse(old.get("expiresAt"))
+    before = mapping(old.get("apps")) if until and until > now else {}
     result = {}
     for app in apps:
         if not isinstance(app, dict) or not app.get("name"):
@@ -87,17 +105,29 @@ def build(apps, old, now):
 
 
 def should_write(old, new, now):
-    if not old or old.get("apps") != new["apps"]:
+    old = mapping(old)
+    if old.get("apps") != new["apps"]:
         return True
-    try:
-        return (now - parse(old["observedAt"])).total_seconds() >= REFRESH_SECONDS
-    except (KeyError, TypeError, ValueError):
+    seen, until = parse(old.get("observedAt")), parse(old.get("expiresAt"))
+    if not seen or not until:
         return True
+    # Times ahead of what this clock would write mean it was set back.
+    if seen > now or until > now + dt.timedelta(seconds=FRESH_SECONDS):
+        return True
+    return (now - seen).total_seconds() >= REFRESH_SECONDS
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    """urllib would send the token on to the new address. A redirect fails."""
+
+    def redirect_request(self, *args, **kwargs):
+        return None
 
 
 def call(url, data=None, headers=None, method=None, context=None):
     request = urllib.request.Request(url, data=data, headers=headers or {}, method=method)
-    with urllib.request.urlopen(request, timeout=10, context=context) as response:
+    opener = urllib.request.build_opener(NoRedirect, urllib.request.HTTPSHandler(context=context))
+    with opener.open(request, timeout=10) as response:
         return json.load(response)
 
 
@@ -139,7 +169,12 @@ class Azure:
             # The token only ever goes to Resource Manager.
             if not url.startswith(self.arm + "/"):
                 raise ReadError("next page is on another host")
-            page = call(url, headers={"Authorization": f"Bearer {self.bearer()}"})
+            try:
+                page = call(url, headers={"Authorization": f"Bearer {self.bearer()}"})
+            except urllib.error.HTTPError as error:
+                if error.code == 401:
+                    self.token_until = 0.0
+                raise
             if not isinstance(page.get("value"), list):
                 raise ReadError("answer has no app list")
             found += page["value"]
@@ -174,7 +209,7 @@ class State:
 def round_once(azure, state, now):
     apps = azure.apps()
     config = state.read()
-    old = (config.get("data") or {}).get("azureReleases") or {}
+    old = mapping(config.get("data")).get("azureReleases")
     new = build(apps, old, now)
     if should_write(old, new, now):
         state.write(config, new)

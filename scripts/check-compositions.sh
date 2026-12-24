@@ -136,7 +136,13 @@ for dir in tests/render/cases/*/; do
   [ -f "$dir/observed.yaml" ] && observed=(-o "$dir/observed.yaml")
   # ADR-0029: resources the pipeline asks for by name, such as the Database a
   # WebService binds to, mocked per case.
-  [ -f "$dir/required.yaml" ] && observed+=(-e "$dir/required.yaml")
+  # __IN_4_MINUTES__ and __IN_1_HOUR__ there are times relative to this run.
+  if [ -f "$dir/required.yaml" ]; then
+    in_minutes() { node -e 'console.log(new Date(Date.now() + process.argv[1] * 6e4).toISOString().slice(0, 19) + "Z")' "$1"; }
+    sed -e "s/__IN_4_MINUTES__/$(in_minutes 4)/" -e "s/__IN_1_HOUR__/$(in_minutes 60)/" \
+      "$dir/required.yaml" > "$out/required.yaml"
+    observed+=(-e "$out/required.yaml")
+  fi
 
   render() {
     crossplane render "$xr" "$composition" "$work/functions.yaml" \

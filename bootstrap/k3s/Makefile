@@ -372,6 +372,9 @@ azure-verify-delete:
 # terraform apply of that module, and azure-apps-clean before destroying it.
 # The cache registry holds everything it pulled, so destroying it leaves
 # nothing behind, unlike the ECR pull-through cache on AWS.
+# Tries of 5 seconds each for the release checker's first reading.
+AZURE_READING_TRIES ?= 36
+
 azure-apps:
 	@env=$$(terraform -chdir=$(AZURE_APPS_TF) output -raw environment_id) && reg=$$(terraform -chdir=$(AZURE_APPS_TF) output -raw cache_registry) && id=$$(terraform -chdir=$(AZURE_APPS_TF) output -raw runtime_identity_id) && test -n "$$env" && test -n "$$reg" && test -n "$$id" && sed -e "s|__ENVIRONMENT_ID__|$$env|" -e "s|__CACHE_REGISTRY__|$$reg|" -e "s|__RUNTIME_IDENTITY_ID__|$$id|" ../../crossplane/providers/azure/platform-azure-apps.yaml | $(KCTL) apply -f -
 	@# The readiness checker. Its state object is created once and never applied
@@ -381,7 +384,20 @@ azure-apps:
 	$(KCTL) -n azure-release-checker create configmap azure-release-checker-ids --from-literal=AZURE_CLIENT_ID=$$client --from-literal=AZURE_TENANT_ID=$$tenant --from-literal=AZURE_SUBSCRIPTION_ID=$$sub --from-literal=AZURE_RESOURCE_GROUP=rg-idp-platform-us-east-apps --dry-run=client -o yaml | $(KCTL) apply -f -
 	$(KCTL) get environmentconfig azure-release-state >/dev/null 2>&1 || $(KCTL) create -f ../../platform/azure-release-checker/state.yaml
 	$(KCTL) apply -k ../../platform/azure-release-checker
+	@# Restarted every time, because the pod reads its IDs only at start. Then
+	@# wait for a result written after the restart. An unchanged one is written
+	@# again within 75 seconds.
+	$(KCTL) -n azure-release-checker rollout restart deployment/azure-release-checker
 	$(KCTL) -n azure-release-checker rollout status deployment/azure-release-checker --timeout=180s
+	@seen() { $(KCTL) get environmentconfig azure-release-state -o jsonpath='{.data.azureReleases.observedAt}'; }; \
+	before=$$(seen) || exit 1; i=0; \
+	while [ $$i -lt $(AZURE_READING_TRIES) ]; do \
+		now=$$(seen) || now=; \
+		if [ -n "$$now" ] && [ "$$now" != "$$before" ]; then echo "release checker: fresh reading at $$now"; exit 0; fi; \
+		i=$$((i + 1)); sleep 5; \
+	done; \
+	echo "release checker: no fresh reading, so every Azure release reads Unknown. A new role can take minutes to apply; run make azure-apps again."; \
+	$(KCTL) -n azure-release-checker logs deployment/azure-release-checker --tail=5; exit 1
 
 azure-apps-clean:
 	-$(KCTL) delete environmentconfig platform-azure-apps --ignore-not-found
