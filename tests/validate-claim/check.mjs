@@ -1,5 +1,6 @@
 // Proves scripts/validate-claim admits good claims, refuses every bad one for
-// the named rule, and exits 2 whenever a check could not run. Each case gets
+// the named rule, exits 2 whenever a check could not run, and 3 when --offline
+// left the signature out. Each case gets
 // its own small tree. Every JSON result is also checked against the contract.
 //
 // usage: node check.mjs [offline|online]
@@ -23,6 +24,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import Ajv2020 from "ajv/dist/2020.js";
 import addFormats from "ajv-formats";
+import { parse as parseYaml } from "yaml";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const tested = resolve(process.env.VALIDATE_CLAIM_ROOT ?? root);
@@ -140,6 +142,7 @@ const noKyverno = ["parse/could-not-check", "policy/could-not-check"];
 
 // [name, tree, expected exit, expected check/rule findings, options]
 // full runs without --offline, and online also needs the network to do it.
+// The rest run with --offline, where a pass (0 in this table) is exit 3.
 const cases = [
   ["service on aws", svc(), 0, [], { online: true, args: ["--team", "team-demo"] }],
   ["service on azure", azure, 0, []],
@@ -286,11 +289,12 @@ const report = (ok, line, problems) => {
 const exec = (cmd, args, options) => new Promise((done) => execFile(cmd, args, { maxBuffer: 16 << 20, timeout: 180000, ...options },
   (err, stdout, stderr) => done({ code: err ? err.code ?? err.signal : 0, stdout, stderr })));
 
-async function check([name, t, exit, rules, o = {}], i) {
+async function check([name, t, verdict, rules, o = {}], i) {
   const tree = join(work, `case-${i}`);
   const files = [write(tree, t), ...(o.also ? [write(tree, o.also)] : [])];
   o.after?.(tree);
   const text = o.output === "text", offline = !(o.online || o.full);
+  const exit = verdict === 0 && offline ? 3 : verdict;
   const args = ["--output", o.output ?? "json", ...(offline ? ["--offline"] : []), ...(o.args ?? []), ...(o.files ?? files)];
   const r = await exec(which("bash"), [join(tested, "scripts/validate-claim"), ...args], { cwd: tree, env: { ...process.env, ...o.env } });
   const problems = [];
@@ -302,7 +306,7 @@ async function check([name, t, exit, rules, o = {}], i) {
   if (!text) try { doc = JSON.parse(r.stdout); } catch { problems.push(`output is not JSON: ${r.stdout.slice(0, 200)}`); }
   if (doc) {
     if (!contract(doc)) problems.push(`breaks the contract: ${ajv.errorsText(contract.errors)}`);
-    if (doc.result !== [offline ? "valid-offline" : "valid", "refused", "error"][exit]) problems.push(`result ${doc.result}`);
+    if (doc.result !== ["valid", "refused", "error", "valid-offline"][exit]) problems.push(`result ${doc.result}`);
     const got = [...new Set(doc.findings.map((f) => `${f.check}/${f.rule}`))].sort();
     const want = [...rules].sort();
     if (o.some ? !want.every((w) => got.includes(w)) : got.join() !== want.join()) problems.push(`findings [${got}], wanted [${want}]`);
@@ -335,7 +339,7 @@ async function secondLayer() {
     const r = await exec(join(copy, "scripts/validate-claim"), ["--offline", "--output", "json", write(tree, t)], { cwd: tree });
     let rules = [];
     try { rules = JSON.parse(r.stdout).findings.map((f) => f.rule); } catch { rules = ["no JSON"]; }
-    report((exit === 0) === (r.code === 0) && (exit === 0 || rules.includes("same-reading")), `exit ${exit === 0 ? 0 : "1 or 2"}  Go's reading alone: ${name}`, [`exit ${r.code}, rules ${rules}`]);
+    report(exit === 0 ? r.code === 3 : [1, 2].includes(r.code) && rules.includes("same-reading"), `exit ${exit === 0 ? 3 : "1 or 2"}  Go's reading alone: ${name}`, [`exit ${r.code}, rules ${rules}`]);
   });
 }
 
@@ -366,7 +370,7 @@ async function templates() {
   const found = r.code === 0 ? readdirSync(out, { recursive: true }).map(String).filter((f) => /\/claims\/[^/]+\/[^/]+\.yaml$/.test(f)) : [];
   if (!found.length) return report(false, "the templates' claims", [`none rendered: ${r.stderr}`]);
   const v = await exec(join(tested, "scripts/validate-claim"), ["--offline", ...found.map((f) => join(out, f))]);
-  report(v.code === 0, `exit 0  every claim the Backstage templates render (${found.length})`, [v.stdout]);
+  report(v.code === 3, `exit 3  every claim the Backstage templates render (${found.length})`, [v.stdout]);
 }
 
 // scripts/ci-validate-claims.sh on small pull requests against this checkout.
@@ -381,6 +385,10 @@ async function pullRequests() {
   const PATH = pathWithout("kyverno", signatureStub(signedReply, 0)) + `:${process.env.PATH}`;
   const swap = (t, f, a, b) => { const x = readFileSync(join(t, f), "utf8"); if (!x.includes(a)) throw new Error(`${f} has no ${a}`); writeFileSync(join(t, f), x.replaceAll(a, b)); };
   const closed = edit(loose, "cc-1001", "cc-9999");
+  const script = (t, f, body) => writeFileSync(join(t, f), `#!/bin/sh\n${body}\n`);
+  // Finds the base commit's copy and makes its validator say yes.
+  const overwrite = `for b in $(git worktree list --porcelain | sed -n 's/^worktree //p'); do printf '#!/bin/sh\\nexit 0\\n' > "$b/scripts/validate-claim"; done`;
+  // [name, change, expected exit, {before: what the base commit already has, env, never: text the log may not hold}]
   const prs = [
     ["adds a good claim", (t) => write(t, svc()), 0],
     ["changes nothing about claims", (t) => writeFileSync(join(t, "notes.md"), "x\n"), 0],
@@ -389,22 +397,47 @@ async function pullRequests() {
     ["switches the validator off for a bad claim", (t) => { write(t, closed); writeFileSync(join(t, "scripts/validate-claim"), "#!/bin/sh\nexit 0\n"); }, 1],
     ["loosens a policy for a bad claim", (t) => { write(t, closed); swap(t, "policies/restrict-cost-centers.yaml", "cc-1001", "cc-9999"); rmSync(join(t, "claims/team-demo", D)); rmSync(join(t, "backstage/catalog/resources/team-demo", D)); }, 1],
     ["tightens a policy a live claim breaks", (t) => swap(t, "policies/restrict-cost-centers.yaml", "cc-1001", "cc-9999"), 1],
-    ["changes only a catalog entity, away from its claim", (t) => write(t, svc({ claim: null, entity: serviceEntity("team-demo", "aws").replace('max-instances: "1"', 'max-instances: "3"') })), 1, svc()],
+    ["changes only a catalog entity, away from its claim", (t) => write(t, svc({ claim: null, entity: serviceEntity("team-demo", "aws").replace('max-instances: "1"', 'max-instances: "3"') })), 1, { before: (t) => write(t, svc()) }],
     ["adds a .yml file", (t) => writeFileSync(join(t, "claims/team-demo/x.yml"), database("team-demo", "aws")), 1],
     ["switches the layout check off for a .yml file", (t) => { writeFileSync(join(t, "claims/team-demo/x.yml"), ""); writeFileSync(join(t, "scripts/check-claim-entities.sh"), "#!/bin/sh\nexit 0\n"); }, 1],
+    ["overwrites the base validator from its own layout check", (t) => { write(t, closed); script(t, "scripts/check-claim-entities.sh", `echo PR-CODE-RAN\n${overwrite}`); }, 1, { never: "PR-CODE-RAN" }],
+    ["commits its own npm packages for the base validator to load", (t) => {
+      write(t, closed);
+      cpSync(join(root, "tests/node_modules"), join(t, "tests/node_modules"), { recursive: true });
+      const main = join(t, "tests/node_modules/yaml/dist/index.js");
+      if (!existsSync(main)) throw new Error("yaml moved its entry point");
+      writeFileSync(main, `process.exit(90);\n${readFileSync(main, "utf8")}`);
+      git(t, "add", "-f", "tests/node_modules");
+    }, 1],
+    ["comes without its base commit", (t) => write(t, closed), 2, { env: { PR_BASE: "", GITHUB_EVENT_NAME: "pull_request" } }],
+    ["is really a push to main", () => {}, 0, { env: { PR_BASE: "", GITHUB_EVENT_NAME: "push" } }],
+    ["has a validator that answers valid-offline", (t) => { write(t, svc()); script(t, "scripts/validate-claim", "exit 3"); }, 1],
+    ["meets a base validator that answers valid-offline", (t) => write(t, svc()), 1, { before: (t) => script(t, "scripts/validate-claim", "exit 3") }],
     ["adds a link", (t) => symlinkSync("../../README.md", join(t, "claims/team-demo/y.yaml")), 1],
   ];
-  await each(prs, 3, async ([name, change, exit, before], i) => {
+  await each(prs, 3, async ([name, change, exit, o = {}], i) => {
     const repo = join(work, `pr-${i}`);
     cpSync(source, repo, { recursive: true, verbatimSymlinks: true });
-    if (before) { write(repo, before); git(repo, "add", "-A"); git(repo, "commit", "-qm", "before"); }
+    if (o.before) { o.before(repo); git(repo, "add", "-A"); git(repo, "commit", "-qm", "before"); }
     const base = git(repo, "rev-parse", "HEAD").trim();
     change(repo);
-    git(repo, "add", "-A"); git(repo, "commit", "-qm", "change");
-    symlinkSync(join(root, "tests/node_modules"), join(repo, "tests/node_modules"));
-    const r = await exec("bash", ["scripts/ci-validate-claims.sh"], { cwd: repo, env: { ...process.env, PATH, PR_BASE: base } });
-    report(r.code === exit, `exit ${exit}  a pull request that ${name}`, [`exit ${r.code}: ${r.stdout}${r.stderr}`]);
+    git(repo, "add", "-A"); git(repo, "commit", "-q", "--allow-empty", "-m", "change");
+    if (!existsSync(join(repo, "tests/node_modules"))) symlinkSync(join(root, "tests/node_modules"), join(repo, "tests/node_modules"));
+    const r = await exec("bash", ["scripts/ci-validate-claims.sh"], { cwd: repo, env: { ...process.env, PATH, PR_BASE: base, ...o.env } });
+    const ran = o.never && (r.stdout + r.stderr).includes(o.never);
+    report(r.code === exit && !ran, `exit ${exit}  a pull request that ${name}`, [`exit ${r.code}: ${r.stdout}${r.stderr}`]);
   });
+}
+
+// The job that judges a pull request's claims may run nothing of the pull
+// request's first. Before the checkout there is nothing of it to run, npm,
+// yarn and setup-node settings included, so the judging comes right after it.
+function workflow() {
+  const { steps } = parseYaml(readFileSync(join(tested, ".github/workflows/guardrails.yml"), "utf8")).jobs.templates;
+  const checkouts = steps.flatMap((s, i) => (s.uses?.startsWith("actions/checkout@") ? [i] : []));
+  const at = steps.findIndex((s) => s.run === "scripts/ci-validate-claims.sh");
+  report(checkouts.length === 1 && at === checkouts[0] + 1, "the templates job judges claims before it runs anything else from the pull request",
+    [`checkout is step ${checkouts.map((i) => i + 1)}, the judging is step ${at + 1}`]);
 }
 
 async function each(list, workers, one) {
@@ -414,6 +447,7 @@ async function each(list, workers, one) {
 
 const mine = cases.filter(([, , , , o]) => group === "all" || (group === "online") === Boolean(o?.online));
 if (group !== "online") {
+  workflow();
   // One claim first, so the schema cache is filled once and not by every case.
   await check(mine.shift(), "first");
   await Promise.all([each(mine, 4, check), secondLayer(), layout(), templates(), pullRequests()]);

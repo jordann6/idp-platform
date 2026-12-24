@@ -20,7 +20,8 @@
 // does. Without that, an AWS claim that leaves visibility out would pass here
 // and be refused by the cluster, where it defaults to internal.
 //
-// Exit codes are private to the wrapper: 90 valid, 91 refused, 92 error.
+// Exit codes are private to the wrapper: 90 valid, 91 refused, 92 error,
+// 93 valid-offline.
 import { execFile } from "node:child_process";
 import { closeSync, constants, cpSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -79,7 +80,7 @@ function finish() {
     if (result === "valid-offline") console.log("NOT A FULL VALIDATION: --offline skipped the image signature, so this claim can still be refused");
     console.log(`${result}: ${files.map(safe).join(" ")}`);
   }
-  process.exitCode = { valid: 90, "valid-offline": 90, refused: 91, error: 92 }[result];
+  process.exitCode = { valid: 90, refused: 91, error: 92, "valid-offline": 93 }[result];
 }
 
 // run never throws. code is null when the tool is missing, was killed or

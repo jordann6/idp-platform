@@ -119,7 +119,8 @@ await Promise.all([1, 2, 3, 4].map(async (w) => {
     const key = `${differs ? "different" : "same"} reading, exit ${code}`;
     tally[key] = (tally[key] ?? 0) + 1;
     if (differs) console.log(`     line-level: ${JSON.stringify(mutants[i].split("\n").filter((l) => !seeds.some((s) => s.split("\n").includes(l))))}`);
-    if (differs && code === 0) { console.log(`FAIL passes although Go reads another claim: ${JSON.stringify(mutants[i])}`); process.exitCode = 1; }
+    // Anything but a refusal is a pass here, 3 (valid-offline) above all.
+    if (differs && code !== 1 && code !== 2) { console.log(`FAIL passes although Go reads another claim: ${JSON.stringify(mutants[i])}`); process.exitCode = 1; }
   }
 }));
 console.log(tally);
