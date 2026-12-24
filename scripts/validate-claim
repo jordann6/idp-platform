@@ -1,0 +1,24 @@
+#!/bin/bash
+# Judges Database and WebService claims before they are merged, for CI,
+# Backstage and the copilot alike (contracts/README.md, ADR-0030).
+#
+#   scripts/validate-claim [--team <team>] [--output text|json] [--offline] <file>...
+#
+# Exit 0 valid, 1 refused, 2 a check could not run (callers refuse on 2 too).
+# This wrapper is what makes 2 certain. The checker reports through its own
+# exit codes, 10 to 12, so a missing or crashing node (127, 1, a signal) can
+# never read as valid or as an ordinary refusal.
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd) || exit 2
+node "$here/../tests/validate-claim/validate.mjs" "$@"
+case $? in
+  10) exit 0 ;;
+  11) exit 1 ;;
+  12) exit 2 ;;
+esac
+echo "validate-claim: the checker did not finish, so nothing was judged (is node installed?)" >&2
+case " $* " in
+  *" --output json "* | *" --output=json "*)
+    echo '{"apiVersion":"validate.platform.jordandesigns.io/v1","kind":"ClaimValidation","result":"error","files":["(not read)"],"checks":[{"name":"parse","status":"error"}],"findings":[{"file":"(not read)","check":"parse","rule":"checker-crashed","field":null,"message":"the checker did not finish, so nothing was judged"}]}'
+    ;;
+esac
+exit 2

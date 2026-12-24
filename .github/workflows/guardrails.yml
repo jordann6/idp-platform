@@ -237,6 +237,21 @@ jobs:
         run: scripts/check-templates.sh
       - name: Check the platform contracts (ADR-0030)
         run: scripts/check-contracts.sh
+      # Changed claims are judged in full, signature included, so a claim pull
+      # request needs ECR Public and Rekor to answer (ADR-0030).
+      - name: Test validate-claim, then judge the claims this pull request changes
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          node tests/validate-claim/check.mjs
+          if [ -z "$PR_BASE" ]; then echo "not a pull request, no changed claims to judge"; exit 0; fi
+          git fetch --quiet --depth=1 origin "$PR_BASE"
+          git diff --name-only --diff-filter=d "$PR_BASE" HEAD -- 'claims/*/*.yaml' > "$RUNNER_TEMP/claims"
+          claims=()
+          while IFS= read -r claim; do claims+=("$claim"); done < "$RUNNER_TEMP/claims"
+          if [ "${#claims[@]}" -eq 0 ]; then echo "no claim added or changed"; exit 0; fi
+          scripts/validate-claim "${claims[@]}"
 
   # The tf-ci secret scan only runs when a Terraform root changed, so a PR
   # that touches only claims, Compositions, or Backstage still needs one.
