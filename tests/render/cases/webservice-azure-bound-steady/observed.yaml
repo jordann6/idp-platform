@@ -60,6 +60,7 @@ status:
   atProvider:
     tags:
       Release: dd2c763faa0a
+    latestRevisionName: idp-team-ops-web-a--0000002
     ingress:
       fqdn: idp-team-ops-web-a.example.eastus2.azurecontainerapps.io
     template:

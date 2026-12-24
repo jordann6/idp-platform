@@ -1,0 +1,3 @@
+# The provider reports no latest revision, so a ready reading proves nothing.
+xr ready False
+xr condition ReleaseReady False RollingOut

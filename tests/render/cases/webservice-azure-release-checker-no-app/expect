@@ -1,0 +1,4 @@
+# The reading is current and does not list this app.
+xr ready False
+xr condition ReleaseReady Unknown ReadinessUnknown
+xr message ReleaseReady the checker does not list this app

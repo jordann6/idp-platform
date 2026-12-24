@@ -1,0 +1,5 @@
+# The credential generation is accepted, and nothing says whether it is ready.
+xr ready False
+xr condition ReleaseReady Unknown ReadinessUnknown
+xr field status.binding.state Pending
+xr field status.binding.reason Azure accepted credential generation 1, but whether its revision is ready is unknown.

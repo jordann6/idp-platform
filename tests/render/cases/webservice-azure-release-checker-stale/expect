@@ -1,0 +1,4 @@
+# The last reading said ready, but it is past its expiresAt.
+xr ready False
+xr condition ReleaseReady Unknown ReadinessUnknown
+xr message ReleaseReady the last reading is too old

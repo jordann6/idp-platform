@@ -1,0 +1,5 @@
+# Release A, then B, then A again. The reading is from the first A, and Azure
+# now runs a newer revision with the same release hash that is not ready.
+xr ready False
+xr condition ReleaseReady False RollingOut
+xr message ReleaseReady Azure accepted release ea815373f321; waiting for its revision to be ready
