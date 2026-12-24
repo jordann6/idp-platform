@@ -219,6 +219,8 @@ Azure run, 2026-12-24, FAIL (ADR-0029). The claim read Ready=True and Released o
 
 GCP run, 2026-12-24, PASS (ADR-0029). ReleaseReady read RollingOut and then RolloutFailed, the provider sent one UpdateService in 17 minutes, 23502 was in the logs, and none of 437 polls failed. The status message first carried the project ID. PR #64 fixed that and was shown live on the same failed release. The service page was not opened.
 
+Note, 2026-12-24. The scenario runner judges this recording as a fail, because it counts every message of the run and the first ones carried the project ID. The PASS above is the result as judged at the time. B3 on GCP is repeated in the next live session, and that run decides the result.
+
 ### B4. Rollback
 
 Steps. Promote the previous digest through the deploy template.
