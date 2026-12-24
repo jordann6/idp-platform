@@ -1,0 +1,3 @@
+# The reading is current but about the previous release, which was ready.
+xr ready False
+xr condition ReleaseReady False RollingOut

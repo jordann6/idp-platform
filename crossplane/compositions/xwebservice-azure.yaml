@@ -191,6 +191,15 @@ spec:
             {{- range (dig "observed" "resources" "secret-reader" "resource" "status" "conditions" list $) }}
             {{- if and (eq .type "Ready") (eq .status "True") }}{{ $grantReady = true }}{{ end }}
             {{- end }}
+            ---
+            # What the release readiness checker last read (ADR-0022).
+            apiVersion: meta.gotemplating.fn.crossplane.io/v1alpha1
+            kind: ExtraResources
+            requirements:
+              releaseState:
+                apiVersion: apiextensions.crossplane.io/v1beta1
+                kind: EnvironmentConfig
+                matchName: azure-release-state
             {{- if $bound }}
             {{- $secretName := last (splitList "/" (trimSuffix "/" $bind.secretReference)) }}
             {{- $scope := printf "%s/secrets/%s" $sub.keyVaultId $secretName }}
@@ -275,8 +284,16 @@ spec:
               template on the app. The provider's next read, a second or more
               later, finds no drift and clears the failed LastAsyncOperation.
               So the failure is latched in an annotation while it shows.
-              v2.7.0 exposes no latestReadyRevisionName, so a failure that no
-              reconcile saw could not be told from a release.
+              That end only means Azure accepted the template. On 2026-12-24
+              it came without an error for a revision that never became ready,
+              and provider v2.7.0 exposes no field that tells the two apart. So
+              Released also needs the readiness checker's answer for this
+              release, from platform/azure-release-checker. An answer that is
+              missing, past its expiresAt, or further ahead than the checker
+              ever writes (a clock set back) makes the release Unknown.
+              A release hash can come back, when A is followed by B and A
+              again, so the answer must also name the revision the provider
+              sees as the latest.
             */}}
             {{- $release := dict "image" $image "port" $spec.port "healthPath" $spec.healthPath "size" $spec.size "visibility" $spec.visibility "maxInstances" $spec.maxInstances "env" (default dict $spec.env) "database" $wantsDb "generation" (dig "credentialGeneration" 0 $bind) | toJson | sha256sum | trunc 12 }}
             {{- $obsApp := dig "observed" "resources" "app" "resource" dict $ }}
@@ -326,7 +343,26 @@ spec:
             {{- end }}
             {{- $failed := or $opFailed (ne $failedAt "") }}
             {{- $composeApp := and (not (and $wantsDb (not $bound))) (or (not $bound) $grantReady) }}
-            {{- $released := and $composeApp (eq $runningRelease $release) (not $failed) (ne (dig "status" "" $lastOp) "False") }}
+            {{- $accepted := and $composeApp (eq $runningRelease $release) (not $failed) (ne (dig "status" "" $lastOp) "False") }}
+            {{- $read := dict }}
+            {{- range (dig "extraResources" "releaseState" "items" list $) }}{{ $read = default dict (dig "resource" "data" "azureReleases" dict .) }}{{ end }}
+            {{- $readBy := dig "expiresAt" "" $read | toString }}
+            {{- /* Both times are UTC in one fixed format, so text order is time order. */}}
+            {{- $fresh := and (regexMatch "^[0-9]{4}(-[0-9]{2}){2}T([0-9]{2}:){2}[0-9]{2}Z$" $readBy) (gt $readBy (dateInZone "2006-01-02T15:04:05Z" now "UTC")) (le $readBy (dateInZone "2006-01-02T15:04:05Z" (now | dateModify "6m") "UTC")) }}
+            {{- $answer := dict }}
+            {{- if $fresh }}{{ $answer = dig "apps" $app dict $read }}{{ end }}
+            {{- $latest := dig "latestRevision" "" $answer }}
+            {{- $ready := dig "readyRevision" "" $answer }}
+            {{- $answerIsMine := and (eq (dig "release" "" $answer) $release) (eq $latest (dig "status" "atProvider" "latestRevisionName" "" $obsApp)) }}
+            {{- $answerState := dig "state" "" $answer }}
+            {{- $released := and $accepted $answerIsMine (eq $answerState "ready") (ne $latest "") (eq $latest $ready) }}
+            {{- $notReady := and $accepted $answerIsMine (eq $answerState "not-ready") }}
+            {{- $updateFailed := and $accepted $answerIsMine (eq $answerState "failed") }}
+            {{- $unknown := and $accepted (not $answer) }}
+            {{- /* What serves, only as far as the reading shows it. */}}
+            {{- $serving := "No revision of this app has become ready." }}
+            {{- if and $ready (eq $ready $latest) }}{{ $serving = printf "Revision %s is the latest and was ready." $ready }}
+            {{- else if $ready }}{{ $serving = printf "Azure keeps traffic on the previous ready revision %s." $ready }}{{ end }}
             {{- if $composeApp }}
             ---
             apiVersion: containerapp.azure.m.upbound.io/v1beta1
@@ -459,7 +495,7 @@ spec:
                 credentialGeneration: {{ $bind.credentialGeneration }}
                 {{- else }}
                 state: Pending
-                reason: {{ ternary (printf "Rolling out credential generation %v." (dig "credentialGeneration" 0 $bind)) (dig "reason" "Waiting for the binding." $bind) $bound | quote }}
+                reason: {{ ternary (printf (ternary "Azure accepted credential generation %v, but whether its revision is ready is unknown." "Rolling out credential generation %v." $unknown) (dig "credentialGeneration" 0 $bind)) (dig "reason" "Waiting for the binding." $bind) $bound | quote }}
                 {{- end }}
               {{- end }}
             {{- if $obsApp }}
@@ -472,15 +508,27 @@ spec:
                 {{- if $released }}
                 status: "True"
                 reason: Released
-                message: {{ printf "Azure finished the update to release %s without an error" $release | quote }}
+                message: {{ printf "Azure reports revision %s of release %s ready" $ready $release | quote }}
                 {{- else if $failed }}
                 status: "False"
                 reason: RolloutFailed
-                message: {{ printf "the update to release %s failed%s Provider: %s" $release (ternary " and is not retried; Azure keeps traffic on the previous ready revision. Deploy another digest to recover." "; the provider retries it." (ne $failedAt "")) $why | quote }}
+                message: {{ printf "the update to release %s failed%s Provider: %s" $release (ternary (printf " and is not retried%s Deploy another digest to recover." (ternary "." "; Azure keeps traffic on the previous ready revision." (eq $failedAt "none"))) "; the provider retries it." (ne $failedAt "")) $why | quote }}
+                {{- else if $updateFailed }}
+                status: "False"
+                reason: RolloutFailed
+                message: {{ printf "Azure ended the update to release %s as %s. %s Deploy another digest to recover." $release (dig "provisioningState" "Failed" $answer) $serving | quote }}
+                {{- else if $notReady }}
+                status: "False"
+                reason: RolloutFailed
+                message: {{ printf "Azure accepted release %s, but revision %s was not ready within 10 minutes (update %s). %s Deploy another digest to recover." $release (default "(none)" $latest) (default "state not given" (dig "provisioningState" "" $answer)) $serving | quote }}
+                {{- else if $unknown }}
+                status: "Unknown"
+                reason: ReadinessUnknown
+                message: {{ printf "Azure accepted release %s, but there is no current reading of whether its revision is ready (%s)" $release (ternary "the checker does not list this app" (ternary "the last reading is too old" "the checker has not reported" (ne $readBy "")) $fresh) | quote }}
                 {{- else }}
                 status: "False"
                 reason: RollingOut
-                message: {{ printf "Azure is rolling out release %s" $release | quote }}
+                message: {{ printf "Azure %s release %s%s" (ternary "accepted" "is rolling out" $accepted) $release (ternary "; waiting for its revision to be ready" "" $accepted) | quote }}
                 {{- end }}
                 target: CompositeAndClaim
             {{- end }}

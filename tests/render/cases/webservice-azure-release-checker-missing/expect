@@ -1,0 +1,4 @@
+# No reading at all is unknown, never ready.
+xr ready False
+xr condition ReleaseReady Unknown ReadinessUnknown
+xr message ReleaseReady the checker has not reported

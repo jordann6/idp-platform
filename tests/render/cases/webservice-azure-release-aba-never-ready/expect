@@ -1,0 +1,4 @@
+# A timeout recorded for the first run of release A says nothing about its
+# second run.
+xr ready False
+xr condition ReleaseReady False RollingOut

@@ -1,0 +1,6 @@
+# Azure ended the update without an error, but its revision is not ready yet.
+# This read Released until the live B3 failure of 2026-12-24 (ADR-0022).
+xr ready False
+xr condition ReleaseReady False RollingOut
+xr message ReleaseReady Azure accepted release ea815373f321; waiting for its revision to be ready
+field app spec.managementPolicies absent

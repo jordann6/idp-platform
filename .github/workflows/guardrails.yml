@@ -128,6 +128,20 @@ jobs:
       - name: Check every release
         run: scripts/check-reference-app.sh
 
+  # The Azure release readiness checker's offline tests (ADR-0022 amendment of
+  # 2026-12-24), standard library only.
+  release-checker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - run: python3 -B -m unittest test_checker
+        working-directory: platform/azure-release-checker
+
   # v2 Phase 1: offline checks for what the cluster would build. compositions
   # renders every case in tests/render/cases through its Composition with the
   # real functions, validates the XR and every composed resource against the

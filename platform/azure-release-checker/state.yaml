@@ -1,0 +1,8 @@
+# Created empty once by make azure-apps and then written only by the checker.
+# Crossplane can already read EnvironmentConfigs, so no new grant is needed on
+# that side. It holds app names, release hashes, revision names and times.
+apiVersion: apiextensions.crossplane.io/v1beta1
+kind: EnvironmentConfig
+metadata:
+  name: azure-release-state
+data: {}

@@ -1,0 +1,5 @@
+# Azure ended the update as Failed while the latest revision was ready. No
+# earlier revision is involved, and the message must not name one.
+xr ready False
+xr condition ReleaseReady False RolloutFailed
+xr message ReleaseReady Azure ended the update to release ea815373f321 as Failed. Revision idp-team-ops-web-a--0000002 is the latest and was ready.
