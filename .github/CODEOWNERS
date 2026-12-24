@@ -1,0 +1,4 @@
+# Every change needs this owner's approval once the ruleset on main requires
+# code owner review. GitHub Apps with pull request write can submit reviews, so
+# without an owner one App could approve another App's pull request.
+* @jordann6
