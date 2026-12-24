@@ -19,35 +19,73 @@ public sealed class LimitTests
     [Fact]
     public async Task A_full_review_gate_is_429_before_the_token_review()
     {
-        using var cluster = new FakeCluster("aws-released") { Limits = new() { Reviews = Limits.Create(1, 0, 1, 0) } };
-        using var held = await cluster.Limits.Reviews.AcquireAsync("system:serviceaccount:team-demo:status-caller", 1, Ct);
+        using var cluster = new FakeCluster("aws-released") { Limits = new() { Reviews = Limits.Create<int>(1, 0, 1, 0) } };
+        using var held = await cluster.Limits.Reviews.AcquireAsync(0, 1, Ct);
         var (status, body) = await cluster.GetAsync(Own, Ask.Token("team-demo"));
         Assert.Equal((HttpStatusCode.TooManyRequests, """{"error":"too many requests, try again shortly"}"""), (status, body));
         Assert.Empty(cluster.Calls);
     }
 
+    // What a stranger sends picks one of a fixed number of lanes, and is not
+    // kept as a key of its own.
     [Fact]
-    public async Task A_flood_under_one_name_leaves_other_accounts_their_share_of_the_reviews()
+    public void Tokens_share_a_fixed_number_of_lanes() =>
+        Assert.Equal(Enumerable.Range(0, Limits.Lanes), Enumerable.Range(0, 5000).Select(i => Limits.Lane($"token-{i}")).Distinct().Order());
+
+    [Fact]
+    public async Task A_flood_of_one_token_leaves_the_other_lanes_their_reviews()
     {
         using var limits = new Limits();
-        var held = new List<IDisposable>();
-        for (var i = 0; i < 2; i++)
-        {
-            held.Add(await limits.Reviews.AcquireAsync("system:serviceaccount:team-ops:status-caller", 1, Ct));
-        }
-
-        using var other = await limits.Reviews.AcquireAsync("system:serviceaccount:team-demo:status-caller", 1, Ct);
+        var flood = Enumerable.Range(0, 100).Select(_ => limits.ReviewAsync("a", "x", FakeCluster.Now, Ct).AsTask()).ToList();
+        Assert.Equal(2, flood.Count(f => f.IsCompleted));
+        using var other = await limits.ReviewAsync("b", "x", FakeCluster.Now, Ct);
         Assert.True(other.IsAcquired);
-        held.ForEach(h => h.Dispose());
+        await DrainAsync(flood);
+    }
+
+    // Every connection but one is ahead in the same lane.
+    [Fact]
+    public async Task A_caller_in_a_flooded_lane_waits_and_is_not_refused()
+    {
+        using var limits = new Limits();
+        var shared = Enumerable.Range(0, 5000).Select(i => $"token-{i}").First(t => Limits.Lane(t) == Limits.Lane("real"));
+        var flood = Enumerable.Range(1, Limits.MaxConnections - 1).Select(_ => limits.ReviewAsync(shared, "x", FakeCluster.Now, Ct).AsTask()).ToList();
+        var real = limits.ReviewAsync("real", "x", FakeCluster.Now, Ct).AsTask();
+        Assert.False(real.IsCompleted);
+        await DrainAsync(flood);
+        using var lease = await real;
+        Assert.True(lease.IsAcquired);
+    }
+
+    private static async Task DrainAsync(List<Task<System.Threading.RateLimiting.RateLimitLease>> flood)
+    {
+        foreach (var request in flood)
+        {
+            using var lease = await request;
+            Assert.True(lease.IsAcquired);
+        }
+    }
+
+    // A token is remembered for 5 minutes and then waits with the others.
+    [Theory]
+    [InlineData(299, true)]
+    [InlineData(301, false)]
+    public async Task A_verified_token_loses_its_lane_after_five_minutes(int seconds, bool own)
+    {
+        using var limits = new Limits { Reviews = Limits.Create<int>(1, 0, 1, 0) };
+        using var held = await limits.Reviews.AcquireAsync(0, 1, Ct);
+        limits.Passed("real", FakeCluster.Now);
+        using var lease = await limits.ReviewAsync("real", "x", FakeCluster.Now.AddSeconds(seconds), Ct);
+        Assert.Equal(own, lease.IsAcquired);
     }
 
     [Fact]
     public async Task A_flood_of_forged_tokens_for_the_same_account_leaves_a_verified_token_its_lane()
     {
-        using var cluster = new FakeCluster("aws-released") { Limits = new() { Reviews = Limits.Create(1, 0, 1, 0) } };
+        using var cluster = new FakeCluster("aws-released") { Limits = new() { Reviews = Limits.Create<int>(1, 0, 1, 0) } };
         var token = Ask.Token("team-demo");
         Assert.Equal(HttpStatusCode.OK, (await cluster.GetAsync(Own, token)).Status);
-        using var held = await cluster.Limits.Reviews.AcquireAsync("system:serviceaccount:team-demo:status-caller", 1, Ct);
+        using var held = await cluster.Limits.Reviews.AcquireAsync(0, 1, Ct);
         Assert.Equal(HttpStatusCode.OK, (await cluster.GetAsync(Own, token)).Status);
         var forged = Ask.TokenFor("system:serviceaccount:team-demo:status-caller", signature: "bad");
         Assert.Equal(HttpStatusCode.TooManyRequests, (await cluster.GetAsync(Own, forged)).Status);

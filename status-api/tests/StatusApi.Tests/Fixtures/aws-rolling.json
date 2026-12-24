@@ -166,6 +166,16 @@
           }
         ],
         "atProvider": {
+          "healthCheck": {
+            "enabled": true,
+            "healthyThreshold": 2,
+            "interval": 15,
+            "matcher": "200-399",
+            "path": "/",
+            "protocol": "HTTP",
+            "timeout": 5,
+            "unhealthyThreshold": 3
+          },
           "arn": "arn:aws:elasticloadbalancing:us-east-1:ACCOUNT_ID:targetgroup/idp-team-demo-web-a/0000000000000001"
         }
       }
@@ -316,6 +326,7 @@
           }
         ],
         "atProvider": {
+          "listenerArn": "arn:aws:elasticloadbalancing:us-east-1:ACCOUNT_ID:listener/app/idp-platform-us-east/0000000000000002/0000000000000003",
           "arn": "arn:aws:elasticloadbalancing:us-east-1:ACCOUNT_ID:listener-rule/app/idp-platform-us-east/0000000000000002/0000000000000003/0000000000000004"
         }
       }

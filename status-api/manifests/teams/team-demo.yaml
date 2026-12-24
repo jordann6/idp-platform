@@ -30,6 +30,9 @@ rules:
   - apiGroups: [ecs.aws.m.upbound.io]
     resources: [taskdefinitions]
     verbs: [list]
+  - apiGroups: [elbv2.aws.m.upbound.io]
+    resources: [lbtargetgroups, lblistenerrules]
+    verbs: [get]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding

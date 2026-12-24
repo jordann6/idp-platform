@@ -14,7 +14,15 @@ internal enum Verdict
     Unknown,
 }
 
-internal enum ReadingState { None, Current, Unknown, Stale }
+internal enum ReadingState
+{
+    None,
+    Current,
+    // Current, but it does not say what serves while the release goes on.
+    InProgress,
+    Unknown,
+    Stale,
+}
 
 // Serving is the revision last confirmed ready, or null when nothing confirms
 // one. ObservedAt is when the source looked, or null when it does not say.

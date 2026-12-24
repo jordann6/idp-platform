@@ -34,6 +34,15 @@ internal static class Nodes
     public static JsonNode? Condition(this JsonNode? obj, string type) =>
         obj.At("status", "conditions").Items().FirstOrDefault(c => c["type"].Text() == type);
 
+    public static bool Deleting(this JsonNode? obj) => obj.At("metadata", "deletionTimestamp") is not null;
+
+    // The composed resource of a kind that a claim names now. One it has
+    // replaced is not named any more, even while it still exists.
+    public static string? Composed(this JsonNode? claim, string group, string kind) =>
+        claim.At("spec", "crossplane", "resourceRefs").Items()
+            .Where(r => r["kind"].Text() == kind && (r["apiVersion"].Text() ?? "").StartsWith(group + "/", StringComparison.Ordinal))
+            .Select(r => r["name"].Text()).FirstOrDefault();
+
     public static string? Digest(this string? image) =>
         image?.LastIndexOf("@sha256:", StringComparison.Ordinal) is >= 0 and var i && image.Length == i + 72
             && image[(i + 8)..].All(char.IsAsciiHexDigitLower)

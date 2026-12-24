@@ -13,7 +13,7 @@ try
     builder.WebHost.ConfigureKestrel(k =>
     {
         k.AddServerHeader = false;
-        k.Limits.MaxConcurrentConnections = 256;
+        k.Limits.MaxConcurrentConnections = Limits.MaxConnections;
         k.Limits.MaxRequestBodySize = 0;
         k.Limits.MaxRequestHeadersTotalSize = 16 * 1024;
         k.Limits.RequestHeadersTimeout = TimeSpan.FromSeconds(5);

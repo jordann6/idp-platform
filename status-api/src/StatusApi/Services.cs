@@ -82,15 +82,16 @@ internal sealed partial class Services(Cluster cluster, IConfiguration config, T
     private async Task<ServiceStatus> StatusAsync(string team, JsonNode claim, Shared shared, CancellationToken ct)
     {
         var missing = new Read(ReadResult.Missing);
-        var (runtime, taskDefinitions, checker) = (missing, missing, missing);
+        var (runtime, checker, aws) = (missing, missing, AwsParts.None);
         var claimName = claim.At("metadata", "name").Text() ?? "";
-        var kind = CloudKind.For(Status.CloudOf(claim) ?? "");
-        if (kind is not null && RuntimeName(claim, kind) is { } name)
+        var kind = CloudKind.For(Status.CloudOf(claim));
+        if (kind is not null && claim.Composed(kind.Group, kind.Kind) is { } name)
         {
             runtime = await cluster.AsTeamAsync(team, kind.Path(team, name), ct);
             if (kind.Kind == "Service")
             {
-                taskDefinitions = await cluster.AsTeamAsync(team, CloudKind.TaskDefinitions(team, claimName), ct);
+                aws = new(await cluster.AsTeamAsync(team, CloudKind.TaskDefinitions(team, claimName), ct),
+                    await LoadBalancerAsync("LBTargetGroup"), await LoadBalancerAsync("LBListenerRule"));
             }
 
             if (kind.Checker is not null && !shared.Checkers.TryGetValue(kind.Checker, out checker!))
@@ -99,15 +100,14 @@ internal sealed partial class Services(Cluster cluster, IConfiguration config, T
             }
         }
 
-        var seen = new Observed(claim, shared.Application, runtime, taskDefinitions, checker,
-            Controller(shared.Controllers, "crossplane"), Controller(shared.Controllers, kind?.Provider ?? ""), clock.GetUtcNow());
+        var seen = new Observed(claim, shared.Application, runtime, aws, checker,
+            Controller(shared.Controllers, "crossplane"), kind is null ? ControllerState.Running : Controller(shared.Controllers, kind.Provider), clock.GetUtcNow());
         return Status.Build(team, claimName, seen, _safe);
-    }
 
-    private static string? RuntimeName(JsonNode claim, CloudKind kind) =>
-        claim.At("spec", "crossplane", "resourceRefs").Items()
-            .Where(r => r["kind"].Text() == kind.Kind && (r["apiVersion"].Text() ?? "").StartsWith(kind.Group + "/", StringComparison.Ordinal))
-            .Select(r => r["name"].Text()).FirstOrDefault();
+        async Task<Read> LoadBalancerAsync(string part) => claim.Composed(CloudKind.LoadBalancing, part) is { } found
+            ? await cluster.AsTeamAsync(team, CloudKind.LoadBalancer(team, part.ToLowerInvariant() + "s", found), ct)
+            : missing;
+    }
 
     // A provider's Deployment is named after its package revision, for example
     // provider-aws-ecs-1a2b3c4d5e6f. Crossplane's own is just crossplane.

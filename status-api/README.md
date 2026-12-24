@@ -6,7 +6,7 @@ Nothing deploys this yet, and the image in manifests/status-api.yaml is a placeh
 
 ```
 npm ci --prefix tests
-status-api/scripts/check.sh           # unit tests, contract schema, admission policy
+status-api/scripts/check.sh           # unit tests, contract schema, admission policy, also a CI job
 status-api/scripts/check-cluster.sh   # RBAC, routes, network, floods and memory on a throwaway kind cluster
 ```
 
@@ -18,4 +18,4 @@ kubectl -n status-api port-forward deployment/status-api 8080 &
 curl -H "Authorization: Bearer $TOKEN" localhost:8080/v1/teams/team-demo/services
 ```
 
-The recordings in tests/StatusApi.Tests/Fixtures come from the Composition render cases through tests/make-fixtures.mjs.
+The recordings in tests/StatusApi.Tests/Fixtures come from the Composition render cases through tests/make-fixtures.mjs, which fills in the provider fields the cases leave out. The AWS readings in tests/StatusApi.Tests/Readings are built by the real checker's own code through tests/make-aws-readings.py, and check.sh fails when they no longer match it.

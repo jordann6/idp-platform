@@ -35,6 +35,28 @@ public sealed class AuthorizationTests
         Assert.Equal(kind == "bad signature" ? 2 : 0, cluster.Calls.Count);
     }
 
+    // Each of these parses, and fails only when a field is read.
+    [Theory]
+    [InlineData("""{"aud":["AUD"],"aud":[],"exp":EXP,"sub":"a"}""")]
+    [InlineData("""{"aud":["AUD"],"exp":EXP,"sub":"a","sub":"b"}""")]
+    [InlineData("""{"aud":["AUD"],"exp":EXP,"sub":"\ud800"}""")]
+    [InlineData("""{"aud":["\ud800"],"exp":EXP,"sub":"a"}""")]
+    [InlineData("""{"aud":["AUD"],"exp":1e400,"sub":"a"}""")]
+    [InlineData("""{"aud":"AUD","exp":EXP,"sub":"a"}""")]
+    [InlineData("""{"aud":["AUD"],"exp":EXP,"sub":7}""")]
+    [InlineData("[]")]
+    [InlineData("null")]
+    [InlineData("{")]
+    public async Task A_malformed_token_is_401_in_the_contracts_shape(string claims)
+    {
+        using var cluster = new FakeCluster("aws-released");
+        claims = claims.Replace("AUD", Caller.Audience, StringComparison.Ordinal)
+            .Replace("EXP", FakeCluster.Now.AddMinutes(9).ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        var token = $"e30.{System.Buffers.Text.Base64Url.EncodeToString(System.Text.Encoding.UTF8.GetBytes(claims))}.good";
+        Assert.Equal((HttpStatusCode.Unauthorized, """{"error":"a valid team token is required"}"""), await cluster.GetAsync(Own, token));
+        Assert.Empty(cluster.Calls);
+    }
+
     [Theory]
     [InlineData("/v1/teams/team-data/services")]
     [InlineData("/v1/teams/team-data/services/web-a")]
@@ -131,6 +153,15 @@ public sealed class AuthorizationTests
     public async Task A_token_for_another_audience_is_401()
     {
         using var cluster = new FakeCluster("aws-released") { ReviewedAudience = "https://kubernetes.default.svc" };
+        Assert.Equal(HttpStatusCode.Unauthorized, (await cluster.GetAsync(Own, Ask.Token("team-demo"))).Status);
+        Assert.Empty(cluster.Reads);
+    }
+
+    // The API server names the audience beside authenticated false too.
+    [Fact]
+    public async Task A_token_the_review_does_not_authenticate_is_401()
+    {
+        using var cluster = new FakeCluster("aws-released") { ReviewSaysAuthenticated = false };
         Assert.Equal(HttpStatusCode.Unauthorized, (await cluster.GetAsync(Own, Ask.Token("team-demo"))).Status);
         Assert.Empty(cluster.Reads);
     }

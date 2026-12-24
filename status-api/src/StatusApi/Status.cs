@@ -4,7 +4,7 @@ namespace StatusApi;
 
 // Everything read for one service.
 internal sealed record Observed(
-    JsonNode Service, Read Application, Read Runtime, Read TaskDefinitions, Read Checker,
+    JsonNode Service, Read Application, Read Runtime, AwsParts Aws, Read Checker,
     ControllerState Crossplane, ControllerState Provider, DateTimeOffset At);
 
 internal enum ControllerState { Running, Stopped, Unreadable }
@@ -15,15 +15,20 @@ internal static class Status
 {
     public static readonly TimeSpan StaleAfter = TimeSpan.FromMinutes(5);
 
-    public static string? CloudOf(JsonNode? service) =>
-        service.At("spec", "crossplane", "compositionSelector", "matchLabels", "platform.jordandesigns.io/cloud").Text();
+    // Admission refuses a claim without one of the three. One that got past it
+    // must not make the whole list break the contract.
+    public static string CloudOf(JsonNode? service) =>
+        service.At("spec", "crossplane", "compositionSelector", "matchLabels", "platform.jordandesigns.io/cloud").Text()
+            is { } cloud && CloudKind.For(cloud) is not null ? cloud : UnknownCloud;
+
+    private const string UnknownCloud = "unknown";
 
     public static ServiceStatus Build(string team, string name, Observed seen, Safe safe)
     {
         var service = seen.Service;
         var spec = service["spec"];
-        var cloud = CloudOf(service) ?? "";
-        var runtime = RuntimeReader.Read(cloud, seen.Runtime.Body, seen.TaskDefinitions, seen.Checker, seen.At);
+        var cloud = CloudOf(service);
+        var runtime = RuntimeReader.Read(cloud, service, seen.Runtime.Body, seen.Aws, seen.Checker, seen.At);
         var release = ReleaseOf(seen, runtime, spec.At("image").Text().Digest(), safe);
         return new ServiceStatus(
             team, name, cloud, spec.At("environment").Text() ?? "dev", safe.Owner(spec.At("owner").Text()), seen.At,
@@ -49,6 +54,17 @@ internal static class Status
             return Say(ReleaseState.Unknown, down);
         }
 
+        // The conditions of the last release stay on a claim that is going away.
+        if (seen.Service.Deleting())
+        {
+            return Say(ReleaseState.Unknown, "Deleting");
+        }
+
+        if (CloudOf(seen.Service) == UnknownCloud)
+        {
+            return Say(ReleaseState.Unknown, "CloudUnknown");
+        }
+
         // ReleaseReady carries no generation of its own. Crossplane writes it
         // in the same update as Synced, so Synced says which spec it is about.
         if (Behind(seen.Service))
@@ -61,7 +77,7 @@ internal static class Status
             return Say(ReleaseState.Unknown, "NotReconciled");
         }
 
-        if (seen.Runtime.Result == ReadResult.Unreadable)
+        if (seen.Runtime.Result == ReadResult.Unreadable || (seen.Runtime.Result == ReadResult.Found && runtime.Unread))
         {
             return Say(ReleaseState.Unknown, "RuntimeUnreadable");
         }
@@ -152,6 +168,11 @@ internal static class Status
             return Say(Source, SignalState.Unknown, down);
         }
 
+        if (seen.Service.Deleting())
+        {
+            return Say(Source, SignalState.Progressing, "Deleting");
+        }
+
         if (Behind(seen.Service))
         {
             return Say(Source, SignalState.Progressing, "AwaitingReconcile");
@@ -183,12 +204,22 @@ internal static class Status
             return Say(Source, SignalState.Unknown, down);
         }
 
+        if (seen.Service.Deleting())
+        {
+            return Say(Source, SignalState.Progressing, "Deleting");
+        }
+
+        if (CloudOf(seen.Service) == UnknownCloud)
+        {
+            return Say(Source, SignalState.Unknown, "CloudUnknown");
+        }
+
         if (seen.Runtime.Result == ReadResult.Missing)
         {
             return Say(Source, SignalState.Progressing, "AwaitingRuntime");
         }
 
-        if (seen.Runtime.Result == ReadResult.Unreadable || runtime.DigestsUnread)
+        if (seen.Runtime.Result == ReadResult.Unreadable || runtime.Unread)
         {
             return Say(Source, SignalState.Unknown, "RuntimeUnreadable");
         }
@@ -197,6 +228,7 @@ internal static class Status
         {
             ReadingState.None => Say(Source, SignalState.Unknown, "NoReadinessSource"),
             ReadingState.Unknown => Say(Source, SignalState.Unknown, "ReadinessUnknown"),
+            ReadingState.InProgress => Say(Source, SignalState.Progressing, "NoReadyRevision", readiness.ObservedAt),
             ReadingState.Stale => Say(Source, SignalState.Stale, "ReadinessStale", readiness.ObservedAt),
             _ when readiness.Serving is not null => Say(Source, SignalState.Ok,
                 release.State == ReleaseState.Released ? "RevisionReady" : "PreviousRevisionServing", readiness.ObservedAt),
@@ -210,6 +242,11 @@ internal static class Status
         if (Down(seen) is { } down)
         {
             return Say(Source, SignalState.Unknown, down);
+        }
+
+        if (seen.Service.Deleting())
+        {
+            return Say(Source, SignalState.Progressing, "Deleting");
         }
 
         if (Behind(seen.Service))

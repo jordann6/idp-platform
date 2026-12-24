@@ -30,6 +30,9 @@ internal sealed class FakeCluster : HttpMessageHandler
 
     private List<JsonNode> _claims;
 
+    // Holds every TokenReview until it is released.
+    public TaskCompletionSource? HoldReviews { get; set; }
+
     // Holds every read until it is released, to fill the gates.
     public TaskCompletionSource? Hold { get; set; }
 
@@ -49,6 +52,8 @@ internal sealed class FakeCluster : HttpMessageHandler
 
     public bool TokenReviewFails { get; set; }
 
+    public bool ReviewSaysAuthenticated { get; set; } = true;
+
     public string ReviewedAudience { get; set; } = Caller.Audience;
 
     public FakeCluster(string recording)
@@ -67,19 +72,8 @@ internal sealed class FakeCluster : HttpMessageHandler
         _objects[$"/apis/ecs.aws.m.upbound.io/v1beta1/namespaces/{Team}/taskdefinitions"] =
             new JsonObject { ["items"] = new JsonArray([.. doc["managed"]!.AsArray().OfType<JsonNode>().Where(IsTask).Select(m => m.DeepClone())]) };
 
-        if (doc["azureState"] is { } state)
-        {
-            AzureState = state["data"]!["azureReleases"]!;
-            // The render cases name times relative to the run. An expired
-            // reading keeps its own.
-            var until = AzureState["expiresAt"]!.GetValue<string>();
-            if (until.StartsWith("__IN_", StringComparison.Ordinal))
-            {
-                ReadAt(AzureState, TimeSpan.FromMinutes(1), until == "__IN_1_HOUR__" ? TimeSpan.FromHours(1) : TimeSpan.FromMinutes(4));
-            }
-
-            _objects[Reading.Path(AzureReadiness.State)] = state;
-        }
+        AzureState = AddState(AzureReadiness.State, "azureReleases", doc["azureState"]);
+        AwsState = AddState(AwsReadiness.State, "awsReleases", doc["awsState"]);
 
         Application = new JsonObject
         {
@@ -122,6 +116,8 @@ internal sealed class FakeCluster : HttpMessageHandler
 
     public JsonNode Runtime => _objects.Single(o => o.Value["kind"]?.GetValue<string>() is "Service" or "ContainerApp" or "V2Service").Value;
 
+    public JsonNode Managed(string kind) => _objects.Single(o => o.Value["kind"]?.GetValue<string>() == kind).Value;
+
     public IEnumerable<JsonNode> TaskDefinitions =>
         _objects[$"/apis/ecs.aws.m.upbound.io/v1beta1/namespaces/{Team}/taskdefinitions"]["items"]!.AsArray().OfType<JsonNode>();
 
@@ -129,23 +125,45 @@ internal sealed class FakeCluster : HttpMessageHandler
 
     public JsonNode? AzureState { get; }
 
+    public JsonNode? AwsState { get; }
+
     public static void ReadAt(JsonNode releases, TimeSpan ago, TimeSpan left)
     {
         releases["observedAt"] = Stamp(Now - ago);
         releases["expiresAt"] = Stamp(Now + left);
     }
 
-    // The AWS checker's reading, in the shape AwsReadiness expects for now.
-    public JsonNode AddAwsState(string taskDefinition, string state = "ready")
+    private JsonNode? AddState(string name, string key, JsonNode? state)
     {
-        var releases = new JsonObject
+        if (state is null)
         {
-            ["apps"] = new JsonObject { ["idp-team-demo-web-a"] = new JsonObject { ["taskDefinition"] = taskDefinition, ["state"] = state } },
-        };
-        ReadAt(releases, TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(4));
-        _objects[Reading.Path(AwsReadiness.State)] = new JsonObject { ["data"] = new JsonObject { ["awsReleases"] = releases } };
+            return null;
+        }
+
+        // The render cases name times relative to the run. An expired
+        // reading keeps its own.
+        var releases = state["data"]![key]!;
+        var until = releases["expiresAt"]!.GetValue<string>();
+        if (until.StartsWith("__IN_", StringComparison.Ordinal))
+        {
+            ReadAt(releases, TimeSpan.FromMinutes(1), until == "__IN_1_HOUR__" ? TimeSpan.FromHours(1) : TimeSpan.FromMinutes(4));
+        }
+
+        _objects[Reading.Path(name)] = state;
         return releases;
     }
+
+    // One of the readings the real checker built, exactly as it wrote it
+    // (tests/make-aws-readings.py).
+    public JsonNode UseAwsReading(string name)
+    {
+        var releases = JsonNode.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Readings", "aws.json")))![name]!.DeepClone();
+        _objects[Reading.Path("aws-release-state")] = new JsonObject { ["data"] = new JsonObject { ["awsReleases"] = releases } };
+        return releases;
+    }
+
+    // A cluster without this checker.
+    public void RemoveState(string name) => _objects.Remove(Reading.Path(name));
 
     public void AddEmptyState(string name) => _objects[Reading.Path(name)] = new JsonObject { ["data"] = new JsonObject() };
 
@@ -194,6 +212,11 @@ internal sealed class FakeCluster : HttpMessageHandler
 
         if (path == "/apis/authentication.k8s.io/v1/tokenreviews")
         {
+            if (HoldReviews is not null)
+            {
+                await HoldReviews.Task.WaitAsync(cancellationToken);
+            }
+
             return TokenReviewFails
                 ? new(HttpStatusCode.InternalServerError)
                 : Answer(Review(JsonNode.Parse(await request.Content!.ReadAsStringAsync(cancellationToken))!));
@@ -246,7 +269,7 @@ internal sealed class FakeCluster : HttpMessageHandler
                 ? new JsonObject { ["error"] = "invalid signature" }
                 : new JsonObject
                 {
-                    ["authenticated"] = true,
+                    ["authenticated"] = ReviewSaysAuthenticated,
                     ["user"] = new JsonObject { ["username"] = user },
                     ["audiences"] = new JsonArray(ReviewedAudience),
                 },

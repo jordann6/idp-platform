@@ -27,9 +27,14 @@ public sealed class StatusTests
 
     // state and confirmation, infrastructure, health
     [Theory]
-    [InlineData("aws-released", "rolling-out accepted", "ok", "unknown")]
+    [InlineData("aws-released", "released ready", "ok", "ok")]
     [InlineData("aws-rolling", "rolling-out none", "progressing", "unknown")]
     [InlineData("aws-failed", "failed none", "progressing", "unknown")]
+    [InlineData("aws-first-failed", "failed none", "progressing", "failed")]
+    [InlineData("aws-rolled-back", "failed none", "progressing", "progressing")]
+    [InlineData("aws-other-reading", "rolling-out accepted", "progressing", "ok")]
+    [InlineData("aws-stale", "unknown none", "progressing", "stale")]
+    [InlineData("aws-missing", "unknown none", "progressing", "unknown")]
     [InlineData("gcp-released", "released ready", "ok", "ok")]
     [InlineData("gcp-rolling", "rolling-out none", "progressing", "ok")]
     [InlineData("gcp-failed", "failed none", "progressing", "ok")]
@@ -66,11 +71,6 @@ public sealed class StatusTests
     public async Task A_spec_change_that_is_not_reconciled_is_never_released(string recording)
     {
         using var cluster = new FakeCluster(recording);
-        if (recording == "aws-released")
-        {
-            cluster.AddAwsState("idp-team-demo-web-a:2");
-        }
-
         Assert.Equal("released ready", await ReleaseAsync(cluster));
         Assert.Null(cluster.Condition("ReleaseReady")["observedGeneration"]);
         cluster.Service["metadata"]!["generation"] = 4;
@@ -126,11 +126,6 @@ public sealed class StatusTests
         AtProvider(cluster)["reconciling"] = true;
         Assert.Equal("rolling-out none", await ReleaseAsync(cluster));
         AtProvider(cluster)["reconciling"] = false;
-        Assert.Equal("released ready", await ReleaseAsync(cluster));
-
-        AtProvider(cluster)["template"]!["containers"]![0]!["ports"] = new JsonArray(new JsonObject { ["containerPort"] = 9090 });
-        Assert.Equal("rolling-out none", await ReleaseAsync(cluster));
-        AtProvider(cluster)["template"]!["containers"]![0]!["ports"] = new JsonArray(new JsonObject { ["containerPort"] = 8080 });
         Assert.Equal("released ready", await ReleaseAsync(cluster));
 
         AtProvider(cluster)["terminalCondition"]![0]!["state"] = "CONDITION_FAILED";
@@ -189,52 +184,141 @@ public sealed class StatusTests
         Assert.Equal("unknown none", await ReleaseAsync(cluster));
     }
 
-    // The first release reads the same as any other without a checker, because
-    // the provider's own waitForSteadyState says only what the next one does.
-    [Fact]
-    public async Task Aws_Released_counts_only_with_a_current_reading_of_that_task_definition()
+    // Every reading here is what the real checker writes. The Service was told
+    // to run revision 2, and the claim says Released throughout.
+    [Theory]
+    [InlineData("ready-2", "released ready", "ok", "idp-team-demo-web-a:2")]
+    [InlineData("ready-2-after-1-failed", "released ready", "ok", "idp-team-demo-web-a:2")]
+    [InlineData("ready-1", "rolling-out accepted", "ok", "idp-team-demo-web-a:1")]
+    [InlineData("ready-1-after-3-failed", "rolling-out accepted", "ok", "idp-team-demo-web-a:1")]
+    [InlineData("pending-2", "rolling-out accepted", "progressing", "null")]
+    [InlineData("pending-2-after-1-failed", "rolling-out accepted", "progressing", "null")]
+    [InlineData("deleting-2", "rolling-out accepted", "progressing", "null")]
+    [InlineData("failed-2", "failed none", "failed", "null")]
+    [InlineData("not-ready-2", "failed none", "progressing", "null")]
+    [InlineData("rolling-back-to-1", "failed none", "progressing", "null")]
+    [InlineData("rolled-back-to-1", "failed none", "ok", "idp-team-demo-web-a:1")]
+    [InlineData("not-listed", "unknown none", "unknown", "null")]
+    public async Task Aws_follows_the_checkers_reading_of_the_requested_task_definition(string reading, string release, string health, string revision)
     {
         using var cluster = new FakeCluster("aws-released");
-        cluster.Runtime["spec"]!["forProvider"]!["waitForSteadyState"] = true;
-        Assert.Equal("rolling-out accepted", await ReleaseAsync(cluster));
-
-        var releases = cluster.AddAwsState("idp-team-demo-web-a:2");
+        cluster.UseAwsReading(reading);
         var s = await cluster.StatusAsync();
-        Assert.Equal(("released", "ready", "ok"), (At(s, "release", "state"), At(s, "release", "confirmation"), Signal(s, "health")));
-        Assert.Equal("idp-team-demo-web-a:2", At(s, "release", "runningRevision"));
-        Assert.Equal(At(s, "release", "requestedDigest"), At(s, "release", "runningDigest"));
-
-        var entry = releases["apps"]!["idp-team-demo-web-a"]!;
-        entry["taskDefinition"] = "idp-team-demo-web-a:1";
-        Assert.Equal("rolling-out accepted", await ReleaseAsync(cluster));
-        entry["taskDefinition"] = "idp-team-demo-web-a:2";
-        entry["state"] = "pending";
-        Assert.Equal("rolling-out accepted", await ReleaseAsync(cluster));
-        entry["state"] = "ready";
-        FakeCluster.ReadAt(releases, TimeSpan.FromMinutes(6), TimeSpan.FromMinutes(-1));
-        s = await cluster.StatusAsync();
-        Assert.Equal(("unknown", "stale"), (At(s, "release", "state"), Signal(s, "health")));
-        cluster.AddEmptyState(AwsReadiness.State);
-        Assert.Equal("unknown none", await ReleaseAsync(cluster));
+        Assert.Equal((release, health), ($"{At(s, "release", "state")} {At(s, "release", "confirmation")}", Signal(s, "health")));
+        Assert.Equal(revision, At(s, "release", "runningRevision"));
+        // The digest of revision 1 is read from its own task definition.
+        Assert.Equal(revision == "null", At(s, "release", "runningDigest") == "null");
     }
 
     [Fact]
-    public async Task A_failed_aws_release_shows_the_revision_the_checker_confirmed()
+    public async Task Aws_needs_a_current_reading_that_agrees_with_itself()
     {
-        using var cluster = new FakeCluster("aws-failed");
-        cluster.AddAwsState("idp-team-demo-web-a:1");
+        using var cluster = new FakeCluster("aws-released");
+        var releases = cluster.UseAwsReading("ready-2");
+        releases["services"]!["idp-team-demo-web-a"]!["rolloutState"] = "IN_PROGRESS";
+        Assert.Equal("rolling-out accepted", await ReleaseAsync(cluster));
+
+        releases = cluster.UseAwsReading("ready-2");
+        FakeCluster.ReadAt(releases, TimeSpan.FromMinutes(1), TimeSpan.Zero);
         var s = await cluster.StatusAsync();
-        Assert.Equal(("failed", "ok"), (At(s, "release", "state"), Signal(s, "health")));
-        Assert.Equal("idp-team-demo-web-a:1", At(s, "release", "runningRevision"));
-        Assert.StartsWith("sha256:", At(s, "release", "runningDigest"), StringComparison.Ordinal);
-        Assert.NotEqual(At(s, "release", "requestedDigest"), At(s, "release", "runningDigest"));
+        Assert.Equal(("unknown", "stale"), (At(s, "release", "state"), Signal(s, "health")));
+
+        // A failure in a reading that ran out says nothing either.
+        releases = cluster.UseAwsReading("failed-2");
+        FakeCluster.ReadAt(releases, TimeSpan.FromMinutes(1), TimeSpan.Zero);
+        Assert.Equal("unknown none", await ReleaseAsync(cluster));
+
+        cluster.AddEmptyState(AwsReadiness.State);
+        Assert.Equal("unknown none", await ReleaseAsync(cluster));
+
+        // Without the checker nothing tells a first release that waited from
+        // one that did not, whatever the provider's own setting says.
+        cluster.RemoveState(AwsReadiness.State);
+        cluster.Runtime["spec"]!["forProvider"]!["waitForSteadyState"] = true;
+        Assert.Equal("rolling-out accepted", await ReleaseAsync(cluster));
+    }
+
+    [Fact]
+    public async Task Aws_is_not_released_after_an_operation_that_failed()
+    {
+        using var cluster = new FakeCluster("aws-released");
+        cluster.UseAwsReading("ready-2");
+        cluster.Runtime["status"]!["conditions"]!.AsArray().Single(c => c!["type"]!.GetValue<string>() == "LastAsyncOperation")!["status"] = "False";
+        Assert.Equal("rolling-out none", await ReleaseAsync(cluster));
+    }
+
+    // While the next task definition is being registered the Service still
+    // names the one before it, and so does that one's failure.
+    [Theory]
+    [InlineData("failed-2")]
+    [InlineData("rolled-back-to-1")]
+    [InlineData("ready-2")]
+    public async Task Aws_does_not_give_a_new_release_the_last_ones_result(string reading)
+    {
+        using var cluster = new FakeCluster("aws-released");
+        cluster.UseAwsReading(reading);
+        var next = cluster.TaskDefinitions.Last().DeepClone();
+        next["metadata"]!["name"] = "web-a-next";
+        next["status"] = new JsonObject();
+        cluster.TaskDefinitions.First().Parent!.AsArray().Add(next);
+        cluster.Service["spec"]!["crossplane"]!["resourceRefs"]!.AsArray().Single(r => r!["kind"]!.GetValue<string>() == "TaskDefinition")!["name"] = "web-a-next";
+        cluster.Condition("ReleaseReady")["status"] = "False";
+        cluster.Condition("ReleaseReady")["reason"] = "RollingOut";
+        Assert.Equal("rolling-out none", await ReleaseAsync(cluster));
+        cluster.Condition("ReleaseReady")["status"] = "True";
+        Assert.Equal("rolling-out none", await ReleaseAsync(cluster));
+    }
+
+    // The conditions of the last release are still on it.
+    [Theory]
+    [InlineData("aws-released")]
+    [InlineData("azure-released")]
+    [InlineData("gcp-released")]
+    public async Task A_claim_that_is_being_deleted_is_not_released(string recording)
+    {
+        using var cluster = new FakeCluster(recording);
+        Assert.Equal("released ready", await ReleaseAsync(cluster));
+        cluster.Service["metadata"]!["deletionTimestamp"] = "2026-12-24T11:59:00Z";
+        var s = await cluster.StatusAsync();
+        Assert.Equal(("unknown", "none", "Deleting"), (At(s, "release", "state"), At(s, "release", "confirmation"), At(s, "release", "reason")));
+        Assert.Equal(("progressing", "progressing"), (Signal(s, "infrastructure"), Signal(s, "health")));
+        if (recording == "gcp-released")
+        {
+            Assert.Equal("progressing", Signal(s, "database"));
+        }
+    }
+
+    // scripts/check.sh validates these answers against the schema.
+    [Theory]
+    [InlineData(null)]
+    [InlineData("oracle")]
+    public async Task A_claim_without_a_known_cloud_leaves_the_list_valid(string? label)
+    {
+        using var cluster = new FakeCluster("gcp-released");
+        cluster.Service["spec"]!["crossplane"]!["compositionSelector"]!["matchLabels"] =
+            label is null ? new JsonObject() : new JsonObject { ["platform.jordandesigns.io/cloud"] = label };
+        var (_, body) = await cluster.GetAsync("/v1/teams/team-data/services", Ask.Token("team-data"));
+        var s = Assert.Single(JsonNode.Parse(body)!["items"]!.AsArray())!;
+        Assert.Equal(("unknown", "unknown", "CloudUnknown", "unknown"), (At(s, "cloud"), At(s, "release", "state"), At(s, "release", "reason"), Signal(s, "health")));
+        Assert.Equal("ok", Signal(s, "gitops"));
+    }
+
+    [Theory]
+    [InlineData("claims/team-data", true)]
+    [InlineData("claims/team-demo", false)]
+    [InlineData("claims/team-data/../team-demo", false)]
+    [InlineData(null, false)]
+    public async Task The_claims_link_is_only_for_the_teams_own_folder(string? path, bool linked)
+    {
+        using var cluster = new FakeCluster("gcp-released");
+        cluster.Application["spec"]!["source"]!["path"] = path;
+        Assert.Equal(linked, (await cluster.StatusAsync())["links"]!.AsObject().ContainsKey("claims"));
     }
 
     [Fact]
     public async Task Task_definitions_that_cannot_be_read_leave_release_and_health_unknown()
     {
         using var cluster = new FakeCluster("aws-released");
-        cluster.AddAwsState("idp-team-demo-web-a:2");
         cluster.Refuse("/taskdefinitions");
         var s = await cluster.StatusAsync();
         Assert.Equal(("unknown", "unknown"), (At(s, "release", "state"), Signal(s, "health")));

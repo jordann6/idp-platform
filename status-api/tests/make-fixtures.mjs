@@ -22,6 +22,11 @@ const cases = {
   'aws-released': 'webservice-aws-release-done',
   'aws-failed': 'webservice-aws-release-failed',
   'aws-rolling': 'webservice-aws-release-inflight',
+  'aws-first-failed': 'webservice-aws-first-failed',
+  'aws-rolled-back': 'webservice-aws-release-rolled-back',
+  'aws-other-reading': 'webservice-aws-release-other-reading',
+  'aws-stale': 'webservice-aws-release-checker-stale',
+  'aws-missing': 'webservice-aws-release-checker-missing',
   'azure-failed': 'webservice-azure-release-failed',
   'azure-rolling': 'webservice-azure-release-inflight',
   'azure-released': 'webservice-azure-release-done',
@@ -38,12 +43,39 @@ const cases = {
   'gcp-failed': 'webservice-gcp-release-failed',
   'gcp-rolling': 'webservice-gcp-release-inflight',
 };
+// The render cases leave out most of what a provider reports. What is missing
+// is filled in from the rendered spec, in the shape the provider gives it
+// (provider-gcp-cloudrun v3.0.0 and provider-aws-elbv2 v2.8.1), so a settled
+// resource looks settled. Whatever a case does record is kept.
+const pick = (from, ...keys) => Object.fromEntries(keys.filter((k) => k in from).map((k) => [k, from[k]]));
+const reported = {
+  V2Service: ({ ingress, template: { containers: [app], ...template } }, at) => ({
+    ingress,
+    ...at,
+    template: {
+      ...pick(template, 'serviceAccount', 'vpcAccess'),
+      // A zero is left out.
+      scaling: pick(template.scaling, 'maxInstanceCount'),
+      ...at.template,
+      containers: at.template.containers.map((c) => ({
+        ...pick(app, 'ports', 'startupProbe'),
+        ...c,
+        // The provider keeps these as a set, in an order of its own.
+        env: (app.env ?? []).map((e) => c.env?.find((x) => x.name === e.name) ?? e).reverse(),
+      })),
+    },
+  }),
+  LBTargetGroup: ({ healthCheck }, at) => ({ healthCheck, ...at }),
+  LBListenerRule: ({ listenerArn }, at) => ({ listenerArn, ...at }),
+};
 for (const [name, dir] of Object.entries(cases)) {
   const rendered = docs(`${out}/${dir}/rendered.yaml`);
   const service = rendered.find((d) => d.kind === 'WebService');
   const managed = docs(`tests/render/cases/${dir}/observed.yaml`).map((m) => {
     const want = rendered.find((d) => role(m) && role(d) === role(m));
-    return want ? { ...m, spec: merge(m.spec, want.spec) } : m;
+    const spec = want ? merge(m.spec, want.spec) : m.spec;
+    const at = m.status?.atProvider;
+    return { ...m, spec, status: { ...m.status, ...(at && { atProvider: reported[m.kind]?.(spec.forProvider, at) ?? at }) } };
   });
   // The render has no API server, so it has no generations. Crossplane 2.4.2
   // sets observedGeneration on the conditions it writes itself, Synced and
@@ -51,6 +83,6 @@ for (const [name, dir] of Object.entries(cases)) {
   service.metadata.generation = 3;
   for (const c of service.status.conditions) if (['Synced', 'Ready'].includes(c.type)) c.observedGeneration = 3;
   const required = `tests/render/cases/${dir}/required.yaml`;
-  const azureState = existsSync(required) ? docs(required).find((d) => d.metadata?.name === 'azure-release-state') : undefined;
-  writeFileSync(`status-api/tests/StatusApi.Tests/Fixtures/${name}.json`, `${JSON.stringify({ service, managed, azureState }, null, 2)}\n`);
+  const state = (cloud) => (existsSync(required) ? docs(required).find((d) => d.metadata?.name === `${cloud}-release-state`) : undefined);
+  writeFileSync(`status-api/tests/StatusApi.Tests/Fixtures/${name}.json`, `${JSON.stringify({ service, managed, azureState: state('azure'), awsState: state('aws') }, null, 2)}\n`);
 }

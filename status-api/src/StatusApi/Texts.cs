@@ -15,6 +15,7 @@ internal static class Texts
         ["AwaitingReconcile"] = "The platform has not processed the latest change yet.",
         ["AwaitingRuntime"] = "The runtime has not been created yet.",
         ["AwaitingReady"] = "The runtime has not confirmed that the new release is ready.",
+        ["CloudUnknown"] = "The claim names no cloud of this platform.",
         ["NotReconciled"] = "The platform could not process the latest change, so the state of the release is not known.",
         ["ReadinessUnknown"] = "There is no current reading of whether this release is ready.",
         ["RunningDigestUnknown"] = "The running digest could not be read, so the release is not confirmed.",

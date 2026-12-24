@@ -36,8 +36,10 @@
       "enum": [
         "aws",
         "azure",
-        "gcp"
-      ]
+        "gcp",
+        "unknown"
+      ],
+      "description": "unknown is a claim that names none of the three. Admission refuses such a claim, so one that got past it does not break the team's list."
     },
     "environment": {
       "enum": [

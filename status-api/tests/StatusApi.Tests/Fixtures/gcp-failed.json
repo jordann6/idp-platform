@@ -248,23 +248,40 @@
       },
       "status": {
         "atProvider": {
+          "ingress": "INGRESS_TRAFFIC_ALL",
           "uri": "https://idp-team-data-web-a-abcdefghij-ue.a.run.app",
           "latestCreatedRevision": "projects/idp-platform-test/locations/us-east1/services/idp-team-data-web-a/revisions/idp-team-data-web-a-00003-def",
           "latestReadyRevision": "projects/idp-platform-test/locations/us-east1/services/idp-team-data-web-a/revisions/idp-team-data-web-a-00002-abc",
           "template": {
+            "serviceAccount": "idp-app-8ab1ebe42a72@idp-platform-test.iam.gserviceaccount.com",
+            "vpcAccess": {
+              "egress": "PRIVATE_RANGES_ONLY",
+              "networkInterfaces": [
+                {
+                  "network": "idp-platform-us-east",
+                  "subnetwork": "idp-platform-us-east"
+                }
+              ]
+            },
+            "scaling": {
+              "maxInstanceCount": 1
+            },
             "containers": [
               {
+                "ports": {
+                  "containerPort": 8080
+                },
+                "startupProbe": {
+                  "failureThreshold": 12,
+                  "httpGet": {
+                    "path": "/",
+                    "port": 8080
+                  },
+                  "periodSeconds": 5
+                },
                 "name": "app",
                 "image": "us-east1-docker.pkg.dev/idp-platform-test/ecr-public/nginx/nginx-unprivileged@sha256:59678856b05324b7f6371f26eb1520be7fcd8bdc8ab380fc4913db8503e5a842",
                 "env": [
-                  {
-                    "name": "DB_HOST",
-                    "value": "10.80.0.3"
-                  },
-                  {
-                    "name": "DB_CREDENTIAL_GENERATION",
-                    "value": "2"
-                  },
                   {
                     "name": "DB_PASSWORD",
                     "valueSource": {
@@ -273,6 +290,30 @@
                         "version": "3"
                       }
                     }
+                  },
+                  {
+                    "name": "DB_CREDENTIAL_GENERATION",
+                    "value": "2"
+                  },
+                  {
+                    "name": "DB_SSLMODE",
+                    "value": "require"
+                  },
+                  {
+                    "name": "DB_USER",
+                    "value": "app_admin"
+                  },
+                  {
+                    "name": "DB_NAME",
+                    "value": "app"
+                  },
+                  {
+                    "name": "DB_PORT",
+                    "value": "5432"
+                  },
+                  {
+                    "name": "DB_HOST",
+                    "value": "10.80.0.3"
                   }
                 ],
                 "resources": {

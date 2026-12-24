@@ -88,7 +88,8 @@ internal static partial class Caller
     }
 
     // The account the token says it is, unverified. It only turns away what
-    // the TokenReview would refuse anyway and picks a share of the first gate.
+    // the TokenReview would refuse anyway and, for a token that passed one,
+    // picks a share of the first gate.
     // It never decides who the caller is.
     private static string? ClaimedSubject(string token, DateTimeOffset now)
     {
@@ -106,7 +107,9 @@ internal static partial class Caller
                 ? claims.At("sub").Text()
                 : null;
         }
-        catch (JsonException)
+        // The last two are how a name given twice and a half surrogate show,
+        // and only once the value is read.
+        catch (Exception e) when (e is JsonException or ArgumentException or InvalidOperationException)
         {
             return null;
         }

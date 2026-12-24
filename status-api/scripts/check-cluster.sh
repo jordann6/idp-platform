@@ -8,8 +8,9 @@
 #   4. the routes answer 200, 401, 403 and 404 as the contract says
 #   5. the NetworkPolicy lets in Backstage only and lets out to the API only
 #   6. a flood of large lists gets 200 or 429 and nothing else, a flood of
-#      forged tokens does not shut out a real one, and the pod's own cgroup
-#      stays under its limit with no restart and no OOM kill
+#      forged tokens, a new name in each one included, does not shut out a real
+#      one, and the pod's own cgroup stays under its limit with no restart and
+#      no OOM kill
 # The custom resource definitions are stand-ins that accept anything, because
 # only their names matter to RBAC. Deletes the cluster it made on exit.
 #
@@ -64,6 +65,8 @@ YAML
   crd platform.jordandesigns.io v1alpha1 webservices WebService Namespaced
   crd ecs.aws.m.upbound.io v1beta1 services Service Namespaced
   crd ecs.aws.m.upbound.io v1beta1 taskdefinitions TaskDefinition Namespaced
+  crd elbv2.aws.m.upbound.io v1beta1 lbtargetgroups LBTargetGroup Namespaced
+  crd elbv2.aws.m.upbound.io v1beta1 lblistenerrules LBListenerRule Namespaced
   crd cloudrun.gcp.m.upbound.io v1beta1 v2services V2Service Namespaced
   crd containerapp.azure.m.upbound.io v1beta1 containerapps ContainerApp Namespaced
   crd argoproj.io v1alpha1 applications Application Namespaced
@@ -145,9 +148,16 @@ ask() { # team token wanted-state
   is "$1 list" 200 "$(code -H "Authorization: Bearer $2" "$base/v1/teams/$1/services")"
   is "$1 list has no Secret value" 0 "$(grep -c canary "$work/body" || true)"
 }
-ask team-demo "$demo" "rolling-out accepted ok unknown"
+ask team-demo "$demo" "released ready ok ok"
 ask team-data "$data" "failed none ok ok"
 ask team-ops "$ops" "released ready ok ok"
+
+# A health path that AWS has not applied. The task definition stays the same.
+health_path() { kubectl -n team-demo patch lbtargetgroups.elbv2.aws.m.upbound.io --type merge -p '{"spec":{"forProvider":{"healthCheck":{"path":"'"$1"'"}}}}' "$(kubectl -n team-demo get lbtargetgroups.elbv2.aws.m.upbound.io -o jsonpath='{.items[0].metadata.name}')" > /dev/null; }
+health_path /new
+ask team-demo "$demo" "rolling-out none ok ok"
+health_path /
+ask team-demo "$demo" "released ready ok ok"
 
 echo "--- network"
 busybox=busybox:1.37@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028
@@ -198,21 +208,58 @@ done
 # Well formed tokens with a bad signature, each with a name of its own.
 # shellcheck disable=SC2016  # JavaScript
 forged() { node -e 'const b = (o) => Buffer.from(JSON.stringify(o)).toString("base64url"); console.log(`${b({ alg: "RS256" })}.${b({ sub: process.argv[1], aud: ["'$audience'"], exp: Math.floor(Date.now() / 1000) + 3600 })}.x`)' "$1"; }
-under() { # text sub
-  docker exec -d "$cluster-control-plane" sh -c "yes | xargs -P 60 -I{} curl -s -m 20 -o /dev/null -w '%{http_code}\n' -H 'Authorization: Bearer $(forged "$2")' ${pod%/healthz}/v1/teams/team-ops/services > /tmp/forged"
+node_sh() { docker exec -i "$cluster-control-plane" sh -c "$1"; }
+curl_status="curl -s -m 20 -o /dev/null -w '%{http_code}\\n'"
+ops_url=${pod%/healthz}/v1/teams/team-ops/services
+flood_with() { # parallel numbers-command header, where {} is the number
+  docker exec -d "$cluster-control-plane" sh -c "$2 | xargs -P $1 -I{} $curl_status -H '$3' $ops_url > /tmp/forged"
   sleep 3
+}
+under() { # text, while a flood runs
   local before after real
-  before=$(docker exec "$cluster-control-plane" sh -c 'wc -l < /tmp/forged')
+  before=$(node_sh 'wc -l < /tmp/forged')
   real=$(flood 200 2 /v1/teams/team-ops/services "$ops")
-  after=$(docker exec "$cluster-control-plane" sh -c 'wc -l < /tmp/forged')
-  docker exec "$cluster-control-plane" pkill xargs
-  sleep 1
+  after=$(node_sh 'wc -l < /tmp/forged')
   echo "     $1: real callers got $real, while $((after - before)) forged requests were answered"
   is "the flood ran throughout" yes "$([ $((after - before)) -gt 200 ] && echo yes || echo no)"
   is "real callers all answered" "200=200" "${real% }"
 }
-under "forged tokens, 60 at a time, another account's name" system:serviceaccount:team-x:status-caller
-under "forged tokens, 60 at a time, the same account's name" system:serviceaccount:team-ops:status-caller
+stop_flood() {
+  node_sh 'touch /tmp/stop; pkill xargs; pkill curl; sleep 2; rm /tmp/stop'
+  echo "     forged requests got $(node_sh 'sort /tmp/forged | uniq -c' | awk '{printf "%s=%s ", $2, $1}')"
+  is "forged requests got 401 or 429 only" "" "$(node_sh 'sort -u /tmp/forged' | grep -vE '^(401|429)$' | tr '\n' ' ' || true)"
+}
+flood_with 60 yes "Authorization: Bearer $(forged system:serviceaccount:team-x:status-caller)"
+under "forged tokens, 60 at a time, another account's name"
+stop_flood
+flood_with 60 yes "Authorization: Bearer $(forged system:serviceaccount:team-ops:status-caller)"
+under "forged tokens, 60 at a time, the same account's name"
+stop_flood
+
+# A name of 5.5 KB in each token, and no two alike, which is what fills the
+# memory if any part of a stranger's token is kept. One curl holds 60 requests
+# open over connections it keeps, because a curl for each is too slow to fill
+# anything. Then callers whose token was never seen before, so each of them
+# waits with the flood.
+mkdir "$work/headers"
+# shellcheck disable=SC2016  # JavaScript
+node -e 'const { writeFileSync } = require("fs"); const [dir, aud, url] = process.argv.slice(1);
+  const b = (o) => Buffer.from(JSON.stringify(o)).toString("base64url");
+  const one = (i) => `next\nsilent\nmax-time = 20\noutput = /dev/null\nwrite-out = "%{http_code}\\n"\nurl = "${url}"\nheader = "Authorization: Bearer ${b({ alg: "RS256" })}.${b({ sub: `${i}-${"x".repeat(5500)}`, aud: [aud], exp: Math.floor(Date.now() / 1000) + 3600 })}.x"\n`;
+  for (const f of [0, 1]) writeFileSync(`${dir}/forged-${f}`, Array.from({ length: 2000 }, (_, i) => one(f * 2000 + i)).join("").slice(5))' "$work/headers" "$audience" "$ops_url"
+for i in $(seq 20); do echo "Authorization: Bearer $(token team-ops status-caller $audience)" > "$work/headers/new-$i"; done
+tar -C "$work" -cf - headers | node_sh 'tar -C /tmp -xf - 2> /dev/null'
+node_sh 'rm -f /tmp/forged'
+for f in 0 1; do
+  docker exec -d "$cluster-control-plane" sh -c "while [ ! -f /tmp/stop ]; do curl --parallel --parallel-immediate --parallel-max 60 -K /tmp/headers/forged-$f >> /tmp/forged; done"
+done
+sleep 5
+under "forged tokens, 120 at a time, another name each time"
+is "callers with a token never seen before are answered" "20 200" \
+  "$(node_sh "for i in \$(seq 20); do $curl_status -H @/tmp/headers/new-\$i $ops_url; done | sort | uniq -c" | awk '{print $1, $2}')"
+is "health during the flood" 200 "$(node_sh "$curl_status $pod")"
+stop_flood
+is "health after the flood" 200 "$(node_sh "$curl_status $pod")"
 
 echo "--- memory"
 kubectl -n status-api get pod -l app.kubernetes.io/name=status-api -o json > "$work/pod"

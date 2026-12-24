@@ -42,6 +42,18 @@ public sealed class LeakTests
             state["apps"]!["idp-team-data-other"] = new JsonObject { ["release"] = Canary, ["readyRevision"] = Canary };
         }
 
+        if (cluster.AwsState is { } aws)
+        {
+            var services = aws["services"]!.AsObject();
+            foreach (var entry in services)
+            {
+                entry.Value!["reason"] = Canary;
+                entry.Value["lastFailure"] = new JsonObject { ["taskDefinition"] = "idp-team-demo-web-a:1", ["reason"] = Canary };
+            }
+
+            services["idp-team-data-other"] = new JsonObject { ["taskDefinition"] = Canary, ["state"] = "ready" };
+        }
+
         // Every free text a controller writes, with the kinds of secret one can
         // hold, on conditions that are True and then on ones that are False.
         cluster.Service["metadata"]!["annotations"] = new JsonObject { ["note"] = Canary };

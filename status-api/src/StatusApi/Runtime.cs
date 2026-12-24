@@ -5,11 +5,22 @@ namespace StatusApi;
 
 // What the cloud's runtime says. TemplateDigest is what it was last told to
 // run, and ServingDigest belongs to the revision last confirmed ready.
-// DigestsUnread means they could not be read, which is not the same as absent.
-internal sealed record Runtime(string? TemplateDigest, string? ServingDigest, Readiness Readiness, bool DigestsUnread = false);
+// Unread means a part of it could not be read, which is not the same as absent.
+internal sealed record Runtime(string? TemplateDigest, string? ServingDigest, Readiness Readiness, bool Unread = false);
+
+// What AWS spreads over more objects than the ECS service.
+internal sealed record AwsParts(Read TaskDefinitions, Read TargetGroup, Read ListenerRule)
+{
+    public static readonly AwsParts None = new(new(ReadResult.Missing), new(ReadResult.Missing), new(ReadResult.Missing));
+
+    public bool Unread => TaskDefinitions.Result != ReadResult.Found
+        || TargetGroup.Result == ReadResult.Unreadable || ListenerRule.Result == ReadResult.Unreadable;
+}
 
 internal sealed record CloudKind(string Group, string Plural, string Kind, string Provider, string? Checker)
 {
+    public const string LoadBalancing = "elbv2.aws.m.upbound.io";
+
     public static CloudKind? For(string cloud) => cloud switch
     {
         "aws" => new("ecs.aws.m.upbound.io", "services", "Service", "provider-aws-ecs", AwsReadiness.State),
@@ -21,6 +32,9 @@ internal sealed record CloudKind(string Group, string Plural, string Kind, strin
     public string Path(string team, string name) =>
         $"/apis/{Group}/v1beta1/namespaces/{team}/{Plural}/{Uri.EscapeDataString(name)}";
 
+    public static string LoadBalancer(string team, string plural, string name) =>
+        $"/apis/{LoadBalancing}/v1beta1/namespaces/{team}/{plural}/{Uri.EscapeDataString(name)}";
+
     // Listed by claim, because the claim names only the newest one and ECS
     // still runs the previous one mid-release.
     public static string TaskDefinitions(string team, string claim) =>
@@ -29,22 +43,37 @@ internal sealed record CloudKind(string Group, string Plural, string Kind, strin
 
 internal static class RuntimeReader
 {
-    public static Runtime Read(string cloud, JsonNode? runtime, Read taskDefinitions, Read checker, DateTimeOffset now) => cloud switch
+    public static Runtime Read(string cloud, JsonNode claim, JsonNode? runtime, AwsParts aws, Read checker, DateTimeOffset now) => cloud switch
     {
-        "aws" => Aws(runtime, taskDefinitions, AwsReadiness.Read(runtime, checker, now)),
+        "aws" => Aws(claim, runtime, aws, AwsReadiness.Read(runtime, checker, now)),
         "azure" => Azure(runtime, AzureReadiness.Read(runtime, checker, now)),
         "gcp" => Gcp(runtime),
         _ => new(null, null, new(Verdict.Unknown, ReadingState.Unknown, null, null)),
     };
 
-    private static Runtime Aws(JsonNode? svc, Read taskDefinitions, Readiness readiness)
+    private static Runtime Aws(JsonNode claim, JsonNode? svc, AwsParts aws, Readiness readiness)
     {
-        string? DigestOf(string? revision) => revision is null ? null : taskDefinitions.Body.At("items").Items()
-            .Where(t => t.At("status", "atProvider", "arn").Text().LastSegment('/') == revision)
+        static string? RevisionOf(JsonNode task) => task.At("status", "atProvider", "arn").Text().LastSegment('/');
+        string? DigestOf(string? revision) => revision is null ? null : aws.TaskDefinitions.Body.At("items").Items()
+            .Where(t => RevisionOf(t) == revision)
             .Select(t => ContainerImage(t.At("spec", "forProvider", "containerDefinitions").Text()).Digest())
             .FirstOrDefault();
-        return new(DigestOf(svc.At("spec", "forProvider", "taskDefinition").Text().LastSegment('/')), DigestOf(readiness.Serving),
-            readiness, taskDefinitions.Result != ReadResult.Found);
+        var wanted = svc.At("spec", "forProvider", "taskDefinition").Text().LastSegment('/');
+
+        // While a new task definition is being registered the Service still
+        // names the previous one, and so do its reading and any old failure.
+        var newest = claim.Composed("ecs.aws.m.upbound.io", "TaskDefinition");
+        var registered = wanted is not null && newest is not null && aws.TaskDefinitions.Body.At("items").Items()
+            .Any(t => t.At("metadata", "name").Text() == newest && RevisionOf(t) == wanted);
+        var verdict = !registered ? Verdict.Updating
+            : readiness.Verdict is Verdict.Ready or Verdict.Accepted ? AppliedReader.LoadBalancer(aws.TargetGroup.Body, aws.ListenerRule.Body) switch
+            {
+                Applied.Yes => readiness.Verdict,
+                Applied.Unknown => Verdict.Unknown,
+                _ => Verdict.Updating,
+            }
+            : readiness.Verdict;
+        return new(DigestOf(wanted), DigestOf(readiness.Serving), readiness with { Verdict = verdict }, aws.Unread);
     }
 
     // The provider's own spec names the image of the release the checker
@@ -56,29 +85,26 @@ internal static class RuntimeReader
     }
 
     // Cloud Run names the newest revision and the newest ready one, so no
-    // checker is needed. The template is the newest one's.
+    // checker is needed. The template is the newest one's. Both are of the
+    // change before this one until the provider has applied this one.
     private static Runtime Gcp(JsonNode? svc)
     {
         var at = svc.At("status", "atProvider");
-        var container = at.At("template", "containers").Items().FirstOrDefault();
-        var digest = container?["image"].Text().Digest();
+        var digest = AppliedReader.Container(at)?["image"].Text().Digest();
+        var applied = AppliedReader.CloudRun(svc);
+        if (applied == Applied.Unknown)
+        {
+            return new(digest, null, new(Verdict.Unknown, ReadingState.Unknown, null, null));
+        }
+
         var created = at.At("latestCreatedRevision").Text();
         var ready = at.At("latestReadyRevision").Text();
-        var failed = at.At("terminalCondition").Items().Any(c => c["state"].Text() == "CONDITION_FAILED");
-        var wanted = svc.At("spec", "forProvider", "template", "containers").Items().FirstOrDefault();
-        var settled = created is not null && !at.At("reconciling").True() && SamePorts(wanted, container);
-        var confirmed = settled && created == ready && !failed;
+        var states = at.At("terminalCondition").Items().Select(c => c["state"].Text()).ToList();
+        var confirmed = applied == Applied.Yes && !at.At("reconciling").True()
+            && created is not null && created == ready && states is ["CONDITION_SUCCEEDED"];
         return new(digest, confirmed ? digest : null, new(confirmed ? Verdict.Ready : Verdict.Updating, ReadingState.Current,
-            failed && created == ready ? null : ready.LastSegment('/'), null));
+            created == ready && states.Contains("CONDITION_FAILED") ? null : ready.LastSegment('/'), null));
     }
-
-    // The claim's own check does not look at the port, so a new port would
-    // read as released until the provider applies it.
-    private static bool SamePorts(JsonNode? wanted, JsonNode? got) =>
-        Port(wanted) is not { } a || Port(got) is not { } b || a == b;
-
-    private static long? Port(JsonNode? container) =>
-        ((container.At("ports") is JsonArray list ? list.FirstOrDefault() : container.At("ports")).At("containerPort")).Number();
 
     // containerDefinitions is a JSON string that also holds environment
     // values, so only the image is taken out of it.

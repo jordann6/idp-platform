@@ -75,7 +75,7 @@
         },
         {
           "lastTransitionTime": "2024-01-01T00:00:00Z",
-          "message": "ECS is at steady state on task definition idp-team-demo-web-a:2",
+          "message": "ECS completed its deployment of task definition idp-team-demo-web-a:2",
           "reason": "Released",
           "status": "True",
           "type": "ReleaseReady"
@@ -165,6 +165,16 @@
           }
         ],
         "atProvider": {
+          "healthCheck": {
+            "enabled": true,
+            "healthyThreshold": 2,
+            "interval": 15,
+            "matcher": "200-399",
+            "path": "/",
+            "protocol": "HTTP",
+            "timeout": 5,
+            "unhealthyThreshold": 3
+          },
           "arn": "arn:aws:elasticloadbalancing:us-east-1:ACCOUNT_ID:targetgroup/idp-team-demo-web-a/0000000000000001"
         }
       }
@@ -315,6 +325,7 @@
           }
         ],
         "atProvider": {
+          "listenerArn": "arn:aws:elasticloadbalancing:us-east-1:ACCOUNT_ID:listener/app/idp-platform-us-east/0000000000000002/0000000000000003",
           "arn": "arn:aws:elasticloadbalancing:us-east-1:ACCOUNT_ID:listener-rule/app/idp-platform-us-east/0000000000000002/0000000000000003/0000000000000004"
         }
       }
@@ -480,5 +491,30 @@
         }
       }
     }
-  ]
+  ],
+  "awsState": {
+    "apiVersion": "apiextensions.crossplane.io/v1beta1",
+    "kind": "EnvironmentConfig",
+    "metadata": {
+      "name": "aws-release-state"
+    },
+    "data": {
+      "awsReleases": {
+        "observedAt": "2024-01-01T00:20:30Z",
+        "expiresAt": "__IN_4_MINUTES__",
+        "services": {
+          "idp-team-demo-web-a": {
+            "taskDefinition": "idp-team-demo-web-a:2",
+            "rolloutState": "COMPLETED",
+            "reason": "ECS deployment ecs-svc/<id> completed.",
+            "desired": 1,
+            "running": 1,
+            "pending": 0,
+            "failedTasks": 0,
+            "state": "ready"
+          }
+        }
+      }
+    }
+  }
 }
