@@ -300,7 +300,7 @@ Azure run, 2026-12-24. No managed resource was left, the server was gone from Az
 
 GCP run, 2026-12-24. No managed resource was left, and the Cloud SQL instance and secret were gone from Google 2m41s after the Database pull request merged.
 
-Open for all three clouds. The orphan check has not been run at zero for this session, because the three team repositories still have to be deleted by a person. B10 is complete only after that.
+All three clouds, 2026-12-24, PASS (ADR-0029). After the three team repositories were deleted and ecr-public-clean ran for each, the orphan check reported zero across GitHub, ECR Public and the catalog.
 
 ## Release 2 scenarios (below the cut line, ADR-0026)
 
