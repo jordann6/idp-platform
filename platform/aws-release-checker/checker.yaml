@@ -1,0 +1,154 @@
+# The AWS release readiness checker (ADR-0022, AWS amendment of 2026-12-24). One
+# replica, one list and one describe call to ECS every 15 seconds for up to ten
+# services, one object written.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: aws-release-checker
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: aws-release-checker
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: aws-release-checker
+rules:
+  # One named object. No create, so a missing object is a failed round.
+  - apiGroups: [apiextensions.crossplane.io]
+    resources: [environmentconfigs]
+    resourceNames: [aws-release-state]
+    verbs: [get, update]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: aws-release-checker
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: aws-release-checker
+subjects:
+  - kind: ServiceAccount
+    name: aws-release-checker
+    namespace: aws-release-checker
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: release-checker-traffic
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    # STS and ECS in the platform's region. A NetworkPolicy cannot name a host,
+    # so this is port 443 to anywhere. The instance metadata service answers on
+    # port 80, so it stays out of reach, as the hop limit of 1 also ensures.
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+      ports:
+        - protocol: TCP
+          port: 443
+    # The API server listens on the node, not in a pod, and the policy is
+    # checked after the service address becomes the node's private one.
+    - to:
+        - ipBlock:
+            cidr: 10.0.0.0/8
+        - ipBlock:
+            cidr: 172.16.0.0/12
+        - ipBlock:
+            cidr: 192.168.0.0/16
+      ports:
+        - protocol: TCP
+          port: 6443
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: aws-release-checker
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: aws-release-checker
+  template:
+    metadata:
+      labels:
+        app: aws-release-checker
+    spec:
+      serviceAccountName: aws-release-checker
+      terminationGracePeriodSeconds: 5
+      automountServiceAccountToken: true
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: checker
+          # python 3.13-alpine from the Docker official mirror on ECR Public.
+          image: public.ecr.aws/docker/library/python:3.13-alpine@sha256:2dafa4c95926379dcc636436837cce19e084c7c42cf65f141e011529febca06e
+          command: [python, -B, /app/checker.py]
+          envFrom:
+            # The role ARN, from the Terraform output.
+            - configMapRef:
+                name: aws-release-checker-ids
+          env:
+            - name: AWS_WEB_IDENTITY_TOKEN_FILE
+              value: /var/run/secrets/idp-platform/aws/token
+            - name: AWS_REGION
+              value: us-east-1
+            # The shared cluster from bootstrap/aws/ingress.
+            - name: ECS_CLUSTER
+              value: idp-platform-us-east
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              memory: 64Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: script
+              mountPath: /app
+              readOnly: true
+            - name: aws-web-identity
+              mountPath: /var/run/secrets/idp-platform/aws
+              readOnly: true
+      volumes:
+        - name: script
+          configMap:
+            name: checker-script
+        - name: aws-web-identity
+          projected:
+            sources:
+              - serviceAccountToken:
+                  audience: sts.amazonaws.com
+                  expirationSeconds: 3600
+                  path: token

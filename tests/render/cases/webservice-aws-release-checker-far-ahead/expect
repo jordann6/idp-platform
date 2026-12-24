@@ -1,0 +1,5 @@
+# The answer expires later than the checker ever writes, so a clock was set back.
+xr ready False
+xr condition ReleaseReady Unknown ReadinessUnknown
+xr message ReleaseReady the last reading is too old
+field service spec.managementPolicies absent

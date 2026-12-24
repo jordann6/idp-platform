@@ -1,0 +1,5 @@
+# No checker is installed, or it has never written.
+xr ready False
+xr condition ReleaseReady Unknown ReadinessUnknown
+xr message ReleaseReady the checker has not reported
+field service spec.managementPolicies absent

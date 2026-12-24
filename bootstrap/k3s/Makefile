@@ -272,11 +272,35 @@ aws-verify-delete:
 	$(KCTL) delete -f ../../crossplane/providers/aws/mrap-verify.yaml --ignore-not-found
 	$(KCTL) delete -f ../../crossplane/providers/aws/verify.yaml --ignore-not-found
 
+# Tries of 5 seconds each for the release checker's first reading.
+AWS_READING_TRIES ?= 36
+
 # ADR-0022: the ingress ARNs and the cache registry embed the account ID, so
 # they reach the Composition through a bootstrap-only EnvironmentConfig
 # generated from bootstrap/aws/ingress outputs, never through git or Argo.
 aws-ingress:
 	@pub=$$(terraform -chdir=$(INGRESS_TF) output -raw public_listener_arn) && int=$$(terraform -chdir=$(INGRESS_TF) output -raw internal_listener_arn) && role=$$(terraform -chdir=$(INGRESS_TF) output -raw execution_role_arn) && reg=$$(terraform -chdir=$(INGRESS_TF) output -raw ecr_cache_registry) && sg=$$(terraform -chdir=$(INGRESS_TF) output -raw tasks_security_group_id) && test -n "$$pub" && test -n "$$role" && test -n "$$reg" && test -n "$$sg" && sed -e "s|__PUBLIC_LISTENER_ARN__|$$pub|" -e "s|__INTERNAL_LISTENER_ARN__|$$int|" -e "s|__EXECUTION_ROLE_ARN__|$$role|" -e "s|__ECR_CACHE_REGISTRY__|$$reg|" -e "s|__TASKS_SECURITY_GROUP_ID__|$$sg|" ../../crossplane/providers/aws/platform-aws-ingress.yaml | $(KCTL) apply -f -
+	@# The readiness checker. Its state object is created once and never applied
+	@# over, because the checker owns the data.
+	@role=$$(terraform -chdir=$(AUTH_TF) output -raw release_checker_role_arn) && test -n "$$role" && \
+	$(KCTL) create namespace aws-release-checker --dry-run=client -o yaml | $(KCTL) apply -f - && \
+	$(KCTL) -n aws-release-checker create configmap aws-release-checker-ids --from-literal=AWS_ROLE_ARN=$$role --dry-run=client -o yaml | $(KCTL) apply -f -
+	$(KCTL) get environmentconfig aws-release-state >/dev/null 2>&1 || $(KCTL) create -f ../../platform/aws-release-checker/state.yaml
+	$(KCTL) apply -k ../../platform/aws-release-checker
+	@# Restarted every time, because the pod reads its role only at start. Then
+	@# wait for a result written after the restart. An unchanged one is written
+	@# again within 75 seconds.
+	$(KCTL) -n aws-release-checker rollout restart deployment/aws-release-checker
+	$(KCTL) -n aws-release-checker rollout status deployment/aws-release-checker --timeout=180s
+	@seen() { $(KCTL) get environmentconfig aws-release-state -o jsonpath='{.data.awsReleases.observedAt}'; }; \
+	before=$$(seen) || exit 1; i=0; \
+	while [ $$i -lt $(AWS_READING_TRIES) ]; do \
+		now=$$(seen) || now=; \
+		if [ -n "$$now" ] && [ "$$now" != "$$before" ]; then echo "release checker: fresh reading at $$now"; exit 0; fi; \
+		i=$$((i + 1)); sleep 5; \
+	done; \
+	echo "release checker: no fresh reading, so every AWS release reads Unknown. A new role can take a minute to apply; run make aws-ingress again."; \
+	$(KCTL) -n aws-release-checker logs deployment/aws-release-checker --tail=5; exit 1
 
 # The pull-through cache creates repositories under ecr-public/ on first pull,
 # outside Terraform. Run before destroying bootstrap/aws/ingress so no image
@@ -284,6 +308,8 @@ aws-ingress:
 aws-ingress-clean:
 	@for r in $$(aws ecr describe-repositories --region us-east-1 --query "repositories[?starts_with(repositoryName, 'ecr-public/')].repositoryName" --output text); do echo "deleting $$r"; aws ecr delete-repository --region us-east-1 --repository-name $$r --force --query 'repository.repositoryName' --output text || exit 1; done
 	-$(KCTL) delete environmentconfig platform-aws-ingress --ignore-not-found
+	-$(KCTL) delete -k ../../platform/aws-release-checker --ignore-not-found
+	-$(KCTL) delete environmentconfig aws-release-state --ignore-not-found
 
 # ADR-0017: re-adopt an RDS instance after a control plane rebuild. The new MR
 # cannot create (DBInstanceAlreadyExists), so look up the AWS-assigned

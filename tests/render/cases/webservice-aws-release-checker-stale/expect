@@ -1,0 +1,5 @@
+# The checker stopped. Its last answer was ready.
+xr ready False
+xr condition ReleaseReady Unknown ReadinessUnknown
+xr message ReleaseReady the last reading is too old
+field service spec.managementPolicies absent

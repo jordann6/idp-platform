@@ -1,0 +1,5 @@
+# The checker reads the cluster and does not find this service.
+xr ready False
+xr condition ReleaseReady Unknown ReadinessUnknown
+xr message ReleaseReady the checker does not list this service
+field service spec.managementPolicies absent

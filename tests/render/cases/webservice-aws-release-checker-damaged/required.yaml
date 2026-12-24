@@ -1,0 +1,9 @@
+# A damaged result.
+apiVersion: apiextensions.crossplane.io/v1beta1
+kind: EnvironmentConfig
+metadata:
+  name: aws-release-state
+data:
+  awsReleases:
+    expiresAt: "__IN_4_MINUTES__"
+    services: ready

@@ -1,0 +1,19 @@
+# What the release readiness checker wrote (platform/aws-release-checker).
+apiVersion: apiextensions.crossplane.io/v1beta1
+kind: EnvironmentConfig
+metadata:
+  name: aws-release-state
+data:
+  awsReleases:
+    observedAt: "2024-01-01T00:20:30Z"
+    expiresAt: "__IN_4_MINUTES__"
+    services:
+      idp-team-demo-web-a:
+        taskDefinition: idp-team-demo-web-a:2
+        rolloutState: COMPLETED
+        reason: "ECS deployment ecs-svc/<id> completed."
+        desired: 1
+        running: 1
+        pending: 0
+        failedTasks: 0
+        state: ready

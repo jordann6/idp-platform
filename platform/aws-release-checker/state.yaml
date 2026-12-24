@@ -1,0 +1,9 @@
+# Created empty once by make aws-ingress and then written only by the checker.
+# Crossplane can already read EnvironmentConfigs, so no new grant is needed on
+# that side. It holds service names, task definition names, rollout states,
+# task counts and times, and no ARN or account ID.
+apiVersion: apiextensions.crossplane.io/v1beta1
+kind: EnvironmentConfig
+metadata:
+  name: aws-release-state
+data: {}

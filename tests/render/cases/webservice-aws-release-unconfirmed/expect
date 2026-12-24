@@ -1,0 +1,5 @@
+# Seen live on 2026-12-23 at 22:22:21Z: the provider's wait had ended and ECS
+# still had the deployment in progress for half a minute.
+xr ready False
+xr condition ReleaseReady False RollingOut
+field service spec.managementPolicies absent

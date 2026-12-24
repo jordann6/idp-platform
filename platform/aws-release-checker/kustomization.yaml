@@ -1,0 +1,12 @@
+# Applied by make aws-ingress, not by Argo CD: it has something to read only
+# while the per-session ECS cluster exists, and it needs a role ARN that stays
+# out of git.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: aws-release-checker
+resources:
+  - checker.yaml
+configMapGenerator:
+  - name: checker-script
+    files:
+      - checker.py

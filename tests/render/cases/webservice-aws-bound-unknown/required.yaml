@@ -1,0 +1,43 @@
+# The Database the WebService binds to, as the cluster would return it.
+apiVersion: platform.jordandesigns.io/v1alpha1
+kind: Database
+metadata:
+  name: orders
+  namespace: team-demo
+spec:
+  crossplane:
+    compositionSelector:
+      matchLabels:
+        platform.jordandesigns.io/cloud: aws
+  size: small
+  region: us-east
+  owner: jordann6
+  costCenter: cc-1001
+  environment: dev
+  deletionPolicy: Delete
+  credentialGeneration: 1
+status:
+  endpoint: idp-team-demo-orders.abcdefghijkl.us-east-1.rds.amazonaws.com
+  port: 5432
+  secretReference: arn:aws:secretsmanager:us-east-1:ACCOUNT_ID:secret:idp/team-demo/orders-AbCdEf
+  credentialGeneration: 1
+---
+# What the release readiness checker wrote (platform/aws-release-checker).
+apiVersion: apiextensions.crossplane.io/v1beta1
+kind: EnvironmentConfig
+metadata:
+  name: aws-release-state
+data:
+  awsReleases:
+    observedAt: "2024-01-01T00:20:30Z"
+    expiresAt: "2024-01-02T00:00:00Z"
+    services:
+      idp-team-demo-web-a:
+        taskDefinition: idp-team-demo-web-a:2
+        rolloutState: COMPLETED
+        reason: "ECS deployment ecs-svc/<id> completed."
+        desired: 1
+        running: 1
+        pending: 0
+        failedTasks: 0
+        state: ready

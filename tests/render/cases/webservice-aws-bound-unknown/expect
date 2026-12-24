@@ -1,0 +1,5 @@
+# ECS took the credential generation, and nothing says whether it completed.
+xr ready False
+xr condition ReleaseReady Unknown ReadinessUnknown
+xr field status.binding.state Pending
+xr field status.binding.reason ECS took credential generation 1, but whether its deployment completed is unknown.
