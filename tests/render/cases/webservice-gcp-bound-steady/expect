@@ -10,3 +10,4 @@ field usage-secret-reader spec.by.kind V2Service
 # The desired template is the ready revision, so the release is done.
 xr condition ReleaseReady True Released
 xr ready True
+xr message ReleaseReady Cloud Run serves revision idp-team-data-web-a-00002-abc

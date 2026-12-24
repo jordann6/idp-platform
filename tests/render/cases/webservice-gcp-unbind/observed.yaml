@@ -35,8 +35,8 @@ spec:
 status:
   atProvider:
     uri: https://idp-team-data-web-a-abcdefghij-ue.a.run.app
-    latestCreatedRevision: idp-team-data-web-a-00002-abc
-    latestReadyRevision: idp-team-data-web-a-00002-abc
+    latestCreatedRevision: projects/idp-platform-test/locations/us-east1/services/idp-team-data-web-a/revisions/idp-team-data-web-a-00002-abc
+    latestReadyRevision: projects/idp-platform-test/locations/us-east1/services/idp-team-data-web-a/revisions/idp-team-data-web-a-00002-abc
     template:
       containers:
       - name: app

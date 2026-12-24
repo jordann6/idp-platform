@@ -383,7 +383,7 @@ spec:
               - type: ReleaseReady
                 status: "True"
                 reason: Released
-                message: {{ printf "Cloud Run serves revision %s" $readyRev | quote }}
+                message: {{ printf "Cloud Run serves revision %s" (base $readyRev) | quote }}
                 target: CompositeAndClaim
               {{- else if $failed }}
               {{- $why := regexReplaceAll "(?s)\\s*Logs URL.*$" (dig "message" "" $terminal) "" }}
@@ -394,7 +394,7 @@ spec:
               - type: ReleaseReady
                 status: "False"
                 reason: RolloutFailed
-                message: {{ printf "the release of revision %s failed and is not retried; Cloud Run serves %s. Deploy another digest to recover. Cloud Run: %s" $createdRev (default "no revision" $readyRev) $why | quote }}
+                message: {{ printf "the release of revision %s failed and is not retried; Cloud Run serves %s. Deploy another digest to recover. Cloud Run: %s" (base $createdRev) (base (default "no revision" $readyRev)) $why | quote }}
                 target: CompositeAndClaim
               {{- else }}
               - type: ReleaseReady
