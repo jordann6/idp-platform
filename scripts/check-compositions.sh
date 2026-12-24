@@ -59,6 +59,26 @@ fi
 awk 'BEGIN { RS = "\n---\n" } /\nkind: Function\n/ { printf "---\n%s\n", $0 }' \
   crossplane/functions/functions.yaml > "$work/functions.yaml"
 
+# crossplane render pulls a missing image inside the first case's own time
+# limit, so a slow registry reads as a failed case. Pull them first, with
+# retries, and name the image when it cannot be had. Images already present
+# are not pulled again.
+pull() {
+  local image=$1 attempt
+  docker image inspect "$image" > /dev/null 2>&1 && return
+  for attempt in 1 2 3; do
+    docker pull --quiet "$image" > /dev/null && return
+    echo "pull $attempt of 3 failed: $image"
+    [ "$attempt" -eq 3 ] || sleep "${RETRY_SECONDS:-10}"
+  done
+  return 1
+}
+images=$(sed -n 's/^  package: *//p' "$work/functions.yaml")
+[ -n "$images" ] || { echo "no function images in crossplane/functions/functions.yaml"; exit 1; }
+for image in $images "xpkg.crossplane.io/crossplane/crossplane:$crossplane_version"; do
+  pull "$image" || { echo "FAIL could not pull $image, no case was run"; exit 1; }
+done
+
 # Schemas come from the Provider objects make installs, so validation sees
 # exactly the provider versions a session would run, and a composed kind whose
 # provider is in no manifest fails as a missing schema.
