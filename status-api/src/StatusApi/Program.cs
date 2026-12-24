@@ -10,7 +10,15 @@ try
 {
     var builder = WebApplication.CreateSlimBuilder(args);
     builder.WebHost.UseUrls($"http://0.0.0.0:{port}");
-    builder.WebHost.ConfigureKestrel(k => k.AddServerHeader = false);
+    builder.WebHost.ConfigureKestrel(k =>
+    {
+        k.AddServerHeader = false;
+        k.Limits.MaxConcurrentConnections = 256;
+        k.Limits.MaxRequestBodySize = 0;
+        k.Limits.MaxRequestHeadersTotalSize = 16 * 1024;
+        k.Limits.RequestHeadersTimeout = TimeSpan.FromSeconds(5);
+        k.Limits.KeepAliveTimeout = TimeSpan.FromSeconds(30);
+    });
     builder.Logging.AddSimpleConsole(o => o.SingleLine = true);
     // No request lines in the log, because a caller can put a token in a query.
     builder.Logging.AddFilter("Microsoft.AspNetCore", LogLevel.Warning);
@@ -18,6 +26,7 @@ try
     builder.Services.ConfigureHttpJsonOptions(o => Json.Configure(o.SerializerOptions));
     builder.Services.AddSingleton(TimeProvider.System);
     builder.Services.AddSingleton(sp => new Cluster(Cluster.CreateClient(), Cluster.ReadOwnToken, sp.GetRequiredService<ILogger<Cluster>>()));
+    builder.Services.AddSingleton<Limits>();
     builder.Services.AddSingleton<Services>();
 
     var app = builder.Build();

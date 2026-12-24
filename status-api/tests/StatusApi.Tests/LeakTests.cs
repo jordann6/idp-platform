@@ -42,10 +42,33 @@ public sealed class LeakTests
             state["apps"]!["idp-team-data-other"] = new JsonObject { ["release"] = Canary, ["readyRevision"] = Canary };
         }
 
+        // Every free text a controller writes, with the kinds of secret one can
+        // hold, on conditions that are True and then on ones that are False.
         cluster.Service["metadata"]!["annotations"] = new JsonObject { ["note"] = Canary };
         cluster.Service["status"]!["extra"] = Canary;
+        cluster.Service["status"]!["binding"] = new JsonObject { ["state"] = "Pending", ["reason"] = Canary };
         cluster.Application["status"]!["summary"] = Canary;
+        foreach (var failing in new[] { false, true })
+        {
+            foreach (var c in cluster.Service["status"]!["conditions"]!.AsArray().Concat(runtime["status"]!["conditions"]!.AsArray()))
+            {
+                c!["message"] = $"Invalid value: \"{Canary}\" password={Canary}";
+                if (failing)
+                {
+                    c["status"] = "False";
+                    c["reason"] = Canary;
+                }
+            }
 
+            cluster.Application["status"]!["operationState"] = new JsonObject { ["phase"] = failing ? "Failed" : "Succeeded", ["message"] = Canary };
+            await AssertCleanAsync(cluster);
+        }
+
+        Assert.DoesNotContain(cluster.Calls, c => c.Path.Contains("secrets", StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static async Task AssertCleanAsync(FakeCluster cluster)
+    {
         var one = (await cluster.StatusAsync()).ToJsonString();
         var (_, list) = await cluster.GetAsync($"/v1/teams/{cluster.Team}/services", Ask.Token(cluster.Team));
         foreach (var body in new[] { one, list })
@@ -57,45 +80,41 @@ public sealed class LeakTests
                 Assert.DoesNotContain(value, body, StringComparison.OrdinalIgnoreCase);
             }
         }
-
-        Assert.DoesNotContain(cluster.Calls, c => c.Path.Contains("secrets", StringComparison.OrdinalIgnoreCase));
     }
-
-    [Theory]
-    [InlineData("account 123456789012 refused", "account <id> refused")]
-    [InlineData("role arn:aws:iam::ACCOUNT_ID:role/x failed", "role <arn> failed")]
-    [InlineData("GET https://management.azure.com/subscriptions/00000000-0000-0000-0000-000000000000?x=1: 403", "GET <url> 403")]
-    [InlineData("scope /subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg", "scope <id>")]
-    [InlineData("tenant 00000000-0000-0000-0000-000000000000", "tenant <id>")]
-    [InlineData("projects/my-proj-1/locations/us-east1", "projects/<project>/locations/us-east1")]
-    [InlineData("denied on my-project-77", "denied on <project>")]
-    [InlineData("sa x@my-project-77.iam.gserviceaccount.com", "sa <account>")]
-    [InlineData("dial tcp 10.0.3.7:5432: refused", "dial tcp <address>:5432: refused")]
-    [InlineData("dial tcp [fd00:ec2::254]:80", "dial tcp [<address>]:80")]
-    [InlineData("at 12:30:45 revision web-a-00003-def digest 1.36.4", "at 12:30:45 revision web-a-00003-def digest 1.36.4")]
-    public void Messages_are_masked(string message, string expected) =>
-        Assert.Equal(expected, new Mask(["my-project-77"]).Text(message));
-
-    [Fact]
-    public void A_message_is_never_longer_than_the_contract_allows() =>
-        Assert.Equal(512, new Mask([]).Text(new string('x', 5000)).Length);
 
     [Theory]
     [InlineData("https://web-a.team-demo.apps.jordandesigns.io", true)]
+    [InlineData("https://idp-team-data-web-a-abcdefghij-ue.a.run.app", true)]
     [InlineData("https://web-a-123456789012.us-east1.run.app", false)]
+    [InlineData("https://acct123456789012x.example.com", false)]
+    [InlineData("https://my-project-77.example.com", false)]
+    [InlineData("https://00000000-0000-0000-0000-000000000000.example.com", false)]
     [InlineData("http://web-a.example.com", false)]
     [InlineData("https://10.0.0.1/", false)]
+    [InlineData("https://[fd00:ec2::254]/", false)]
     [InlineData("https://user:pass@example.com/", false)]
+    [InlineData("https://example.com/?key=x", false)]
     public void A_url_is_whole_or_absent(string url, bool answered) =>
-        Assert.Equal(answered ? url : null, new Mask([]).Link(url));
+        Assert.Equal(answered ? url : null, new Safe(["my-project-77"]).Link(url));
+
+    [Theory]
+    [InlineData("idp-team-demo-web-a:2", true)]
+    [InlineData("idp-team-ops-web-a--0000002", true)]
+    [InlineData("arn:aws:ecs:us-east-1:ACCOUNT_ID:task-definition/x:2", false)]
+    [InlineData("x123456789012", false)]
+    [InlineData("AKIAIOSFODNN7EXAMPLE", false)]
+    [InlineData("a b", false)]
+    public void A_revision_is_a_plain_name_or_absent(string value, bool answered) =>
+        Assert.Equal(answered ? value : null, new Safe([]).Revision(value));
 
     [Fact]
-    public async Task A_provider_error_is_masked_end_to_end()
+    public void An_owner_outside_the_claims_own_pattern_is_not_answered()
     {
-        using var cluster = new FakeCluster("gcp-failed");
-        cluster.Condition("ReleaseReady")["message"] =
-            "Cloud Run: project idp-platform-test, number 123456789012, https://console.cloud.google.com/logs?project=idp-platform-test from 203.0.113.9";
-        var message = (await cluster.StatusAsync())["release"]!["message"]!.GetValue<string>();
-        Assert.Equal("Cloud Run: project <project>, number <id>, <url> from <address>", message);
+        Assert.Equal("jordann6", new Safe([]).Owner("jordann6"));
+        Assert.Equal("unknown", new Safe([]).Owner("password=x"));
     }
+
+    [Fact]
+    public void Every_message_fits_the_contract() =>
+        Assert.All(Texts.Reasons, r => Assert.True(Texts.Of(r).Length <= 512));
 }

@@ -16,7 +16,7 @@ WORKDIR /app
 COPY --from=build /out .
 USER $APP_UID
 # Tuned for the shared t4g.large control plane (ADR-0027), workstation GC and
-# a hard heap cap, so the 128 MiB container limit is never the first signal.
+# a hard heap cap, so the 160 MiB container limit is never the first signal.
 ENV PORT=8080 DOTNET_gcServer=0 DOTNET_GCHeapHardLimit=0x3000000 DOTNET_TieredPGO=0
 EXPOSE 8080
 ENTRYPOINT ["dotnet", "StatusApi.dll"]

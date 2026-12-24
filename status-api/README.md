@@ -7,7 +7,7 @@ Nothing deploys this yet, and the image in manifests/status-api.yaml is a placeh
 ```
 npm ci --prefix tests
 status-api/scripts/check.sh           # unit tests, contract schema, admission policy
-status-api/scripts/check-cluster.sh   # RBAC, routes and memory on a throwaway kind cluster
+status-api/scripts/check-cluster.sh   # RBAC, routes, network, floods and memory on a throwaway kind cluster
 ```
 
 To ask it by hand on a cluster that runs it:

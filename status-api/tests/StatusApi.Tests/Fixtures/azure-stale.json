@@ -4,7 +4,8 @@
     "kind": "WebService",
     "metadata": {
       "name": "web-a",
-      "namespace": "team-ops"
+      "namespace": "team-ops",
+      "generation": 3
     },
     "spec": {
       "costCenter": "cc-1001",
@@ -51,14 +52,16 @@
           "lastTransitionTime": "2024-01-01T00:00:00Z",
           "reason": "ReconcileSuccess",
           "status": "True",
-          "type": "Synced"
+          "type": "Synced",
+          "observedGeneration": 3
         },
         {
           "lastTransitionTime": "2024-01-01T00:00:00Z",
           "message": "Unready resources: app",
           "reason": "Creating",
           "status": "False",
-          "type": "Ready"
+          "type": "Ready",
+          "observedGeneration": 3
         }
       ],
       "url": "https://idp-team-ops-web-a.example.eastus2.azurecontainerapps.io"
@@ -150,6 +153,7 @@
           "tags": {
             "Release": "ea815373f321"
           },
+          "latestRevisionName": "idp-team-ops-web-a--0000002",
           "ingress": {
             "fqdn": "idp-team-ops-web-a.example.eastus2.azurecontainerapps.io"
           }
@@ -186,6 +190,7 @@
             "release": "ea815373f321",
             "latestRevision": "idp-team-ops-web-a--0000002",
             "readyRevision": "idp-team-ops-web-a--0000002",
+            "provisioningState": "Succeeded",
             "state": "ready"
           }
         }

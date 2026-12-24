@@ -5,18 +5,19 @@ namespace StatusApi;
 
 // The two contract routes. Reads for the claim, the runtime and the Argo
 // Application go out as the team. Only the controllers' Deployments and the
-// Azure checker's reading are read as this service, because they belong to the
-// platform. The reading covers every team, so only the own app's entry is used.
+// readiness checkers' results are read as this service, because they belong to
+// the platform. A result covers every team, so only the own app's entry is used.
 internal sealed partial class Services(Cluster cluster, IConfiguration config, TimeProvider clock)
 {
-    private readonly string[] _maskLiterals =
-        (config["MASK_LITERALS"] ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+    private readonly Safe _safe = new((config["MASK_LITERALS"] ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
 
+    // The token comes from the context and not as an argument, because an
+    // argument is bound before the filter sets the deadline.
     public static void Map(WebApplication app)
     {
         var team = app.MapGroup("/v1/teams/{team}/services").AddEndpointFilter(Caller.RequireTeamAsync);
-        team.MapGet("", (string team, Services s, CancellationToken ct) => s.ListAsync(team, ct));
-        team.MapGet("/{name}", (string team, string name, Services s, CancellationToken ct) => s.GetAsync(team, name, ct));
+        team.MapGet("", (string team, Services s, HttpContext http) => s.ListAsync(team, http.RequestAborted));
+        team.MapGet("/{name}", (string team, string name, Services s, HttpContext http) => s.GetAsync(team, name, http.RequestAborted));
     }
 
     private static string Claims(string team) => $"/apis/platform.jordandesigns.io/v1alpha1/namespaces/{team}/webservices";
@@ -29,41 +30,46 @@ internal sealed partial class Services(Cluster cluster, IConfiguration config, T
         }
 
         var claim = await cluster.AsTeamAsync(team, $"{Claims(team)}/{name}", ct);
-        if (claim.Result == ReadResult.Missing)
-        {
-            return NotFound();
-        }
-
-        if (claim.Body is null)
-        {
-            return Unavailable();
-        }
-
-        var shared = await SharedAsync(team, ct);
-        return Results.Json(await StatusAsync(team, claim.Body, shared, ct));
+        return claim.Result == ReadResult.Missing ? NotFound()
+            : claim.Body is null ? Unavailable()
+            : Results.Json(await StatusAsync(team, claim.Body, await SharedAsync(team, ct), ct));
     }
 
+    // Page by page and one service at a time, so memory does not grow with
+    // the number of services, and the API server is not asked for everything
+    // at once.
     private async Task<IResult> ListAsync(string team, CancellationToken ct)
     {
-        var claims = await cluster.AsTeamAsync(team, Claims(team), ct);
-        if (claims.Body is null)
-        {
-            return Unavailable();
-        }
-
-        var shared = await SharedAsync(team, ct);
+        Shared? shared = null;
         var items = new List<ServiceStatus>();
-        // One at a time. Teams have a handful of services, and the API server
-        // shares two CPUs with everything else.
-        foreach (var claim in claims.Body.At("items").Items())
+        string? next = null;
+        do
         {
-            items.Add(await StatusAsync(team, claim, shared, ct));
-        }
+            var limit = Math.Min(Limits.PageSize, Limits.MaxServices - items.Count);
+            var page = await cluster.AsTeamAsync(team,
+                $"{Claims(team)}?limit={limit}{(next is null ? "" : "&continue=" + Uri.EscapeDataString(next))}", ct);
+            if (page.Body is null)
+            {
+                return Unavailable();
+            }
 
-        return Results.Json(new ServiceList(items));
+            shared ??= await SharedAsync(team, ct);
+            foreach (var claim in page.Body.At("items").Items())
+            {
+                items.Add(await StatusAsync(team, claim, shared, ct));
+            }
+
+            next = page.Body.At("metadata", "continue").Text();
+        }
+        while (next is not null && items.Count < Limits.MaxServices);
+
+        return Results.Json(new ServiceList(items, next is not null));
     }
 
-    private sealed record Shared(Read Application, Read Controllers);
+    private sealed record Shared(Read Application, Read Controllers)
+    {
+        public Dictionary<string, Read> Checkers { get; } = [];
+    }
 
     private async Task<Shared> SharedAsync(string team, CancellationToken ct)
     {
@@ -75,42 +81,37 @@ internal sealed partial class Services(Cluster cluster, IConfiguration config, T
 
     private async Task<ServiceStatus> StatusAsync(string team, JsonNode claim, Shared shared, CancellationToken ct)
     {
+        var missing = new Read(ReadResult.Missing);
+        var (runtime, taskDefinitions, checker) = (missing, missing, missing);
+        var claimName = claim.At("metadata", "name").Text() ?? "";
         var kind = CloudKind.For(Status.CloudOf(claim) ?? "");
-        var runtime = new Read(ReadResult.Missing);
-        var taskDefinitions = new List<JsonNode>();
-        if (kind is not null)
+        if (kind is not null && RuntimeName(claim, kind) is { } name)
         {
-            foreach (var name in Refs(claim, kind))
+            runtime = await cluster.AsTeamAsync(team, kind.Path(team, name), ct);
+            if (kind.Kind == "Service")
             {
-                runtime = await cluster.AsTeamAsync(team, kind.Path(team, name), ct);
+                taskDefinitions = await cluster.AsTeamAsync(team, CloudKind.TaskDefinitions(team, claimName), ct);
             }
 
-            if (kind.Provider == CloudKind.TaskDefinition.Provider)
+            if (kind.Checker is not null && !shared.Checkers.TryGetValue(kind.Checker, out checker!))
             {
-                // Listed by claim, because the claim names only the newest one
-                // and ECS still runs the previous one mid-release.
-                var name = Uri.EscapeDataString(claim.At("metadata", "name").Text() ?? "");
-                var read = await cluster.AsTeamAsync(team, $"{CloudKind.TaskDefinition.Path(team, "")[..^1]}?labelSelector=crossplane.io%2Fcomposite%3D{name}", ct);
-                taskDefinitions.AddRange(read.Body.At("items").Items());
+                checker = shared.Checkers[kind.Checker] = await cluster.AsSelfAsync(Reading.Path(kind.Checker), ct);
             }
         }
 
-        var azureState = kind?.Kind == "ContainerApp"
-            ? await cluster.AsSelfAsync(AzureReadiness.StatePath, ct)
-            : new Read(ReadResult.Missing);
-        var seen = new Observed(claim, shared.Application, runtime, taskDefinitions,
-            Controller(shared.Controllers, "crossplane"), Controller(shared.Controllers, kind?.Provider ?? ""), azureState, clock.GetUtcNow());
-        return Status.Build(team, claim.At("metadata", "name").Text() ?? "", seen, _maskLiterals);
+        var seen = new Observed(claim, shared.Application, runtime, taskDefinitions, checker,
+            Controller(shared.Controllers, "crossplane"), Controller(shared.Controllers, kind?.Provider ?? ""), clock.GetUtcNow());
+        return Status.Build(team, claimName, seen, _safe);
     }
 
-    private static IEnumerable<string> Refs(JsonNode claim, CloudKind kind) =>
+    private static string? RuntimeName(JsonNode claim, CloudKind kind) =>
         claim.At("spec", "crossplane", "resourceRefs").Items()
             .Where(r => r["kind"].Text() == kind.Kind && (r["apiVersion"].Text() ?? "").StartsWith(kind.Group + "/", StringComparison.Ordinal))
-            .Select(r => r["name"].Text()).OfType<string>();
+            .Select(r => r["name"].Text()).FirstOrDefault();
 
     // A provider's Deployment is named after its package revision, for example
     // provider-aws-ecs-1a2b3c4d5e6f. Crossplane's own is just crossplane.
-    internal static ControllerState Controller(Read deployments, string name)
+    private static ControllerState Controller(Read deployments, string name)
     {
         if (deployments.Body is null)
         {

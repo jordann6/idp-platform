@@ -3,7 +3,7 @@ using System.Text.Json.Serialization;
 
 namespace StatusApi;
 
-// contracts/status-service.schema.json. Responses are built only from these
+// contracts/status-service.schema.json, status-list and status-error. Responses are built only from these
 // types, so a field that is not named here cannot leave the process.
 internal sealed record ServiceStatus(
     string Team, string Name, string Cloud, string Environment, string Owner,
@@ -28,7 +28,7 @@ internal sealed record Signals(
 
 internal sealed record Signal(SignalState State, string Reason, string Message, string Source, DateTimeOffset? ObservedAt);
 
-internal sealed record ServiceList(IReadOnlyList<ServiceStatus> Items);
+internal sealed record ServiceList(IReadOnlyList<ServiceStatus> Items, bool Truncated);
 
 internal sealed record Problem(string Error);
 

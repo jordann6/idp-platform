@@ -28,6 +28,13 @@ internal sealed class FakeCluster : HttpMessageHandler
     private readonly Dictionary<string, JsonNode> _objects = [];
     private readonly HashSet<string> _refused = [];
 
+    private List<JsonNode> _claims;
+
+    // Holds every read until it is released, to fill the gates.
+    public TaskCompletionSource? Hold { get; set; }
+
+    public Limits Limits { get; set; } = new();
+
     public ConcurrentQueue<Call> Calls { get; } = [];
 
     public IEnumerable<Call> Reads => Calls.Where(c => c.Method == "GET");
@@ -49,7 +56,7 @@ internal sealed class FakeCluster : HttpMessageHandler
         var doc = JsonNode.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", recording + ".json")))!;
         Service = doc["service"]!;
         Team = Service["metadata"]!["namespace"]!.GetValue<string>();
-        _objects[Claims] = new JsonObject { ["items"] = new JsonArray(Service.DeepClone()) };
+        _claims = [Service];
         _objects[$"{Claims}/{Name}"] = Service;
         foreach (var m in doc["managed"]!.AsArray().OfType<JsonNode>())
         {
@@ -63,14 +70,15 @@ internal sealed class FakeCluster : HttpMessageHandler
         if (doc["azureState"] is { } state)
         {
             AzureState = state["data"]!["azureReleases"]!;
-            // The render cases use times of 2024 and 2099. An expired reading
-            // stays expired, and a current one is made a minute old.
-            if (!AzureState["expiresAt"]!.GetValue<string>().StartsWith("2024", StringComparison.Ordinal))
+            // The render cases name times relative to the run. An expired
+            // reading keeps its own.
+            var until = AzureState["expiresAt"]!.GetValue<string>();
+            if (until.StartsWith("__IN_", StringComparison.Ordinal))
             {
-                ReadAzureAt(TimeSpan.FromMinutes(1));
+                ReadAt(AzureState, TimeSpan.FromMinutes(1), until == "__IN_1_HOUR__" ? TimeSpan.FromHours(1) : TimeSpan.FromMinutes(4));
             }
 
-            _objects[AzureReadiness.StatePath] = state;
+            _objects[Reading.Path(AzureReadiness.State)] = state;
         }
 
         Application = new JsonObject
@@ -121,13 +129,35 @@ internal sealed class FakeCluster : HttpMessageHandler
 
     public JsonNode? AzureState { get; }
 
-    public void ReadAzureAt(TimeSpan ago)
+    public static void ReadAt(JsonNode releases, TimeSpan ago, TimeSpan left)
     {
-        AzureState!["observedAt"] = (Now - ago).UtcDateTime.ToString("s") + "Z";
-        AzureState["expiresAt"] = (Now - ago).AddMinutes(5).UtcDateTime.ToString("s") + "Z";
+        releases["observedAt"] = Stamp(Now - ago);
+        releases["expiresAt"] = Stamp(Now + left);
     }
 
-    public void AddEmptyAzureState() => _objects[AzureReadiness.StatePath] = new JsonObject { ["data"] = new JsonObject() };
+    // The AWS checker's reading, in the shape AwsReadiness expects for now.
+    public JsonNode AddAwsState(string taskDefinition, string state = "ready")
+    {
+        var releases = new JsonObject
+        {
+            ["apps"] = new JsonObject { ["idp-team-demo-web-a"] = new JsonObject { ["taskDefinition"] = taskDefinition, ["state"] = state } },
+        };
+        ReadAt(releases, TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(4));
+        _objects[Reading.Path(AwsReadiness.State)] = new JsonObject { ["data"] = new JsonObject { ["awsReleases"] = releases } };
+        return releases;
+    }
+
+    public void AddEmptyState(string name) => _objects[Reading.Path(name)] = new JsonObject { ["data"] = new JsonObject() };
+
+    // Adds copies of the claim, so a list has this many services.
+    public void Grow(int services) => _claims = [.. Enumerable.Range(0, services).Select(i =>
+    {
+        var copy = Service.DeepClone();
+        copy["metadata"]!["name"] = $"svc-{i}";
+        return copy;
+    })];
+
+    private static string Stamp(DateTimeOffset at) => at.UtcDateTime.ToString("s") + "Z";
 
     public void Refuse(string pathPart) => _refused.Add(pathPart);
 
@@ -145,6 +175,7 @@ internal sealed class FakeCluster : HttpMessageHandler
     public WebApplicationFactory<Program> App() => new WebApplicationFactory<Program>().WithWebHostBuilder(b => b.ConfigureTestServices(s =>
     {
         s.AddSingleton<TimeProvider>(new FixedClock());
+        s.AddSingleton(Limits);
 #pragma warning disable CA2000 // the factory's container disposes nothing here, and the handler is this object
         s.AddSingleton(new Cluster(new HttpClient(this, false) { BaseAddress = new Uri("https://kubernetes.test") }, () => "own-token", NullLogger<Cluster>.Instance));
 #pragma warning restore CA2000
@@ -158,7 +189,7 @@ internal sealed class FakeCluster : HttpMessageHandler
         Assert.Equal("own-token", request.Headers.Authorization!.Parameter);
         if (path.EndsWith("/taskdefinitions", StringComparison.Ordinal))
         {
-            Assert.Equal($"?labelSelector=crossplane.io%2Fcomposite%3D{Name}", request.RequestUri.Query);
+            Assert.Contains("&labelSelector=crossplane.io%2Fcomposite%3D", request.RequestUri.Query, StringComparison.Ordinal);
         }
 
         if (path == "/apis/authentication.k8s.io/v1/tokenreviews")
@@ -169,27 +200,54 @@ internal sealed class FakeCluster : HttpMessageHandler
         }
 
         Assert.Equal(HttpMethod.Get, request.Method);
-        var allowed = path.Contains("/namespaces/crossplane-system/", StringComparison.Ordinal) || path == AzureReadiness.StatePath
+        var allowed = path.Contains("/namespaces/crossplane-system/", StringComparison.Ordinal) || path.Contains("/environmentconfigs/", StringComparison.Ordinal)
             ? impersonated is null
             : impersonated == $"system:serviceaccount:{Team}:status-reader";
+        if (Hold is not null)
+        {
+            await Hold.Task.WaitAsync(cancellationToken);
+        }
+
+        if (path == Claims && allowed && !_refused.Any(r => path.Contains(r, StringComparison.Ordinal)))
+        {
+            return Answer(Page(request.RequestUri.Query));
+        }
+
         return !allowed || _refused.Any(r => path.Contains(r, StringComparison.Ordinal))
             ? new(HttpStatusCode.Forbidden)
             : _objects.TryGetValue(path, out var o) ? Answer(o) : new(HttpStatusCode.NotFound);
     }
 
-    // A test token is the user name it stands for; "expired" is not valid.
+    // Pages the claims the way the API server does, with limit and continue.
+    private JsonObject Page(string query)
+    {
+        var q = System.Web.HttpUtility.ParseQueryString(query);
+        var limit = int.Parse(q["limit"]!, System.Globalization.CultureInfo.InvariantCulture);
+        Assert.InRange(limit, 1, Limits.PageSize);
+        var from = int.Parse(q["continue"] ?? "0", System.Globalization.CultureInfo.InvariantCulture);
+        var page = new JsonObject { ["items"] = new JsonArray([.. _claims.Skip(from).Take(limit).Select(c => c.DeepClone())]), ["metadata"] = new JsonObject() };
+        if (from + limit < _claims.Count)
+        {
+            page["metadata"]!["continue"] = (from + limit).ToString(System.Globalization.CultureInfo.InvariantCulture);
+        }
+
+        return page;
+    }
+
+    // Believes the subject of any test token whose signature says "good".
     private JsonObject Review(JsonNode review)
     {
         Assert.Equal(Caller.Audience, review["spec"]!["audiences"]![0]!.GetValue<string>());
-        var token = review["spec"]!["token"]!.GetValue<string>();
+        var parts = review["spec"]!["token"]!.GetValue<string>().Split('.');
+        var user = JsonNode.Parse(System.Buffers.Text.Base64Url.DecodeFromChars(parts[1]))!["sub"]!.GetValue<string>();
         return new JsonObject
         {
-            ["status"] = token == "expired"
-                ? new JsonObject { ["error"] = "token has expired" }
+            ["status"] = parts[2] != "good"
+                ? new JsonObject { ["error"] = "invalid signature" }
                 : new JsonObject
                 {
                     ["authenticated"] = true,
-                    ["user"] = new JsonObject { ["username"] = token },
+                    ["user"] = new JsonObject { ["username"] = user },
                     ["audiences"] = new JsonArray(ReviewedAudience),
                 },
         };
@@ -208,9 +266,17 @@ internal static class Ask
 {
     private static int _saved;
 
-    public static string Token(string team) => $"system:serviceaccount:{team}:status-caller";
+    public static string Token(string team) => TokenFor($"system:serviceaccount:{team}:status-caller");
 
-    // Every 200 is also written to STATUS_RESPONSES, where check-status-api.sh
+    public static string TokenFor(string user, string audience = Caller.Audience, int minutesLeft = 10, string signature = "good") =>
+        "e30." + System.Buffers.Text.Base64Url.EncodeToString(Encoding.UTF8.GetBytes(new JsonObject
+        {
+            ["sub"] = user,
+            ["aud"] = new JsonArray(audience),
+            ["exp"] = FakeCluster.Now.AddMinutes(minutesLeft).ToUnixTimeSeconds(),
+        }.ToJsonString())) + "." + signature;
+
+    // Every answer under /v1 is also written to STATUS_RESPONSES, where check-status-api.sh
     // validates it against the contract schema with the contract's validator.
     public static async Task<(HttpStatusCode Status, string Body)> GetAsync(
         this FakeCluster cluster, string path, string? token = null, Action<HttpRequestMessage>? change = null)
@@ -226,10 +292,10 @@ internal static class Ask
         change?.Invoke(request);
         using var response = await client.SendAsync(request, TestContext.Current.CancellationToken);
         var body = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
-        if (response.StatusCode == HttpStatusCode.OK && path.StartsWith("/v1/", StringComparison.Ordinal)
+        if (body.Length > 0 && path.StartsWith("/v1/", StringComparison.Ordinal)
             && Environment.GetEnvironmentVariable("STATUS_RESPONSES") is { Length: > 0 } dir)
         {
-            await File.WriteAllTextAsync(Path.Combine(dir, $"{Interlocked.Increment(ref _saved)}.json"), body, TestContext.Current.CancellationToken);
+            await File.WriteAllTextAsync(Path.Combine(dir, $"{Interlocked.Increment(ref _saved)}-{(int)response.StatusCode}.json"), body, TestContext.Current.CancellationToken);
         }
 
         return (response.StatusCode, body);

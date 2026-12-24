@@ -7,15 +7,32 @@ public sealed class AuthorizationTests
     private const string Own = "/v1/teams/team-demo/services";
 
     [Theory]
-    [InlineData(null)]
+    [InlineData("none")]
+    [InlineData("blank")]
+    [InlineData("not a token")]
+    [InlineData("bad signature")]
     [InlineData("expired")]
-    [InlineData("  ")]
-    public async Task No_valid_token_is_401_and_reads_nothing(string? token)
+    [InlineData("other audience")]
+    [InlineData("too long")]
+    public async Task No_valid_token_is_401_and_reads_nothing(string kind)
     {
+        var caller = "system:serviceaccount:team-demo:status-caller";
+        var token = kind switch
+        {
+            "none" => null,
+            "blank" => "  ",
+            "not a token" => "a.b!.c",
+            "bad signature" => Ask.TokenFor(caller, signature: "bad"),
+            "expired" => Ask.TokenFor(caller, minutesLeft: -1),
+            "other audience" => Ask.TokenFor(caller, "https://kubernetes.default.svc"),
+            _ => Ask.TokenFor(caller, signature: new string('a', 9000)),
+        };
         using var cluster = new FakeCluster("aws-released");
         Assert.Equal(HttpStatusCode.Unauthorized, (await cluster.GetAsync(Own, token)).Status);
         Assert.Equal(HttpStatusCode.Unauthorized, (await cluster.GetAsync(Own + "/web-a", token)).Status);
         Assert.Empty(cluster.Reads);
+        // Only a forged signature is worth asking the API server about.
+        Assert.Equal(kind == "bad signature" ? 2 : 0, cluster.Calls.Count);
     }
 
     [Theory]
@@ -44,7 +61,7 @@ public sealed class AuthorizationTests
     public async Task A_valid_token_that_is_not_the_teams_caller_is_403(string user)
     {
         using var cluster = new FakeCluster("aws-released");
-        Assert.Equal(HttpStatusCode.Forbidden, (await cluster.GetAsync(Own, user)).Status);
+        Assert.Equal(HttpStatusCode.Forbidden, (await cluster.GetAsync(Own, Ask.TokenFor(user))).Status);
         Assert.Empty(cluster.Reads);
     }
 
@@ -71,6 +88,33 @@ public sealed class AuthorizationTests
         Assert.Equal(HttpStatusCode.OK, status);
         Assert.All(cluster.Reads.Where(r => r.As is not null), r => Assert.Equal("system:serviceaccount:team-demo:status-reader", r.As));
         Assert.DoesNotContain(cluster.Reads, r => r.Path.Contains("team-data", StringComparison.Ordinal));
+    }
+
+    // A caller account outside the team namespaces has no team, not even on a
+    // path that names its own namespace.
+    [Theory]
+    [InlineData("kube-system")]
+    [InlineData("crossplane-system")]
+    public async Task A_caller_account_outside_the_team_namespaces_is_403(string ns)
+    {
+        using var cluster = new FakeCluster("aws-released");
+        Assert.Equal(HttpStatusCode.Forbidden, (await cluster.GetAsync($"/v1/teams/{ns}/services", Ask.Token(ns))).Status);
+        Assert.Empty(cluster.Reads);
+    }
+
+    [Fact]
+    public async Task No_answer_may_be_cached()
+    {
+        using var cluster = new FakeCluster("aws-released");
+        await using var app = cluster.App();
+        using var client = app.CreateClient();
+        foreach (var token in new[] { "x", Ask.Token("team-demo") })
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, Own);
+            request.Headers.Add("Authorization", $"Bearer {token}");
+            using var response = await client.SendAsync(request, TestContext.Current.CancellationToken);
+            Assert.True(response.Headers.CacheControl?.NoStore);
+        }
     }
 
     [Fact]

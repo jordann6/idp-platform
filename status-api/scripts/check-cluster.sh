@@ -6,7 +6,10 @@
 #   2. a team's reader sees only its own namespace and its own Application
 #   3. the API's account can act as status-reader and as nobody else
 #   4. the routes answer 200, 401, 403 and 404 as the contract says
-#   5. the process stays under its memory limit under load
+#   5. the NetworkPolicy lets in Backstage only and lets out to the API only
+#   6. a flood of large lists gets 200 or 429 and nothing else, a flood of
+#      forged tokens does not shut out a real one, and the pod's own cgroup
+#      stays under its limit with no restart and no OOM kill
 # The custom resource definitions are stand-ins that accept anything, because
 # only their names matter to RBAC. Deletes the cluster it made on exit.
 #
@@ -80,7 +83,11 @@ done
 
 node scripts/cluster-objects.mjs aws-released gcp-failed azure-released | kubectl apply -f - > /dev/null
 kubectl apply -f manifests/teams > /dev/null
-sed "s#image: public.ecr.aws/.*#image: $image#" manifests/status-api.yaml | kubectl apply -f - > /dev/null
+# The addresses of this cluster in place of the platform's.
+service_ip=$(kubectl -n default get service kubernetes -o jsonpath='{.spec.clusterIP}')
+node_ip=$(kubectl get node -o jsonpath='{.items[0].status.addresses[?(@.type=="InternalIP")].address}')
+sed -e "s#image: public.ecr.aws/.*#image: $image#" -e "s#10.43.0.1/32#$service_ip/32#" -e "s#10.60.32.0/20#$node_ip/32#" \
+  manifests/status-api.yaml | kubectl apply -f - > /dev/null
 kubectl -n crossplane-system wait --for condition=Available deployment --all --timeout 90s > /dev/null
 kubectl -n status-api rollout status deployment/status-api --timeout 90s > /dev/null \
   || { kubectl -n status-api describe pod | tail -n 20; kubectl -n status-api logs deployment/status-api; exit 1; }
@@ -138,20 +145,86 @@ ask() { # team token wanted-state
   is "$1 list" 200 "$(code -H "Authorization: Bearer $2" "$base/v1/teams/$1/services")"
   is "$1 list has no Secret value" 0 "$(grep -c canary "$work/body" || true)"
 }
-ask team-demo "$demo" "released ready ok ok"
+ask team-demo "$demo" "rolling-out accepted ok unknown"
 ask team-data "$data" "failed none ok ok"
 ask team-ops "$ops" "released ready ok ok"
 
+echo "--- network"
+busybox=busybox:1.37@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028
+probe() { # namespace url
+  # Waits first, because a policy reaches a new pod a moment after it starts.
+  kubectl -n "$1" run probe --restart Never --image "$busybox" --overrides '{"spec":{"securityContext":{"runAsNonRoot":true,"runAsUser":1000,"seccompProfile":{"type":"RuntimeDefault"}},"containers":[{"name":"p","image":"'"$busybox"'","command":["sh","-c","sleep 5; wget -q -T 4 -O /dev/null '"$2"' 2>/dev/null && echo open || echo closed"],"securityContext":{"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]}}}]}}' > /dev/null
+  kubectl -n "$1" wait --for jsonpath='{.status.phase}'=Succeeded pod/probe --timeout 60s > /dev/null || true
+  kubectl -n "$1" logs probe
+  kubectl -n "$1" delete pod probe --now > /dev/null 2>&1
+}
+pod=http://$(kubectl -n status-api get pod -l app.kubernetes.io/name=status-api -o jsonpath='{.items[0].status.podIP}'):8080/healthz
+dns=http://$(kubectl -n kube-system get pod -l k8s-app=kube-dns -o jsonpath='{.items[0].status.podIP}'):9153/metrics
+is "in from Backstage" open "$(probe backstage "$pod")"
+is "in from another namespace" closed "$(probe team-demo "$pod")"
+is "out to another pod, from a namespace with no policy" open "$(probe backstage "$dns")"
+is "out to another pod, from status-api" closed "$(probe status-api "$dns")"
+
+echo "--- load"
+# shellcheck disable=SC2016  # JavaScript
+kubectl -n team-demo get webservices.platform.jordandesigns.io web-a -o json | node -e '
+  const s = JSON.parse(require("fs").readFileSync(0));
+  const env = Object.fromEntries(Array.from({ length: 20 }, (_, i) => [`V${i}`, "x".repeat(1024)]));
+  const items = Array.from({ length: 60 }, (_, i) => ({ ...s, metadata: { name: `svc-${i}`, namespace: "team-demo" }, spec: { ...s.spec, env } }));
+  console.log(JSON.stringify({ apiVersion: "v1", kind: "List", items }))' | kubectl create -f - > /dev/null
+code -H "Authorization: Bearer $demo" "$base/v1/teams/team-demo/services" > /dev/null
+is "a list of 61 is cut at 50 and says so" "50 true" "$(jq -r '"\(.items | length) \(.truncated)"' "$work/body")"
+
+# From the node, because a port-forward drops connections under load. Prints
+# the count of each answer.
+flood() { # requests parallel path token
+  docker exec -i "$cluster-control-plane" sh -c "seq $1 | xargs -P $2 -I{} curl -s -m 40 -o /dev/null -w '%{http_code}\n' -H 'Authorization: Bearer $4' ${pod%/healthz}$3 | sort | uniq -c | awk '{printf \"%s=%s \", \$2, \$1}'"
+}
+container=$(kubectl -n status-api get pod -l app.kubernetes.io/name=status-api -o jsonpath='{.items[0].status.containerStatuses[0].containerID}')
+container=${container#containerd://}
+# The container's own cgroup, found by its ID. Memory the kernel cannot take
+# back is what an OOM kill is about, so that is sampled during the load. The
+# peak also counts file cache, which it can.
+docker exec -d "$cluster-control-plane" sh -c "
+  d=\$(find /sys/fs/cgroup -type d -name '*$container*' | head -n 1); echo \$d > /tmp/cgroup
+  while [ -f \$d/memory.stat ]; do awk '/^(anon|kernel|sock) / {n += \$2} END {print n}' \$d/memory.stat >> /tmp/held; sleep 0.1; done"
+
+for parallel in 8 40 120; do
+  got=$(flood $((parallel * 5)) $parallel /v1/teams/team-demo/services "$demo")
+  echo "     $parallel at a time: $got"
+  is "only 200 and 429 at $parallel at a time" "" "$(tr ' ' '\n' <<< "$got" | grep -vE '^(200|429)=|^$' || true)"
+done
+
+# Well formed tokens with a bad signature, each with a name of its own.
+# shellcheck disable=SC2016  # JavaScript
+forged() { node -e 'const b = (o) => Buffer.from(JSON.stringify(o)).toString("base64url"); console.log(`${b({ alg: "RS256" })}.${b({ sub: process.argv[1], aud: ["'$audience'"], exp: Math.floor(Date.now() / 1000) + 3600 })}.x`)' "$1"; }
+under() { # text sub
+  docker exec -d "$cluster-control-plane" sh -c "yes | xargs -P 60 -I{} curl -s -m 20 -o /dev/null -w '%{http_code}\n' -H 'Authorization: Bearer $(forged "$2")' ${pod%/healthz}/v1/teams/team-ops/services > /tmp/forged"
+  sleep 3
+  local before after real
+  before=$(docker exec "$cluster-control-plane" sh -c 'wc -l < /tmp/forged')
+  real=$(flood 200 2 /v1/teams/team-ops/services "$ops")
+  after=$(docker exec "$cluster-control-plane" sh -c 'wc -l < /tmp/forged')
+  docker exec "$cluster-control-plane" pkill xargs
+  sleep 1
+  echo "     $1: real callers got $real, while $((after - before)) forged requests were answered"
+  is "the flood ran throughout" yes "$([ $((after - before)) -gt 200 ] && echo yes || echo no)"
+  is "real callers all answered" "200=200" "${real% }"
+}
+under "forged tokens, 60 at a time, another account's name" system:serviceaccount:team-x:status-caller
+under "forged tokens, 60 at a time, the same account's name" system:serviceaccount:team-ops:status-caller
+
 echo "--- memory"
-seq 600 | xargs -P 8 -I{} curl -s -o /dev/null -H "Authorization: Bearer $demo" "$base/v1/teams/team-demo/services"
-pid=$(docker exec "$cluster-control-plane" sh -c 'crictl inspect $(crictl ps -q --name status-api) | grep -m1 "\"pid\"" | tr -dc 0-9')
-# shellcheck disable=SC2016  # expands on the node
-read -r now peak file <<< "$(docker exec "$cluster-control-plane" sh -c '
-  d=/sys/fs/cgroup$(cut -d: -f3 /proc/'"$pid"'/cgroup); [ -f "$d/memory.current" ] || d=$(dirname "$(grep -lx '"$pid"' $(find /sys/fs/cgroup -name cgroup.procs) | head -n 1)")
-  echo $(cat $d/memory.current) $(cat $d/memory.peak) $(sed -n "s/^inactive_file //p" $d/memory.stat)')"
-echo "after 600 list requests, 8 at a time: working set $(((now - file) / 1048576)) MiB, peak $((peak / 1048576)) MiB, limit 128 MiB"
-is "restarts" 0 "$(kubectl -n status-api get pod -o jsonpath='{.items[0].status.containerStatuses[0].restartCount}')"
-[ "$peak" -lt 134217728 ] || { echo "FAIL memory"; status=1; }
+kubectl -n status-api get pod -l app.kubernetes.io/name=status-api -o json > "$work/pod"
+is "restarts" 0 "$(jq '.items[0].status.containerStatuses[0].restartCount' "$work/pod")"
+is "last termination" none "$(jq -r '.items[0].status.containerStatuses[0].lastState.terminated.reason // "none"' "$work/pod")"
+read -r limit peak held kills <<< "$(docker exec "$cluster-control-plane" sh -c '
+  d=$(cat /tmp/cgroup); echo $(cat $d/memory.max) $(cat $d/memory.peak) $(sort -n /tmp/held | tail -n 1) $(sed -n "s/^oom_kill //p" $d/memory.events)')"
+is "the cgroup read is the one with the limit" "$(jq -r '.items[0].spec.containers[0].resources.limits.memory' "$work/pod")" "$((limit / 1048576))Mi"
+is "OOM kills" 0 "$kills"
+echo "     most held at once during the load: $((held / 1048576)) MiB. Peak with file cache $((peak / 1048576)) MiB, limit $((limit / 1048576)) MiB"
+is "at least a quarter of the limit stays free" yes "$([ "$held" -lt $((limit * 3 / 4)) ] && echo yes || echo no)"
+is "server errors in the log" 0 "$(kubectl -n status-api logs deployment/status-api | grep -c 'fail:' || true)"
 
 [ $status = 0 ] && echo "status API cluster check passed"
 exit $status

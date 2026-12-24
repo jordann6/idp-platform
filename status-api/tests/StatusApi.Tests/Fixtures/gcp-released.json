@@ -4,7 +4,8 @@
     "kind": "WebService",
     "metadata": {
       "name": "web-a",
-      "namespace": "team-data"
+      "namespace": "team-data",
+      "generation": 3
     },
     "spec": {
       "costCenter": "cc-1001",
@@ -79,13 +80,15 @@
           "lastTransitionTime": "2024-01-01T00:00:00Z",
           "reason": "ReconcileSuccess",
           "status": "True",
-          "type": "Synced"
+          "type": "Synced",
+          "observedGeneration": 3
         },
         {
           "lastTransitionTime": "2024-01-01T00:00:00Z",
           "reason": "Available",
           "status": "True",
-          "type": "Ready"
+          "type": "Ready",
+          "observedGeneration": 3
         }
       ],
       "url": "https://idp-team-data-web-a-abcdefghij-ue.a.run.app"

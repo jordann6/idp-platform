@@ -15,7 +15,7 @@ metadata:
 automountServiceAccountToken: false
 ---
 # In the cluster at large this account can verify a token, act as a
-# ServiceAccount named status-reader, and read the Azure checker's result. A
+# ServiceAccount named status-reader, and read the readiness checkers' results. A
 # status-reader exists only where manifests/teams creates one. A Role per team
 # would be narrower, but the least-privilege-connsecret policy refuses a
 # RoleBinding in a team namespace whose subject is from another namespace, and
@@ -34,7 +34,7 @@ rules:
     verbs: [impersonate]
   - apiGroups: [apiextensions.crossplane.io]
     resources: [environmentconfigs]
-    resourceNames: [azure-release-state]
+    resourceNames: [azure-release-state, aws-release-state]
     verbs: [get]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -133,9 +133,9 @@ spec:
           resources:
             requests:
               cpu: 10m
-              memory: 64Mi
+              memory: 96Mi
             limits:
-              memory: 128Mi
+              memory: 160Mi
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -155,10 +155,10 @@ spec:
       port: 80
       targetPort: http
 ---
-# In from Backstage only. Out only to private addresses on the Kubernetes API's
-# ports, 443 for the Service and 6443 for the node behind it. The instance
-# metadata address is outside these ranges, so the pod cannot reach the node's
-# cloud credentials.
+# In from Backstage only. Out only to the Kubernetes API, at its Service
+# address (the first one of K3s's default service range) and at the node behind
+# it, which is in the control-plane /20 of bootstrap/aws/network. So the pod
+# cannot reach other pods, DNS or the instance metadata address.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -178,13 +178,13 @@ spec:
   egress:
     - to:
         - ipBlock:
-            cidr: 10.0.0.0/8
-        - ipBlock:
-            cidr: 172.16.0.0/12
-        - ipBlock:
-            cidr: 192.168.0.0/16
+            cidr: 10.43.0.1/32
       ports:
         - protocol: TCP
           port: 443
+    - to:
+        - ipBlock:
+            cidr: 10.60.32.0/20
+      ports:
         - protocol: TCP
           port: 6443

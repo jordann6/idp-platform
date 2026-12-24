@@ -29,6 +29,10 @@ const cases = {
   'azure-never-ready': 'webservice-azure-release-never-ready',
   'azure-stale': 'webservice-azure-release-checker-stale',
   'azure-missing': 'webservice-azure-release-checker-missing',
+  'azure-far-ahead': 'webservice-azure-release-checker-far-ahead',
+  'azure-update-failed': 'webservice-azure-release-update-failed',
+  'azure-no-revision-name': 'webservice-azure-release-no-revision-name',
+  'azure-aba': 'webservice-azure-release-aba',
   'azure-behind': 'webservice-azure-release-checker-behind',
   'gcp-released': 'webservice-gcp-bound-steady',
   'gcp-failed': 'webservice-gcp-release-failed',
@@ -41,6 +45,11 @@ for (const [name, dir] of Object.entries(cases)) {
     const want = rendered.find((d) => role(m) && role(d) === role(m));
     return want ? { ...m, spec: merge(m.spec, want.spec) } : m;
   });
+  // The render has no API server, so it has no generations. Crossplane 2.4.2
+  // sets observedGeneration on the conditions it writes itself, Synced and
+  // Ready, and never on the ones a function writes, such as ReleaseReady.
+  service.metadata.generation = 3;
+  for (const c of service.status.conditions) if (['Synced', 'Ready'].includes(c.type)) c.observedGeneration = 3;
   const required = `tests/render/cases/${dir}/required.yaml`;
   const azureState = existsSync(required) ? docs(required).find((d) => d.metadata?.name === 'azure-release-state') : undefined;
   writeFileSync(`status-api/tests/StatusApi.Tests/Fixtures/${name}.json`, `${JSON.stringify({ service, managed, azureState }, null, 2)}\n`);

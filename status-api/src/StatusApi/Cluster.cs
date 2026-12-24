@@ -106,7 +106,7 @@ internal sealed class Cluster(HttpClient http, Func<string> ownToken, ILogger<Cl
         {
             BaseAddress = new UriBuilder(Uri.UriSchemeHttps, host, int.Parse(port, System.Globalization.CultureInfo.InvariantCulture)).Uri,
             Timeout = TimeSpan.FromSeconds(5),
-            MaxResponseContentBufferSize = 4 * 1024 * 1024,
+            MaxResponseContentBufferSize = 2 * 1024 * 1024,
         };
     }
 
