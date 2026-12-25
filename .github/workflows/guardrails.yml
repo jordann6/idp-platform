@@ -90,8 +90,8 @@ jobs:
   # ADR-0025, ADR-0029: the image signature policy. kyverno test cannot load a
   # CRD, which an ImageValidatingPolicy on a claim needs, and verification
   # reaches public.ecr.aws, Rekor, and the Sigstore TUF root, so this has its
-  # own script and job. Not a required check while it depends on public
-  # services; a failure here is still read before merging.
+  # own script and job. A required check since 2026-12-25, when it began to
+  # sign in to ECR Public. An outage of one of those services blocks merging.
   image-policy:
     runs-on: ubuntu-latest
     timeout-minutes: 15
