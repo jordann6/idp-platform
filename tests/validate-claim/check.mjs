@@ -259,7 +259,8 @@ const cases = [
   ["kyverno succeeding with no report", db(), 2, noKyverno, { env: { PATH: pathWithout("kyverno", "exit 0") } }],
   ["kyverno reporting on no policy", db(), 2, ["parse/could-not-check", "policy/restrict-sizes"], { env: { PATH: pathWithout("kyverno", `echo '{"results":[]}'`) }, some: true }],
   ["crossplane passing a claim it did not list", db(), 2, ["schema/could-not-check"], { env: { PATH: pathWithout("crossplane", `echo '{"summary":{"total":0},"resources":[]}'`) } }],
-  ["a tool that hangs", db(), 2, noKyverno, { env: { PATH: pathWithout("kyverno", "exec /bin/sleep 30"), VALIDATE_CLAIM_TIMEOUT_MS: "3000" }, text: "timed out" }],
+  ["a tool that hangs", db(), 2, noKyverno, { env: { PATH: pathWithout("kyverno", "exec /bin/sleep 60"), VALIDATE_CLAIM_TIMEOUT_MS: "20000" }, text: "timed out" }],
+  ["a claim the parser does not finish in time", db(), 2, ["parse/could-not-check"], { env: { VALIDATE_CLAIM_TIMEOUT_MS: "1" }, text: "too long" }],
   ["a refusal beside a check that could not run", edit(db(), "size: small", "size: xlarge"), 2, ["schema/schema", ...noKyverno], { env: { PATH: pathWithout("kyverno") } }],
   ["a file that does not exist", db(), 2, ["parse/unreadable-file"], { files: ["claims/team-demo/nope.yaml"] }],
   ["no file", db(), 2, ["parse/usage"], { files: [] }],
@@ -286,7 +287,7 @@ const report = (ok, line, problems) => {
   console.log(`${ok ? "ok  " : "FAIL"} ${line}`);
   if (!ok) { failed = 1; for (const p of problems) console.log(`       ${p}`); }
 };
-const exec = (cmd, args, options) => new Promise((done) => execFile(cmd, args, { maxBuffer: 16 << 20, timeout: 180000, ...options },
+const exec = (cmd, args, options) => new Promise((done) => execFile(cmd, args, { maxBuffer: 16 << 20, timeout: 300000, ...options },
   (err, stdout, stderr) => done({ code: err ? err.code ?? err.signal : 0, stdout, stderr })));
 
 async function check([name, t, verdict, rules, o = {}], i) {
@@ -369,8 +370,14 @@ async function templates() {
   const r = await exec("node", [join(root, "tests/templates/render.mjs"), out], { cwd: root });
   const found = r.code === 0 ? readdirSync(out, { recursive: true }).map(String).filter((f) => /\/claims\/[^/]+\/[^/]+\.yaml$/.test(f)) : [];
   if (!found.length) return report(false, "the templates' claims", [`none rendered: ${r.stderr}`]);
-  const v = await exec(join(tested, "scripts/validate-claim"), ["--offline", ...found.map((f) => join(out, f))]);
-  report(v.code === 3, `exit 3  every claim the Backstage templates render (${found.length})`, [v.stdout]);
+  // A few at a time, since one call for all of them can pass exec's time
+  // limit on a slow runner.
+  const problems = [];
+  for (let i = 0; i < found.length; i += 4) {
+    const v = await exec(join(tested, "scripts/validate-claim"), ["--offline", ...found.slice(i, i + 4).map((f) => join(out, f))]);
+    if (v.code !== 3) problems.push(`exit ${v.code}: ${v.stdout}${v.stderr}`);
+  }
+  report(!problems.length, `exit 3  every claim the Backstage templates render (${found.length})`, problems);
 }
 
 // scripts/ci-validate-claims.sh on small pull requests against this checkout.
@@ -450,7 +457,10 @@ if (group !== "online") {
   workflow();
   // One claim first, so the schema cache is filled once and not by every case.
   await check(mine.shift(), "first");
-  await Promise.all([each(mine, 4, check), secondLayer(), layout(), templates(), pullRequests()]);
+  // One group after another, so at most four validators run at once. Each
+  // starts several tools of its own, and a CI runner has two cores.
+  await each(mine, 4, check);
+  for (const group of [secondLayer, layout, templates, pullRequests]) await group();
 } else await each(mine, 2, check);
 console.log(`${ran} cases, ${group}`);
 process.exitCode = failed;

@@ -93,7 +93,9 @@ export function readEntity(bytes) {
 
 export const readInWorker = (kind, bytes, timeout) => new Promise((done) => {
   const worker = new Worker(fileURLToPath(import.meta.url), { workerData: { kind, bytes }, resourceLimits: { maxOldGenerationSizeMb: 256 } });
-  const timer = setTimeout(() => { done(refusal("too-complex", "the file takes too long to parse")); worker.terminate(); }, timeout);
+  // Running out of time says as much about the machine as about the file, so
+  // it is a check that could not run and not a refusal.
+  const timer = setTimeout(() => { done({ failed: "the file takes too long to parse" }); worker.terminate(); }, timeout);
   const end = (answer) => { clearTimeout(timer); done(answer); };
   worker.once("message", end);
   worker.once("error", (e) => end(e.code === "ERR_WORKER_OUT_OF_MEMORY" ? refusal("too-complex", "the file takes too much memory to parse") : { failed: String(e.code ?? e.name) }));

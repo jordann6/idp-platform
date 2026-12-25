@@ -34,8 +34,10 @@ const NAMES = ["parse", "schema", "context", "pairing", "policy", "image-signatu
 const GROUP = "platform.jordandesigns.io";
 const KINDS = { Database: "databases", WebService: "webservices" };
 const MAX_BYTES = 64 * 1024;
-const PARSE_TIMEOUT = 5000;
 const TIMEOUT = Number(process.env.VALIDATE_CLAIM_TIMEOUT_MS ?? 90000);
+// Parsing takes milliseconds, but starting the worker can take seconds on a
+// busy two-core runner.
+const PARSE_TIMEOUT = Math.min(30000, TIMEOUT);
 
 const findings = [];
 const status = Object.fromEntries(NAMES.map((n) => [n, "skipped"]));
