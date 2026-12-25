@@ -1,3 +1,4 @@
+import { refusedMerge } from '../lib/github.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
@@ -28,7 +29,9 @@ test('identifiers are masked, and a report that still has one is not written', (
   assert.deepEqual(scan(clean, { PROJECT_ID: 'secret-host' }), []);
   assert.match(clean, /ACCOUNT_ID.*SUBSCRIPTION_ID.*PROJECT_ID/);
   assert.deepEqual(scan('sha256:1a2d829ea2b4 28P01 at 2026-12-24T01:06:43.123456Z version 10.0.1'), []);
-  assert.ok(carriesId('image in projects/<project>/x failed'));
+  assert.ok(carriesId('image in projects/<project>/x failed', {}, true), 'an earlier tool masked it');
+  assert.ok(!carriesId('image in projects/<project>/x failed'), 'the platform masked it');
+  assert.ok(carriesId('image in projects/real-one/x failed'));
   assert.ok(!carriesId('Cloud Run serves idp-team-data-orders-api-00002-j5w'));
   const r = judge(Recording.create(tmp(), { runId: 'r1', commit: '0'.repeat(40), environment: 'dev', cloud: 'gcp', scenario: 'B5', startedAt: '2026-12-24T00:00:00Z', finishedAt: '2026-12-24T00:00:01Z' }));
   assert.throws(() => write({ ...r, runId: ['-----BEGIN', 'PRIVATE', 'KEY-----'].join(' ') }, tmp()), /not written/);
@@ -306,4 +309,9 @@ test('the fixtures carry no cloud identifier or address', () => {
     assert.deepEqual(scan(text), [], `${d}/${f}`);
     assert.ok(!/\d{17,}|\.run\.app|azurecontainerapps\.io|\.azurecr\.io|\.vault\.azure\.net/.test(text), `${d}/${f}`);
   }
+});
+
+test('only a refusal in the words of GitHub means that a merge did not happen', () => {
+  for (const said of ['GraphQL: Base branch was modified. Review and try the merge again. (mergePullRequest)', 'HTTP 403: Resource not accessible', 'X Pull request #7 is not mergeable: the base branch policy prohibits the merge.']) assert.ok(refusedMerge(said), said);
+  for (const said of ['HTTP 502: Bad Gateway', 'HTTP 408: Request Timeout', 'Post "https://api.github.com/graphql": EOF', 'read: connection reset by peer', 'GraphQL: Something went wrong while executing your query.', 'not mergeable, HTTP 503', '']) assert.ok(!refusedMerge(said), said);
 });

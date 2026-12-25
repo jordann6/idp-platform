@@ -339,7 +339,7 @@ const judges = {
     // Every message counts, also before the failure and one that was put right
     // later. Whoever read the claim at that moment saw it.
     const said = b.good('claim', from).filter((o) => o.data.release);
-    const leaks = said.filter((o) => carriesId(o.data.release.message ?? '', b.known));
+    const leaks = said.filter((o) => carriesId(o.data.release.message ?? '', b.known, run.imported));
     const silent = failed.filter((o) => !o.data.release.message?.trim());
     b.check('failure reason sanitized', 'no status message of this release carries a cloud identifier, and the failure says why', leaks.length || silent.length ? false : failed.length ? true : null,
       `${leaks.length} of ${said.length} readings carried an identifier, ${silent.length} of ${failed.length} failed readings gave no reason`, 'obs.jsonl#claim');

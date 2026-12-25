@@ -53,8 +53,8 @@ async function identifiers(cloud, scenario) {
   return known;
 }
 
-// A run that lost track of a merge. Reads what became of it, and lets finish go
-// on only when both retirements are merged and Argo has pruned the claims.
+// A run that lost track of a merge, or stopped after the last one. Reads what
+// became of it, and lets finish go on only when both retirements are merged and Argo has pruned the claims.
 // Nothing is changed here, and the recording keeps what was learned.
 async function resolveMerge(rec, target) {
   const { run } = rec;
@@ -142,7 +142,11 @@ export async function main(argv, { limits: changed } = {}) {
     if (scenario === 'judge') return publish(rec, join(v.out, 'reports'), limits, (s) => console.log(mask(s, rec.run.known)));
     const { run } = rec;
     const through = run.databaseMergedAt && (!run.stopped || run.finishStopped);
-    if (run.scenario !== 'B10' || !(through || run.merging || run.needsPrune)) fail('finish is for a B10 run that got through its removals, or that lost track of a merge');
+    if (run.scenario !== 'B10' || !(run.databaseMergedAt || run.merging)) fail('finish is for a B10 run that merged both retirements, or that lost track of a merge');
+    // Stopped somewhere after the database merge, so the prune may be missing.
+    if (run.databaseMergedAt && !through) run.needsPrune = true;
+    const who = await cluster.githubLogin();
+    if (!who.ok || who.data !== run.githubLogin) fail(who.ok ? 'not started, gh is not logged in as it was before the removal, or its token has other scopes' : 'not started, the GitHub login cannot be read');
     try { run.known = { ...run.known, ...await identifiers(run.cloud, 'B10') }; } catch (e) { fail(`not started, ${e.message}`); }
     const target = { ...await cluster.target(rec.run.cloud), database: rec.run.database };
     await resolveMerge(rec, target);

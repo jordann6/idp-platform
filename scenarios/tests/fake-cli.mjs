@@ -105,6 +105,7 @@ if (tool === 'gh') {
   const second = n === '8' || /[bc]{39}8/.test(all);
   const files = n === '5' || /[bc]{39}5/.test(all) ? paths : b10 ? (!second ? paths.slice(0, 2) : paths.slice(2)) : b8 ? [paths[2]] : paths.slice(0, 2);
   const sha = c.headMoves && has('checked') ? '9'.repeat(40) : (has(`updated-${n}`) ? 'b' : 'c').repeat(39) + (['5', '8'].includes(n) ? n : '7');
+  if (is('api -i user')) out(`HTTP/2.0 200 OK\r\nX-Oauth-Scopes: ${c.scopes ?? 'repo, read:org'}\r\n\r\n{"login":"${c.login ?? 'operator'}","id":1}`);
   if (is('api -i')) out(c.noDate ? 'HTTP/2.0 200 OK\r\n\r\n{}' : `HTTP/2.0 200 OK\r\nDate: ${new Date(Date.now() + ((c.skew ?? 0) + (c.drift && has(`merged-${b10 ? 8 : 7}`) ? c.drift : 0)) * 1000).toUTCString()}\r\n\r\n{}`);
   if (is('pr view')) {
     const m = has(`merged-${n}`);
@@ -119,7 +120,7 @@ if (tool === 'gh') {
     if (!pending || !c.pendingFor) mark('checked');
     out(pending && c.pendingFor ? [] : [{ name: 'templates', bucket: 'pass' }, { name: 'other', bucket: 'skipping' }]);
   }
-  if (is('pr merge')) { if (!is(`--match-head-commit ${sha}`)) die('head mismatch'); mark(`merged-${n}`, c.slowMerge); await slow(c.slowMerge ?? 0); mark('merge-client-ended'); process.exit(0); }
+  if (is('pr merge')) { if (!is(`--match-head-commit ${sha}`)) die('head mismatch'); if (c.mergeSays && (c.mergeSaysTimes ?? 1e6) >= count('refusals')) { if (c.landsAfter) mark(`merged-${n}`, c.landsAfter); die(c.mergeSays); } mark(`merged-${n}`, c.slowMerge); await slow(c.slowMerge ?? 0); mark('merge-client-ended'); process.exit(0); }
   if (is('pr create')) out('https://github.com/x/y/pull/7\n');
   if (is('required_status_checks')) out({ contexts: ['templates'] });
   if (is('commits/main')) out({ sha: 'e'.repeat(40) });
@@ -130,7 +131,7 @@ if (tool === 'gh') {
   }
   if (is('run list')) out([{ conclusion: 'success' }]);
   if (is('/idp-platform-apps/') || is('api repos/idp-platform-apps')) out({ security_and_analysis: { secret_scanning_push_protection: { status: 'enabled' } } });
-  if (is('repo list')) out(all.includes('--jq') ? `${repos.join('\n')}\n` : repos.map((name) => ({ name })));
+  if (is('repo list')) out(all.includes('--jq') ? `${repos.join('\n')}\n` : [...(c.shortList ? [] : ['platform.reference-app']), ...repos].map((name) => ({ name })));
 }
 
 const moving = t >= 0 && !ended;

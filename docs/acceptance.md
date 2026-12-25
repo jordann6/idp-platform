@@ -177,7 +177,7 @@ curl -fsS "$URL/items/$ID"
 kubectl -n $NS get policyreports -o custom-columns=NAME:.metadata.name,PASS:.summary.pass,FAIL:.summary.fail
 ```
 
-Required outcome. The repository, pipeline, catalog entry and claims exist, the new repository has push protection, and CI published through idp-ci-publish. The Database and WebService are Ready and Synced in the region the region map names. The connection Secret has its six keys and the cloud secret store holds the credentials, which the app reads through its own identity. On AWS that identity is the per-app ECS execution role, which ECS uses to inject DB_PASSWORD when the task starts, and the task role is empty. The row round trips. PolicyReports on every composed resource show zero failures on all three clouds, Azure included.
+Required outcome. The repository, pipeline, catalog entry and claims exist, the new repository has push protection, and CI published through idp-ci-publish. The Database and WebService are Ready and Synced in the region the region map names. The connection Secret has its six keys and the cloud secret store holds the credentials, which the app reads through its own identity. On AWS that identity is the per-app ECS execution role, which ECS uses to inject DB_PASSWORD when the task starts, and the task role is empty. The row round trips. PolicyReports show zero failures on all three clouds, Azure included, with one for every composed resource of a kind some policy matches. Kyverno writes none for the other kinds, and the runner names them.
 
 ### B2. Healthy deploy
 

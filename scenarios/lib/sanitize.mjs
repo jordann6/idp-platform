@@ -52,9 +52,11 @@ export function scan(text, known = {}) {
   return [...found];
 }
 
-// A status message that carries an identifier, or the mask an earlier tool put
-// in its place, was not sanitized by the platform.
-export function carriesId(message, known = {}) {
+// A status message that carries an identifier was not sanitized by the platform.
+// The platform writes <project> itself. In an imported recording, though, such a
+// mask was put there by an earlier tool, in the place of a real identifier.
+export function carriesId(message, known = {}, imported = false) {
+  if (imported && /<(?:project|acct|id|num|ip)>/.test(message)) return true;
   return scan(message, known).length > 0
-    || /<(?:project|acct|id|num|ip)>|\b(?:PROJECT_ID|ACCOUNT_ID|SUBSCRIPTION_ID)\b|\/subscriptions\/|\bprojects\/[^/\s]+\//.test(message);
+    || /\b(?:PROJECT_ID|ACCOUNT_ID|SUBSCRIPTION_ID)\b|\/subscriptions\/|\bprojects\/(?!<project>\/)[^/\s]+\//.test(message);
 }

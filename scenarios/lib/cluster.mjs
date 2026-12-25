@@ -152,12 +152,32 @@ export async function repository(t, digest) {
   return ci.ok ? { ok: true, data: { exists: true, pushProtection: repo.data, published: image.data && ci.data } } : ci;
 }
 
+// Who gh speaks for, and with which rights. A token without the repo scope sees
+// no private repository, and GitHub calls that an empty list, not an error.
+export async function githubLogin() {
+  const r = await read('gh', ['api', '-i', 'user']);
+  if (!r.ok) return { ok: false, error: r.error };
+  const login = r.out.match(/"login":\s*"([A-Za-z0-9-]+)"/)?.[1];
+  const scopes = (r.out.match(/^x-oauth-scopes:(.*)$/im)?.[1] ?? '').split(',').map((s) => s.trim()).filter(Boolean).sort().join(' ');
+  return login ? { ok: true, data: `${login} ${scopes}`.trim() } : { ok: false, error: 'gh does not say who is logged in' };
+}
+
+// This one is never retired, so a list without it is not the whole list.
+const ALWAYS = 'platform.reference-app';
+
 // Which of the two halves outside the catalog are there. An empty answer means
-// something only when the right account is asked, so the runner checks the AWS
-// account first, and notes that both halves were seen before the removal.
-export async function halves(t) {
+// something only when the right account is asked. So the runner checks the AWS
+// account first, notes that both halves were seen before the removal, and
+// afterwards takes only the GitHub login it had then.
+export async function halves(t, login) {
   const name = `${t.team}.${t.app}`;
-  const github = await readJson('gh', ['repo', 'list', ORG, '--limit', '1000', '--json', 'name'], (d) => d.some((x) => x.name === name), { strict: true });
+  const who = await githubLogin();
+  if (!who.ok) return who;
+  if (who.data !== login) return { ok: false, error: 'gh is not logged in as it was before the removal, or its token has other scopes' };
+  const github = await readJson('gh', ['repo', 'list', ORG, '--limit', '1000', '--json', 'name'], (d) => {
+    if (!d.some((x) => x.name === ALWAYS)) throw new Error(`the list lacks ${ALWAYS}`);
+    return d.some((x) => x.name === name);
+  }, { strict: true });
   const images = await ecr(['describe-repositories'], (d) => d.repositories.some((x) => x.repositoryName === `${ORG}/${name}`), { strict: true });
   if (!github.ok || !images.ok) return github.ok ? images : github;
   return { ok: true, data: [github.data && 'GitHub', images.data && 'ECR Public'].filter(Boolean) };
@@ -165,7 +185,7 @@ export async function halves(t) {
 
 // Read from a fresh checkout of main that holds the last merge. An old
 // checkout still has the catalog entry, and then nothing looks orphaned.
-export const orphans = (t, commit) => withMain(commit, async (dir) => {
+export const orphans = (t, commit, login) => withMain(commit, async (dir) => {
   const name = `${t.team}.${t.app}`;
   // The script exits 1 both for orphans and for a failed listing, so the lines
   // decide which one it was.
@@ -174,7 +194,7 @@ export const orphans = (t, commit) => withMain(commit, async (dir) => {
   if (!lines.length && !(r.ok && /every service has all three halves/.test(r.out))) return { ok: false, error: r.error ?? 'the orphan check said nothing' };
   // The script accepts a service that has all three halves. A retired one has
   // to be in none of them.
-  const outside = await halves(t);
+  const outside = await halves(t, login);
   if (!outside.ok) return outside;
   const left = [...outside.data, ...(existsSync(join(dir, entityPath(t))) || existsSync(join(dir, claimPath(t))) ? ['catalog'] : [])];
   return { ok: true, data: { halves: left, others: lines.map((l) => l.split(':')[0]).filter((n) => n !== name) } };

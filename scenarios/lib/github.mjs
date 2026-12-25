@@ -47,6 +47,10 @@ export const prInfo = async (n) => must(await readPr(n), `PR ${n} cannot be read
 
 const wait = (ctx, seconds) => new Promise((r) => { setTimeout(r, seconds * 1000 * ctx.limits.pace); });
 
+// A refusal in GitHub's own words. Anything else, such as a 502 or a dropped
+// connection, can come back for a merge that still lands.
+export const refusedMerge = (detail = '') => /\bHTTP 4(?!08)\d\d\b|GraphQL: (?!Something went wrong)|not mergeable/.test(detail) && !/\bHTTP 5\d\d\b/.test(detail);
+
 // What became of a merge that was sent. Not ctx.pause, which ends at a stop,
 // because this is followed up after a stop too. A failed read is tried again
 // for two minutes, and open counts only after ten readings, half a minute.
@@ -135,9 +139,9 @@ export async function merge(ctx, n, expect, as) {
     } catch (e) { failure = e; }
     info = await outcome(ctx, n);
     if (info?.state === 'MERGED' && info.headRefOid === pinned) return { mergedAt: info.mergedAt, commit: info.mergeCommit.oid };
-    // Only a merge that gh saw refused, on a pull request that stays open, is
+    // Only a merge that GitHub refused, on a pull request that stays open, is
     // known not to have happened.
-    if (info?.state !== 'OPEN' || !failure || failure.unsure) throw new Stop(`merge state unknown for PR ${n}, it was sent and GitHub did not say what became of it`, failure?.detail);
+    if (info?.state !== 'OPEN' || !failure || failure.unsure || !refusedMerge(failure.detail)) throw new Stop(`merge state unknown for PR ${n}, it was sent and GitHub did not say what became of it`, failure?.detail);
     delete run.merging;
     ctx.rec.save();
     if (ctx.aborted) throw failure;

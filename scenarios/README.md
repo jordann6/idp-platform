@@ -48,7 +48,7 @@ Also not covered, and named in the report of the scenario. Look at these by hand
 - B8, that no secret value is in Git, Terraform state or a pull request.
 - B10 on Azure, whether the deleted vault secret was also purged.
 
-B10 ends in two parts. The runner never deletes a repository or its images. It prints the two commands, and the report stays inconclusive. After they were run by hand, `finish` looks at everything again, changes nothing and writes a new report. It also takes a B10 that ended with "merge state unknown". It reads the pull request, and goes on only when both retirements are merged at the commits that were checked and the claims are pruned. Otherwise it says what to do by hand.
+B10 ends in two parts. The runner never deletes a repository or its images. It prints the two commands, and the report stays inconclusive. After they were run by hand, `finish` looks at everything again, changes nothing and writes a new report. It also takes a B10 that ended with "merge state unknown", or that was stopped after the database merge. `gh` has to be logged in as it was before the removal, with the same token scopes, because a login that cannot see a private repository gets an empty list and not an error. It reads the pull request, and goes on only when both retirements are merged at the commits that were checked and the claims are pruned. Otherwise it says what to do by hand.
 
 ```
 node scenarios/run.mjs finish <recording directory>
