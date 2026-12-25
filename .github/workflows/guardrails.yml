@@ -8,7 +8,10 @@ on:
 
 # Credential-free by design. Everything below runs static analysis over
 # Terraform that, on a pull_request event, was authored by whoever opened the
-# PR. Nothing here should ever hold a permission that can mint a cloud token.
+# PR. Nothing here should ever hold a permission that can mint a cloud token,
+# with one exception: image-policy and templates may assume idp-ci-pull, whose
+# only power is signing in to ECR Public for downloads
+# (bootstrap/aws/ci-publish).
 #
 # The credentialed gates (plan, destroy guard, cost diff) live in tf-plan.yml
 # and are deliberately not wired up here, because they need an OIDC role ARN
@@ -92,6 +95,9 @@ jobs:
   image-policy:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Install Kyverno CLI and crane (pinned, checksums verified)
@@ -120,6 +126,32 @@ jobs:
           curl -sSfL -o crossplane "https://cli.crossplane.io/stable/${VERSION}/bin/linux_amd64/crossplane"
           echo "065dd6b40c9ea5fc71e49900d5c924cc0bec7f58375922ddbde6b402f292347e  crossplane" | sha256sum -c -
           sudo install crossplane /usr/local/bin/crossplane && rm crossplane
+      # Anonymous downloads share a data limit with every other user of the
+      # runner's address. A pull request from a fork gets no identity token and
+      # an unset variable means the role does not exist, so both stay anonymous.
+      # So does a run whose sign-in fails, and the checks themselves still decide.
+      - name: Get the ECR Public sign-in role
+        id: ecr
+        if: ${{ vars.IDP_CI_PULL_ROLE_ARN != '' && (github.ref == 'refs/heads/main' || github.event.pull_request.head.repo.full_name == github.repository) }}
+        continue-on-error: true
+        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        with:
+          role-to-assume: ${{ vars.IDP_CI_PULL_ROLE_ARN }}
+          aws-region: us-east-1
+          mask-aws-account-id: true
+          output-credentials: true
+          output-env-credentials: false
+      - name: Sign in to ECR Public
+        if: steps.ecr.outcome == 'success'
+        continue-on-error: true
+        env:
+          AWS_ACCESS_KEY_ID: ${{ steps.ecr.outputs.aws-access-key-id }}
+          AWS_SECRET_ACCESS_KEY: ${{ steps.ecr.outputs.aws-secret-access-key }}
+          AWS_SESSION_TOKEN: ${{ steps.ecr.outputs.aws-session-token }}
+        run: |
+          set -euo pipefail
+          aws ecr-public get-login-password --region us-east-1 |
+            docker login --username AWS --password-stdin public.ecr.aws
       - name: Install check dependencies
         run: npm ci --prefix tests --ignore-scripts --no-audit --no-fund
       - name: Check the image signature policy
@@ -280,6 +312,9 @@ jobs:
   templates:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
     steps:
       # The checkout comes after every tool install and right before the claims
       # are judged, so nothing from the pull request can act first. In a
@@ -305,6 +340,32 @@ jobs:
           curl -sSLO "https://github.com/kyverno/kyverno/releases/download/v${VERSION}/${FILE}"
           echo "b38228f367fc0fdc2b08f4c83ea50ac5f16c60ff8d62d76a66157c33c47b70ae  ${FILE}" | sha256sum -c -
           sudo tar -xzf "${FILE}" -C /usr/local/bin kyverno
+      # Anonymous downloads share a data limit with every other user of the
+      # runner's address. A pull request from a fork gets no identity token and
+      # an unset variable means the role does not exist, so both stay anonymous.
+      # So does a run whose sign-in fails, and the checks themselves still decide.
+      - name: Get the ECR Public sign-in role
+        id: ecr
+        if: ${{ vars.IDP_CI_PULL_ROLE_ARN != '' && (github.ref == 'refs/heads/main' || github.event.pull_request.head.repo.full_name == github.repository) }}
+        continue-on-error: true
+        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        with:
+          role-to-assume: ${{ vars.IDP_CI_PULL_ROLE_ARN }}
+          aws-region: us-east-1
+          mask-aws-account-id: true
+          output-credentials: true
+          output-env-credentials: false
+      - name: Sign in to ECR Public
+        if: steps.ecr.outcome == 'success'
+        continue-on-error: true
+        env:
+          AWS_ACCESS_KEY_ID: ${{ steps.ecr.outputs.aws-access-key-id }}
+          AWS_SECRET_ACCESS_KEY: ${{ steps.ecr.outputs.aws-secret-access-key }}
+          AWS_SESSION_TOKEN: ${{ steps.ecr.outputs.aws-session-token }}
+        run: |
+          set -euo pipefail
+          aws ecr-public get-login-password --region us-east-1 |
+            docker login --username AWS --password-stdin public.ecr.aws
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       # In full, signature included, so a pull request that changes a claim
       # needs ECR Public and Sigstore to answer. The base commit's checks run

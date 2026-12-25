@@ -43,3 +43,14 @@ variable "publish_ref" {
   type        = string
   default     = "refs/heads/main"
 }
+
+variable "platform_repository" {
+  description = "The platform repository in GitHub's immutable subject form, <owner>@<owner id>/<repo>@<repo id>. Its checks may assume the pull-only role."
+  type        = string
+  default     = "jordann6@196278615/idp-platform@1409025412"
+
+  validation {
+    condition     = can(regex("^[^@/:*]+@[0-9]+/[^@/:*]+@[0-9]+$", var.platform_repository))
+    error_message = "platform_repository must be <owner>@<owner id>/<repo>@<repo id>, with no wildcard."
+  }
+}
