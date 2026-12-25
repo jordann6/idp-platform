@@ -12,10 +12,10 @@ spec:
     compositionSelector:
       matchLabels:
         platform.jordandesigns.io/cloud: azure
-  image: public.ecr.aws/l1l7k5g9/idp-platform-apps/team-ops.orders-api@sha256:61226af8f61ab989f8b62fb662bf52144250c7163282e7349c83caefdfe9ade3
+  image: public.ecr.aws/l1l7k5g9/idp-platform-apps/team-ops.orders-api@sha256:59f8f1f6812cb8475dab15077b58235267961ba491382f872fa3c0b74abdf584
   port: 8080
   healthPath: /healthz/ready
-  size: small
+  size: medium
   visibility: public
   maxInstances: 1
   region: us-east
