@@ -209,7 +209,7 @@ export async function lastLook(ctx) {
   const names = ctx.rec.obs.find((o) => o.source === 'inventory-before' && o.ok).data.names;
   await settle(ctx, 'inventory', () => after(t, names), 3);
   await settle(ctx, 'sync-policy', async () => { const s = await cluster.syncPolicy(t); return s.ok ? { ok: true, data: { unchanged: s.data.policy === ctx.rec.run.syncPolicy } } : s; }, 3);
-  await settle(ctx, 'orphans', () => cluster.orphans(t, ctx.rec.run.commit), 3);
+  await settle(ctx, 'orphans', () => cluster.orphans(t, ctx.rec.run.commit, ctx.rec.run.githubLogin), 3);
 }
 
 const proofComplete = (ctx) => {
@@ -436,7 +436,8 @@ export const STEPS = {
         seen(ctx, 'the managed resources cannot be read, so nothing was removed', await cluster.names(t.team, 'managed'));
         run.deletionPolicy = field(await github.mainFile(cluster.databasePaths(t)[0]), 'deletionPolicy');
         if (!['Delete', 'Retain'].includes(run.deletionPolicy)) throw new Stop('the claim on main names no deletionPolicy');
-        const halves = seen(ctx, 'GitHub or ECR Public cannot be read, so nothing was removed', await cluster.halves(t));
+        run.githubLogin = seen(ctx, 'the GitHub login cannot be used, so nothing was removed', await cluster.githubLogin());
+        const halves = seen(ctx, 'GitHub or ECR Public cannot be read, so nothing was removed', await cluster.halves(t, run.githubLogin));
         if (halves.length < 2) throw new Stop(`the repository was not found in ${['GitHub', 'ECR Public'].filter((h) => !halves.includes(h)).join(' and ')}, so its removal could not be shown and nothing was removed`);
         const names = await before(t);
         seen(ctx, 'the service, database, secret or identity was not found in the cloud, so nothing was removed', ctx.rec.observe('inventory-before', names.ok ? { ok: true, data: { ...names.data, halves } } : names));
