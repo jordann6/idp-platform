@@ -4,7 +4,7 @@ Every web service in the catalog links here. Start at its Status tab in Backstag
 
 A team fixes its service with a pull request. Commands with kubectl are for the platform operator, with `make cp-tunnel` open in `bootstrap/k3s`. Replace `<team>` and `<name>`.
 
-Unknown and stale never mean that the service is down. They mean that nobody has a current reading. The service can still be answering, so open its address first.
+Unknown and stale never mean that the service is down. They mean that nobody has a current reading. The service can still be answering, so try its address first. An internal service answers only from inside its cloud network.
 
 ## It was never created, or a change is not applied
 
@@ -31,7 +31,8 @@ The release reads failed, with "The new release did not become ready". This is w
 1. Check the App health signal. "The last revision confirmed ready is not the requested release" means that the earlier release is the one last confirmed ready. In the platform's failed release tests the earlier release kept serving on all three clouds.
 2. Read the service's logs in its cloud. The status page never shows log text, because it can hold a secret.
 3. Go back to the last good digest. For a service made with the Service template, run the Deploy template with that digest. For one made with the WebService template, open a pull request that sets `image` in the claim. Rollback goes through review like every other change.
-4. A rollback changes the image and not the data. A migration that already ran stays, so the earlier release has to work on the new schema.
+4. The Deploy template changes the image and keeps every other value. When the bad change was the port, the health path or the size, open a pull request that puts that value back, in the claim and in its catalog entity.
+5. A rollback changes the image and not the data. A migration that already ran stays, so the earlier release has to work on the new schema.
 
 A release that keeps reading "rolling out", or accepted and not confirmed ready, is not deployed. Wait for ready or go back.
 
@@ -52,15 +53,20 @@ Never put the password in the claim. Admission refuses names that start with `DB
 ## It does not go away after it was deleted
 
 1. Check that one pull request removed both files, the claim and its catalog entity.
-2. A team's last claim is not deleted by the merge. Argo CD refuses to empty a team, so that a wrong commit cannot delete everything a team owns. After checking that the merge meant to remove it, the operator runs one sync with prune.
+2. A team's last claim is not deleted by the merge. Argo CD refuses to empty a team, so that a wrong commit cannot delete everything a team owns. The operator first looks at what is still there, and then runs one sync with prune.
+
+        kubectl -n <team> get database,webservice
 
         kubectl -n argocd patch application <team> --type merge -p '{"operation":{"sync":{"prune":true}}}'
 
+   The sync deletes everything of this team that is no longer in git, databases too. A Database with `deletionPolicy: Delete` loses its data, with no final snapshot. One with `Retain`, the default, stays in the cloud and stays billed until someone deletes it there.
 3. On AWS a service takes about five minutes to go, because it drains first.
 4. If it is still there, find the resource that is stuck and why.
 
         kubectl get managed -n <team>
-        kubectl -n <team> describe <kind> <resource>
+        kubectl -n <team> describe <the full name that the first command printed>
+
+   Use the full name, such as `service.ecs.aws.m.upbound.io/<resource>`. A short kind like Service finds the wrong thing.
 
 5. Do not remove a finalizer to make it disappear. That can leave a cloud resource running and billing with nothing tracking it. Remove one only after the cloud itself shows that the resource is gone.
 6. The Service template also made a repository. The platform does not delete it, `scripts/check-scaffolded-repos.sh` lists the ones that are left.
@@ -70,4 +76,13 @@ Never put the password in the claim. Admission refuses names that start with `DB
 The platform itself is the likely cause, and not the services.
 
 - "The platform controller for this service is not running" or "Argo CD last compared this team's claims more than 5 minutes ago" means that the control plane is stopped or in trouble. Changes wait until it is back.
-- "The status is not available right now" in the tab means that Backstage could not read the status API. `make status-api-install` in `bootstrap/k3s` installs it again and checks it.
+- "The status is not available right now" in the tab means that Backstage could not read the status API. Restart it first.
+
+        kubectl -n status-api rollout restart deployment/status-api
+        kubectl -n status-api rollout status deployment/status-api
+
+  If the pod shows ErrImageNeverPull, its image is not on the server, for example after a restore. Then run these in `bootstrap/k3s`, one after the other. The last one also checks the answers.
+
+        make status-api-build
+        make status-api-image
+        make status-api-install

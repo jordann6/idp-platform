@@ -43,11 +43,14 @@ const answer: Answer = {
         label: '20 GB storage',
         usd: 2.3,
         onlyWhenBusy: false,
+        confirmed: false,
         source: 'https://prices.example',
         read: '2026-12-24',
       },
     ],
+    unknown: [],
     unpriced: ['Service web: logs'],
+    warnings: ['Some prices are old.'],
     notes: ['This is not a bill.'],
     pricesRead: '2026-12-24',
     calculatedAt: '2026-12-25T00:00:00Z',
@@ -119,7 +122,14 @@ describe('StatusPage', () => {
       signals: { health: signal(state, 'About health.') },
     };
     show(
-      jest.fn(async () => reply(true, { ...answer, status, scorecard: [] })),
+      jest.fn(async () =>
+        reply(true, {
+          ...answer,
+          status,
+          scorecard: [],
+          cost: { ...answer.cost, warnings: [] },
+        }),
+      ),
     );
     await screen.findByText('About health.');
     const marks = screen.getAllByLabelText(/^Status /);
@@ -139,12 +149,18 @@ describe('StatusPage', () => {
     ).toHaveAttribute('href', 'https://prices.example');
     expect(screen.getByText('Service web: logs')).toBeInTheDocument();
     expect(screen.getByText('This is not a bill.')).toBeInTheDocument();
+    expect(screen.getByText('Some prices are old.')).toBeInTheDocument();
+    expect(
+      screen.getByText(/20 GB storage, \$2.30, not confirmed/),
+    ).toBeInTheDocument();
   });
 
   it('shows no amount as the total when a part has no price', async () => {
-    const cost = { ...answer.cost, idle: null, busy: null };
+    const unknown = ['Database orders'];
+    const cost = { ...answer.cost, idle: null, busy: null, unknown };
     show(jest.fn(async () => reply(true, { ...answer, cost })));
     expect(await screen.findByText(/^Unknown, a part/)).toBeInTheDocument();
+    expect(screen.getByText('Price not known')).toBeInTheDocument();
     expect(screen.queryByText(/^About/)).not.toBeInTheDocument();
   });
 

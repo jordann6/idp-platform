@@ -1,4 +1,9 @@
-import { ANNOTATION_ORIGIN_LOCATION, Entity } from '@backstage/catalog-model';
+import {
+  ANNOTATION_ORIGIN_LOCATION,
+  Entity,
+  parseEntityRef,
+  stringifyEntityRef,
+} from '@backstage/catalog-model';
 import {
   NotAllowedError,
   NotFoundError,
@@ -12,6 +17,7 @@ import { ScorecardItem, ServiceStatus } from './types';
 
 const CLAIM = 'platform.jordandesigns.io/claim';
 const SIZE = 'platform.jordandesigns.io/size';
+const CLOUD = 'platform.jordandesigns.io/cloud';
 const LABEL = '[a-z](?:[a-z0-9-]{0,28}[a-z0-9])?';
 const CLAIM_PATH = new RegExp(
   `^claims/(${LABEL})/(${LABEL})\\.webservice\\.yaml$`,
@@ -115,24 +121,52 @@ export async function lookup(
   const parts: Priced[] = [
     { kind: 'webservice', name, size: service.metadata.annotations?.[SIZE] },
   ];
-  const dependsOn = service.spec?.dependsOn;
   const prefix = `resource:default/${team}-`;
-  for (const ref of Array.isArray(dependsOn) ? dependsOn : []) {
-    if (typeof ref !== 'string' || !ref.startsWith(prefix)) continue;
+  for (const ref of resources(service)) {
+    if (!ref?.startsWith(prefix)) {
+      parts.push({ kind: 'other' });
+      continue;
+    }
     const database = ref.slice(prefix.length);
     const found = await trusted(ref);
-    const own =
+    const facts = found?.metadata.annotations;
+    const usable =
       found?.spec?.owner === `group:default/${team}` &&
-      found.metadata.annotations?.[CLAIM] === `claims/${team}/${database}.yaml`;
+      facts?.[CLAIM] === `claims/${team}/${database}.yaml` &&
+      facts[CLOUD] === status.cloud;
     parts.push({
       kind: 'database',
       name: database,
-      size: own ? found.metadata.annotations?.[SIZE] : undefined,
+      size: usable ? facts?.[SIZE] : undefined,
     });
+  }
+  // The claim in the cluster has a database. One that the catalog entry leaves
+  // out must not make the total look complete.
+  if (status.signals.database && !parts.some(p => p.kind === 'database')) {
+    parts.push({ kind: 'other' });
   }
   return {
     status,
     scorecard: scorecard(service, status, owner?.kind === 'Group'),
     cost: estimate(status.cloud, parts),
   };
+}
+
+/** Each resource the service depends on, once. Undefined for one nobody can read. */
+function resources(service: Entity): Set<string | undefined> {
+  const dependsOn = service.spec?.dependsOn;
+  const refs = new Set<string | undefined>();
+  for (const raw of Array.isArray(dependsOn) ? dependsOn : []) {
+    try {
+      const ref = parseEntityRef(raw as string, {
+        defaultNamespace: 'default',
+      });
+      if (ref.kind.toLowerCase() === 'resource') {
+        refs.add(stringifyEntityRef(ref));
+      }
+    } catch {
+      refs.add(undefined);
+    }
+  }
+  return refs;
 }

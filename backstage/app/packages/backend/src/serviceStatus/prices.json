@@ -238,7 +238,8 @@
         ],
         "unpriced": [
           "logs, load balancer capacity and data transfer, which depend on use",
-          "the shared load balancer and network endpoints, which the platform pays for"
+          "the shared load balancer and network endpoints, which the platform pays for",
+          "storage of the image copy in the cloud's own registry"
         ]
       }
     },
@@ -331,7 +332,8 @@
         ],
         "unpriced": [
           "requests, logs and data transfer, which depend on use",
-          "the shared Container Apps environment, which the platform pays for"
+          "the shared Container Apps environment, which the platform pays for",
+          "storage of the image copy in the cloud's own registry"
         ]
       }
     },
@@ -431,7 +433,10 @@
             "only_when_busy": true
           }
         ],
-        "unpriced": ["requests, logs and data transfer, which depend on use"]
+        "unpriced": [
+          "requests, logs and data transfer, which depend on use",
+          "storage of the image copy in the cloud's own registry"
+        ]
       }
     }
   }

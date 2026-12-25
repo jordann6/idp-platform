@@ -56,10 +56,13 @@ export type Answer = {
       label: string;
       usd: number;
       onlyWhenBusy: boolean;
+      confirmed: boolean;
       source: string;
       read: string;
     }[];
+    unknown: string[];
     unpriced: string[];
+    warnings: string[];
     notes: string[];
     pricesRead: string | null;
     calculatedAt: string;
@@ -126,18 +129,28 @@ function CostCard({ cost }: { cost: Answer['cost'] }) {
       )}`}
     >
       <Typography variant="h6">{total(cost)}</Typography>
+      {cost.warnings.map(warning => (
+        <Typography key={warning} variant="body2">
+          <StatusWarning>{warning}</StatusWarning>
+        </Typography>
+      ))}
       <Table size="small">
         <TableBody>
           {cost.lines.map(line => (
             <Row key={`${line.part} ${line.label}`} label={line.part}>
               {`${line.label}, ${usd(line.usd)}${
                 line.onlyWhenBusy ? ' when busy' : ''
-              }, `}
+              }${line.confirmed ? '' : ', not confirmed'}, `}
               <Link to={line.source}>{`price read ${line.read}`}</Link>
             </Row>
           ))}
+          {cost.unknown.map(text => (
+            <Row key={text} label="Price not known">
+              {text}
+            </Row>
+          ))}
           {cost.unpriced.map(text => (
-            <Row key={text} label="Not priced">
+            <Row key={text} label="Not included">
               {text}
             </Row>
           ))}

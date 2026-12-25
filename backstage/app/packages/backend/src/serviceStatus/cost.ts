@@ -21,12 +21,14 @@ type Workload = Record<'common' | (typeof SIZES)[number], Item[]> & {
   unpriced: string[];
 };
 
-/** Something the claims in git ask for. A size that is not known stays unpriced. */
-export type Priced = {
-  kind: 'webservice' | 'database';
-  name: string;
-  size: string | undefined;
-};
+/** What the service runs on. other is something that cannot be named or priced. */
+export type Priced =
+  | {
+      kind: 'webservice' | 'database';
+      name: string;
+      size: string | undefined;
+    }
+  | { kind: 'other' };
 export type CostLine = {
   part: string;
   label: string;
@@ -41,7 +43,12 @@ export type CostEstimate = {
   idle: number | null;
   busy: number | null;
   lines: CostLine[];
+  /** Parts whose price is not known, which is why there is no total. */
+  unknown: string[];
+  /** Costs that depend on use, or that the platform pays for. */
   unpriced: string[];
+  /** What makes the total less sure. The page shows these next to it. */
+  warnings: string[];
   notes: string[];
   /** The day the oldest price used here was read. */
   pricesRead: string | null;
@@ -57,9 +64,15 @@ export function estimate(
   now: Date = new Date(),
 ): CostEstimate {
   const lines: CostLine[] = [];
+  const unknown: string[] = [];
   const unpriced: string[] = [];
-  let complete = parts.length > 0;
   for (const part of parts) {
+    if (part.kind === 'other') {
+      unknown.push(
+        'Something this service depends on that the catalog does not describe',
+      );
+      continue;
+    }
     const what =
       part.kind === 'database'
         ? `Database ${part.name}`
@@ -67,12 +80,7 @@ export function estimate(
     const knownCloud = CLOUDS.find(c => c === cloud);
     const size = SIZES.find(s => s === part.size);
     if (!knownCloud || !size) {
-      complete = false;
-      unpriced.push(
-        `${what}, because its ${
-          knownCloud ? 'size' : 'cloud'
-        } is not in the catalog`,
-      );
+      unknown.push(`${what}, whose size or cloud is not known`);
       continue;
     }
     const workload = prices.workloads[knownCloud][
@@ -93,8 +101,13 @@ export function estimate(
     unpriced.push(...workload.unpriced.map(text => `${what}: ${text}`));
   }
 
+  // Named once, however many there are.
+  const unknownParts = [...new Set(unknown)];
+
   const sum = (some: CostLine[]) =>
-    complete ? round(some.reduce((total, l) => total + l.usd, 0)) : null;
+    parts.length && !unknown.length
+      ? round(some.reduce((total, l) => total + l.usd, 0))
+      : null;
   const pricesRead = lines.map(l => l.read).sort()[0] ?? null;
   const notes = [
     'List prices without free allowances, discounts or tax. This is not a bill or a cap.',
@@ -107,14 +120,15 @@ export function estimate(
   if (parts.some(p => p.kind === 'database')) {
     notes.push('A database that other services share is counted in full here.');
   }
+  const warnings: string[] = [];
   if (lines.some(l => !l.confirmed)) {
-    notes.push('Some prices are not confirmed for the region in use.');
+    warnings.push('Some prices are not confirmed for the region in use.');
   }
   if (
     pricesRead &&
     now.getTime() - Date.parse(pricesRead) > OLD_AFTER_DAYS * 86_400_000
   ) {
-    notes.push(
+    warnings.push(
       `Some prices are more than ${OLD_AFTER_DAYS} days old and need to be read again.`,
     );
   }
@@ -122,7 +136,9 @@ export function estimate(
     idle: sum(lines.filter(l => !l.onlyWhenBusy)),
     busy: sum(lines),
     lines: lines.map(l => ({ ...l, usd: round(l.usd) })),
+    unknown: unknownParts,
     unpriced,
+    warnings,
     notes,
     pricesRead,
     calculatedAt: now.toISOString(),

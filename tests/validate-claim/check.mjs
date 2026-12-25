@@ -86,6 +86,9 @@ metadata:
     platform.jordandesigns.io/database: orders
     platform.jordandesigns.io/cost-center: cc-1001
     platform.jordandesigns.io/requested-by: jordann6
+spec:
+  dependsOn:
+    - resource:default/${team}-orders
 `;
 const database = (team, cloud) => `apiVersion: platform.jordandesigns.io/v1alpha1
 kind: Database
@@ -176,6 +179,10 @@ const cases = [
   ["a closed cost center", edit(loose, "cc-1001", "cc-9999"), 1, ["policy/restrict-cost-centers"]],
   ["a tag in place of a digest", edit(loose, signed, "public.ecr.aws/docker/library/nginx:1.27"), 1, ["schema/schema"]],
   ["a mismatched catalog entity", edit(svc(), "maxInstances: 1", "maxInstances: 3"), 1, ["pairing/check-claim-entities"], { text: "maxInstances is '3'" }],
+  ["a repository entity without its size", svc({ entity: serviceEntity("team-demo", "aws").replace(/^.*\/size: small\n/m, "") }), 1, ["pairing/check-claim-entities"], { text: "size is 'small'" }],
+  ["an entity with another size", svc({ entity: `${plainEntity}  annotations:\n    platform.jordandesigns.io/size: large\nspec:\n  dependsOn:\n    - resource:default/team-demo-orders\n` }), 1, ["pairing/check-claim-entities"], { text: "size is 'small'" }],
+  ["an entity with a size that leaves the database out", svc({ entity: `${plainEntity}  annotations:\n    platform.jordandesigns.io/size: small\n` }), 1, ["pairing/check-claim-entities"], { text: "dependsOn names ''" }],
+  ["a claim that leaves the size to its default", { ...edit(svc(), "  size: small\n", ""), entity: serviceEntity("team-demo", "aws") }, 3, []],
   ["a missing catalog entity", svc({ entity: null }), 1, ["pairing/check-claim-entities"], { text: "missing catalog entity" }],
   ["a catalog entity that is not YAML", svc({ entity: "metadata: [\n" }), 1, ["pairing/entity-yaml"]],
   ["two documents in one file", svc({ claim: `${service("team-demo", "aws")}---\n${database("team-demo", "aws")}` }), 1, ["parse/one-document"]],

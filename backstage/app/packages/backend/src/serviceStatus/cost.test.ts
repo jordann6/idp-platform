@@ -40,27 +40,46 @@ describe('estimate', () => {
   });
 
   it.each([
-    ['aws', [web('small'), db()], /orders, because its size/],
-    ['aws', [web('huge')], /web, because its size/],
-    ['unknown', [web('small')], /web, because its cloud/],
+    ['aws', [web('small'), db()], /Database orders, whose size/],
+    ['aws', [web('huge')], /Service web, whose size/],
+    ['unknown', [web('small')], /Service web, whose size or cloud/],
   ])('gives no total when a part has no price (%s)', (cloud, parts, why) => {
     const cost = estimate(cloud, parts as Priced[], day);
     expect([cost.idle, cost.busy]).toEqual([null, null]);
-    expect(cost.unpriced.join()).toMatch(why as RegExp);
+    expect(cost.unknown.join()).toMatch(why as RegExp);
   });
 
   it('says when prices are old or not confirmed', () => {
-    const now = estimate('gcp', [db('small')], day).notes.join();
+    const now = estimate('gcp', [db('small')], day).warnings.join();
     expect(now).toMatch(/not confirmed/);
     expect(now).not.toMatch(/read again/);
     const later = new Date('2027-06-01');
-    expect(estimate('aws', [db('small')], later).notes.join()).toMatch(
+    expect(estimate('aws', [db('small')], later).warnings.join()).toMatch(
       /read again/,
     );
   });
 });
 
 describe('the price table', () => {
+  // Worked out apart from the table, so a wrong price or quantity shows here.
+  it.each([
+    ['aws', 'webservice', [7.21, 14.42, 28.84]],
+    ['aws', 'database', [14.38, 29.51, 59.35]],
+    ['azure', 'webservice', [19.71, 39.42, 78.84]],
+    ['azure', 'database', [16.09, 57, 144.66]],
+    ['gcp', 'webservice', [66.36, 69.64, 139.28]],
+    ['gcp', 'database', [11.13, 34.11, 115.68]],
+  ] as const)(
+    'gives the known totals on %s for a %s',
+    (cloud, kind, totals) => {
+      expect(
+        SIZES.map(
+          size => estimate(cloud, [{ kind, name: 'x', size }], day).busy,
+        ),
+      ).toEqual(totals);
+    },
+  );
+
   it('prices every size on every cloud, each with a source and a day', () => {
     for (const cloud of CLOUDS) {
       for (const kind of KINDS) {
@@ -80,7 +99,7 @@ describe('the price table', () => {
   });
 
   // What each Composition creates for a size, as written there. A change there
-  // fails here, so the table cannot fall behind unseen.
+  // fails here, and the totals above then have to change with the table.
   const composition = (file: string) =>
     readFileSync(
       join(
