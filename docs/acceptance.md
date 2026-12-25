@@ -209,7 +209,7 @@ gcloud run services describe idp-$NS-$NAME --region us-east1 --project $(terrafo
 az containerapp revision list -n idp-$NS-$NAME -g rg-idp-platform-us-east-apps --query '[].{name:name,active:properties.active,health:properties.healthState,traffic:properties.trafficWeight}' -o table
 ```
 
-Record also, over 15 minutes after the rollback, how many ECS deployments the provider starts. ADR-0022 leaves open whether the provider reasserts the broken task definition after ECS rolls back. A loop is recorded as a finding with an ADR amendment, and does not by itself fail the scenario.
+Record also, over 15 minutes after the rollback, how many ECS deployments the provider starts. ADR-0022 leaves open whether the provider reasserts the broken task definition after ECS rolls back. A repeated update fails the scenario and needs an ADR amendment. That is more than one provider update of this service in the whole test, any provider update of it after the rollback, or more than one ModifyRule on its listener rule. The same holds on GCP and Azure, counted from the moment the claim reads RolloutFailed. The count is evidence only once the audit log has caught up, which takes a newer event in it and a read after its known lag. In a quiet account no newer event may come, and then the check stays not observed and is no pass.
 
 AWS run, 2026-12-21, partial (ADR-0029). The circuit breaker rolled back and v1 kept serving, but the WebService stayed Ready=True through the failure, and the provider reapplied the broken task definition twice in the 15 minutes after the rollback. The fixes are in the ADR-0022 amendment of 2026-12-21 (PR #35). The re-run must also show the claim's ReleaseReady condition reading RolloutFailed with a sanitized reason, no UpdateService by idp-crossplane after the rollback, and no ModifyRule loop on the listener rule.
 
@@ -218,6 +218,8 @@ AWS re-run, 2026-12-23, PASS on the claim and the cloud (ADR-0029). ReleaseReady
 Azure run, 2026-12-24, FAIL (ADR-0029). The claim read Ready=True and Released on a revision that never became ready, because Azure reports the update as succeeded once it accepts it. There was no retry, and v1 answered every poll that reached it, with gaps in the polling while the Mac slept. The 23502 log line was not captured. The status is left as it is by decision, so B3 stays failed on Azure until a read-only checker for latestReadyRevisionName exists and the scenario is rerun.
 
 GCP run, 2026-12-24, PASS (ADR-0029). ReleaseReady read RollingOut and then RolloutFailed, the provider sent one UpdateService in 17 minutes, 23502 was in the logs, and none of 437 polls failed. The status message first carried the project ID. PR #64 fixed that and was shown live on the same failed release. The service page was not opened.
+
+Note, 2026-12-24. The scenario runner judges this recording as a fail, because it counts every message of the run and the first ones carried the project ID. The PASS above is the result as judged at the time. B3 on GCP is repeated in the next live session, and that run decides the result.
 
 ### B4. Rollback
 

@@ -1,0 +1,2 @@
+01:30:06 ok=1 live message: RolloutFailed the release of revision idp-team-data-orders-api-00003-hqm failed and is not retried; Cloud Run serves idp-team-data-orders-api-00002-j5w. Deploy another digest to recover. Cloud Run: The user-provided container failed the configured startup probe checks. Logs for this revision might contain more information.
+provider updates since the B3 merge (want 1): 1

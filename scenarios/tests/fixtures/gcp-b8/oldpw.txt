@@ -1,0 +1,17 @@
+one request before rotation: 200
+  40 500
+28P01 log lines since 2026-12-24T01:48:07Z:
+2026-12-24T01:48:08.216317Z	fail: Microsoft.AspNetCore.Server.Kestrel[13] Connection id "0HNR1BP7N6JSP", Request id "0HNR1BP7N6JSP:00000001": An unhandled exception was thrown by the application. Npgsql.PostgresException
+2026-12-24T01:48:08.215282Z	fail: Microsoft.AspNetCore.Server.Kestrel[13] Connection id "0HNR1BP7N6JSS", Request id "0HNR1BP7N6JSS:00000001": An unhandled exception was thrown by the application. Npgsql.PostgresException
+2026-12-24T01:48:08.211291Z	fail: Microsoft.AspNetCore.Server.Kestrel[13] Connection id "0HNR1BP7N6JSU", Request id "0HNR1BP7N6JSU:00000001": An unhandled exception was thrown by the application. Npgsql.PostgresException
+Deleting [idp-throwaway-b8-proof]...
+..............done.
+Deleted service [idp-throwaway-b8-proof].
+left: idp-team-data-orders-api
+== full log check, throwaway on secret version 1 (old password)
+2026-12-24T01:48:07.948348Z
+2026-12-24T01:48:08.216317Z
+entries with 28P01: 40, before the rotation: 0
+28P01: password authentication failed for user "app_admin"    at Npgsql.Internal.NpgsqlConnector.ReadMessageLong(Boolean async, DataRowLoadingMode dataRowLoadingMode, Boolean readingNotifications, Boolean isReadingPrependedMessage)    at System.Runtime.CompilerServices.PoolingAsyncValueTaskMethodBuilder`1.StateMachineBox`1.System.Threading.Tasks.Sources.IValueTaskSource<TResult>.GetResult(Int16 token)    at Npgsql.Internal.NpgsqlConnector.AuthenticateSASL(List`1 mechanisms, String username, Boolean async, CancellationToken cancellationToken)    at Npgsql.Internal.NpgsqlConnector.Authenticate(String username, NpgsqlTimeout timeout, Boolean async, CancellationToken cancellationToken)    at Npgsql.Internal.NpgsqlConnector.<Open>g__OpenCore|207_0(NpgsqlConnector conn, String username, SslMode sslMode, GssEncryptionMode gssEncMode, NpgsqlTimeout timeout, Boolean async, CancellationToken cancellationToken)    at Npgsql.Internal.NpgsqlConnector.Open(NpgsqlTimeout timeout, Boolean async, CancellationToken cancellationToken)    at Npgsql.PoolingDataSource.OpenNewConnector(NpgsqlConnection conn, NpgsqlTimeout timeout, Boolean async, CancellationToken cancellationToken)    at Npgsql.PoolingDataSource.<Get>g__RentAsync|33_0(NpgsqlConnection conn, NpgsqlTimeout timeout, Boolean async, CancellationToken cancellationToken)    at Npgsql.NpgsqlConnection.<Open>g__OpenAsync|38_0(Boolean async, CancellationToken cancellationToken)    at Npgsql.NpgsqlDataSourceCommand.ExecuteReader(Boolean async, CommandBehavior behavior, CancellationToken cancellationToken)    at App.Items.<>c.<<Map>b__1_1>d.MoveNext() in /src/src/App/Items.cs:line 42 --- End of stack trace from previous location ---    at App.Items.<>c.<<Map>b__1_1>d.MoveNext() in /src/src/App/Items.cs:line 43 --- End of stack trace from previous location ---    at Microsoft.AspNetCore.Http.RequestDelegateFactory.ExecuteTaskResult[T](Task`1 task, HttpContext httpContext)    at Microsoft.AspNetCore.Routing.EndpointMiddleware.<Invoke>g__AwaitRequestTask|7_0(Endpoint endpoint, Task requestTask, ILogger logger)    at Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http.HttpProtocol.ProcessRequests[TContext](IHttpApplication`1 application)   Exception data:     Severity: FATAL     SqlState: 28P01     MessageText: password authentication failed for user "app_admin"     File: auth.c     Line: 361     Routine: auth_failed
+request status after rotation:
+  40 500

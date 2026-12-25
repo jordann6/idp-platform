@@ -1,0 +1,7 @@
+merged 2026-12-24T01:06:43Z
+01:06:51 claim[1a2d829ea2b4 Ready=True/Available () ReleaseReady=True/Released (Cloud Run serves revision projects/<project>/locations/us-east1/services/idp-team-data-orders-api/revisions/idp-team-data-orders-api-00002-j5w)] google[00002-j5w 00002-j5w 1a2d829ea2b4]
+01:06:55 claim[bacd967c90c8 Ready=False/Creating (Unready resources: service) ReleaseReady=False/RollingOut (Cloud Run is rolling out this release)] google[00002-j5w 00002-j5w bacd967c90c8]
+01:06:59 claim[bacd967c90c8 Ready=False/Creating (Unready resources: service) ReleaseReady=False/RollingOut (Cloud Run is rolling out this release)] google[00003-hqm 00002-j5w bacd967c90c8]
+01:11:50 claim[bacd967c90c8 Ready=False/Creating (Unready resources: service) ReleaseReady=False/RollingOut (Cloud Run has not accepted this release; the provider's last update failed and is retried)] google[00003-hqm 00002-j5w bacd967c90c8]
+01:11:54 claim[bacd967c90c8 Ready=False/Creating (Unready resources: service) ReleaseReady=False/RolloutFailed (the release of revision projects/<project>/locations/us-east1/services/idp-team-data-orders-api/revisions/idp-team-data-orders-api-00003-hqm failed and is not retried; Cloud Run serves projects/<project>/locations/us-east1/services/idp-team-dat)] google[00003-hqm 00002-j5w bacd967c90c8]
+RESULT released=0 polls=525 failed_ready=0 failed_row=0

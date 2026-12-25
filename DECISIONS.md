@@ -19,7 +19,7 @@ Decision. The shapes live in contracts/ as JSON Schema with examples, and script
 - Released means the cloud confirmed that the new revision is ready. Accepted alone reads rolling-out.
 - Signals from GitOps, infrastructure and health stay separate, and an unreadable source reads unknown, never ok.
 - The caller's team comes from the verified token. Another team's path answers 403 before the cluster is read.
-- validate-claim exits 2 when a check could not run, and callers treat that as a refusal.
+- validate-claim exits 2 when a check could not run, and callers treat that as a refusal. It exits 3 when `--offline` skipped the image signature, so only 0 is a pass.
 - A scenario check with no evidence makes the run inconclusive, never a pass.
 
 Consequences. A breaking change needs a new apiVersion. The Azure readiness checker has to exist before any Azure service can read released through the status API.

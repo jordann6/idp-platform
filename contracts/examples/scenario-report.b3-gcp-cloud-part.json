@@ -1,0 +1,68 @@
+{
+  "apiVersion": "scenario.platform.jordandesigns.io/v1",
+  "kind": "ScenarioReport",
+  "runId": "example-b3-gcp",
+  "commit": "0000000000000000000000000000000000000000",
+  "environment": "dev",
+  "cloud": "gcp",
+  "scenario": "B3",
+  "startedAt": "2026-12-24T01:03:17Z",
+  "finishedAt": "2026-12-24T01:30:06Z",
+  "result": "inconclusive",
+  "checks": [
+    {
+      "name": "failure reported",
+      "expected": "ReleaseReady reads False RolloutFailed",
+      "observed": "RolloutFailed from 01:11:54Z",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#claim"
+      ]
+    },
+    {
+      "name": "service page",
+      "expected": "the failure with a sanitized reason",
+      "observed": "the service page was not read",
+      "result": "not-observed",
+      "evidence": []
+    }
+  ],
+  "timings": [],
+  "availability": {
+    "polls": 437,
+    "failed": 0,
+    "longestGapSeconds": 3,
+    "firstFailure": null,
+    "lastFailure": null
+  },
+  "cleanup": {
+    "result": "not-run",
+    "leftovers": [],
+    "reason": "B3 leaves the service in place for B4"
+  },
+  "deployment": "0123456789ab",
+  "scope": {
+    "name": "cloud",
+    "result": "pass",
+    "leftOut": [
+      "service page"
+    ]
+  },
+  "findings": [
+    "the first status message carried the project ID"
+  ],
+  "accepted": [
+    {
+      "scenario": "B2",
+      "reason": "its last report is inconclusive"
+    }
+  ],
+  "basedOn": [
+    {
+      "scenario": "B1",
+      "runId": "example-b1-gcp",
+      "result": "pass"
+    }
+  ],
+  "sanitized": true
+}
