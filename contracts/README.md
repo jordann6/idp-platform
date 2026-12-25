@@ -50,6 +50,7 @@ Read only. It answers from the cluster and never holds a cloud credential.
 - A claim sets only what the templates write. In metadata that is name and namespace, and in spec.crossplane it is the cloud label. The file is named after the claim, is a regular file, and is at most 64 KB.
 - `scripts/check-claim-entities.sh` refuses anything else under claims/, because Argo CD would load it.
 - In CI a changed claim must pass the base commit's validator, with the base's policies, XRDs and npm packages, and then this commit's. The base commit judges before any other code from the pull request runs, and its refusal ends the job. A rule change that a claim needs is merged first.
+- Only a pull request into main can pass the templates job. A check result stays with its commit, so one from another branch would survive a switch to main. After switching the target, close and open the pull request again.
 
 Known gaps
 

@@ -20,7 +20,7 @@ const at = (day, time) => `${day}T${time}Z`;
 const COMMIT = '0'.repeat(40);
 
 function start(out, run) {
-  return Recording.create(out, { runId: `replay-${run.scenario}-${run.cloud}`.toLowerCase(), commit: COMMIT, environment: 'dev', scope: 'cloud', recording: 'changes', clock: { offsetSeconds: 0, endOffsetSeconds: 0, note: 'not measured on that day, taken as equal' }, ...run });
+  return Recording.create(out, { runId: `replay-${run.scenario}-${run.cloud}`.toLowerCase(), commit: COMMIT, environment: 'dev', scope: 'cloud', recording: 'changes', imported: true, clock: { offsetSeconds: 0, endOffsetSeconds: 0, note: 'not measured on that day, taken as equal' }, ...run });
 }
 
 // 01:06:51 claim[<digest> Ready=... ReleaseReady=.../<reason> (<message>)] google[<latest> <ready> <digest>]

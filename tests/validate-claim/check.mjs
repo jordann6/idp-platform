@@ -416,8 +416,15 @@ async function pullRequests() {
       writeFileSync(main, `process.exit(90);\n${readFileSync(main, "utf8")}`);
       git(t, "add", "-f", "tests/node_modules");
     }, 1],
-    ["comes without its base commit", (t) => write(t, closed), 2, { env: { PR_BASE: "", GITHUB_EVENT_NAME: "pull_request" } }],
-    ["is really a push to main", () => {}, 0, { env: { PR_BASE: "", GITHUB_EVENT_NAME: "push" } }],
+    ["comes without its base commit", (t) => write(t, closed), 2, { env: { PR_BASE: "" } }],
+    ["targets another branch", () => {}, 1, { env: { GITHUB_BASE_REF: "release" } }],
+    ["does not say which branch it targets", () => {}, 1, { env: { GITHUB_BASE_REF: "" } }],
+    ["meets a base commit without a validator", (t) => write(t, svc()), 2, { before: (t) => rmSync(join(t, "scripts/validate-claim")) }],
+    ["is really a push to main", () => {}, 0, { env: { PR_BASE: "", GITHUB_EVENT_NAME: "push", GITHUB_BASE_REF: "", GITHUB_REF: "refs/heads/main" } }],
+    ["is really a manual run on main", () => {}, 0, { env: { PR_BASE: "", GITHUB_EVENT_NAME: "workflow_dispatch", GITHUB_BASE_REF: "", GITHUB_REF: "refs/heads/main" } }],
+    ["is really a manual run on another branch", () => {}, 1, { env: { PR_BASE: "", GITHUB_EVENT_NAME: "workflow_dispatch", GITHUB_BASE_REF: "", GITHUB_REF: "refs/heads/x" } }],
+    ["changes how git checks files out, with a bad claim there", (t) => writeFileSync(join(t, "claims/.gitattributes"), ""), 1, { before: (t) => write(t, closed) }],
+    ["changes how git checks files out, at the root", (t) => writeFileSync(join(t, ".gitattributes"), "x text\n"), 1, { before: (t) => write(t, closed) }],
     ["has a validator that answers valid-offline", (t) => { write(t, svc()); script(t, "scripts/validate-claim", "exit 3"); }, 1],
     ["meets a base validator that answers valid-offline", (t) => write(t, svc()), 1, { before: (t) => script(t, "scripts/validate-claim", "exit 3") }],
     ["adds a link", (t) => symlinkSync("../../README.md", join(t, "claims/team-demo/y.yaml")), 1],
@@ -430,7 +437,7 @@ async function pullRequests() {
     change(repo);
     git(repo, "add", "-A"); git(repo, "commit", "-q", "--allow-empty", "-m", "change");
     if (!existsSync(join(repo, "tests/node_modules"))) symlinkSync(join(root, "tests/node_modules"), join(repo, "tests/node_modules"));
-    const r = await exec("bash", ["scripts/ci-validate-claims.sh"], { cwd: repo, env: { ...process.env, PATH, PR_BASE: base, ...o.env } });
+    const r = await exec("bash", ["scripts/ci-validate-claims.sh"], { cwd: repo, env: { ...process.env, PATH, GITHUB_EVENT_NAME: "pull_request", GITHUB_BASE_REF: "main", PR_BASE: base, ...o.env } });
     const ran = o.never && (r.stdout + r.stderr).includes(o.never);
     report(r.code === exit && !ran, `exit ${exit}  a pull request that ${name}`, [`exit ${r.code}: ${r.stdout}${r.stderr}`]);
   });
