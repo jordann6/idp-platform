@@ -1,0 +1,177 @@
+{
+  "service": {
+    "apiVersion": "platform.jordandesigns.io/v1alpha1",
+    "kind": "WebService",
+    "metadata": {
+      "name": "web-a",
+      "namespace": "team-ops",
+      "generation": 3
+    },
+    "spec": {
+      "costCenter": "cc-1001",
+      "crossplane": {
+        "compositionSelector": {
+          "matchLabels": {
+            "platform.jordandesigns.io/cloud": "azure"
+          }
+        },
+        "resourceRefs": [
+          {
+            "apiVersion": "containerapp.azure.m.upbound.io/v1beta1",
+            "kind": "ContainerApp",
+            "name": "web-a-9f8e7d6c5b4a"
+          }
+        ]
+      },
+      "environment": "dev",
+      "healthPath": "/",
+      "image": "public.ecr.aws/nginx/nginx-unprivileged@sha256:59678856b05324b7f6371f26eb1520be7fcd8bdc8ab380fc4913db8503e5a842",
+      "maxInstances": 1,
+      "owner": "jordann6",
+      "port": 8080,
+      "region": "us-east",
+      "size": "small",
+      "visibility": "public"
+    },
+    "status": {
+      "conditions": [
+        {
+          "lastTransitionTime": "2024-01-01T00:00:00Z",
+          "reason": "WatchCircuitClosed",
+          "status": "True",
+          "type": "Responsive"
+        },
+        {
+          "lastTransitionTime": "2024-01-01T00:00:00Z",
+          "message": "Azure is rolling out release ea815373f321",
+          "reason": "RollingOut",
+          "status": "False",
+          "type": "ReleaseReady"
+        },
+        {
+          "lastTransitionTime": "2024-01-01T00:00:00Z",
+          "reason": "ReconcileSuccess",
+          "status": "True",
+          "type": "Synced",
+          "observedGeneration": 3
+        },
+        {
+          "lastTransitionTime": "2024-01-01T00:00:00Z",
+          "message": "Unready resources: app",
+          "reason": "Creating",
+          "status": "False",
+          "type": "Ready",
+          "observedGeneration": 3
+        }
+      ],
+      "url": "https://idp-team-ops-web-a.example.eastus2.azurecontainerapps.io"
+    }
+  },
+  "managed": [
+    {
+      "apiVersion": "containerapp.azure.m.upbound.io/v1beta1",
+      "kind": "ContainerApp",
+      "metadata": {
+        "annotations": {
+          "crossplane.io/composition-resource-name": "app",
+          "crossplane.io/external-name": "idp-team-ops-web-a",
+          "platform.jordandesigns.io/release": "ea815373f321",
+          "platform.jordandesigns.io/release-baseline": "2024-01-01T00:00:00Z"
+        },
+        "name": "web-a-9f8e7d6c5b4a",
+        "namespace": "team-ops"
+      },
+      "spec": {
+        "forProvider": {
+          "revisionMode": "Single",
+          "containerAppEnvironmentId": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-idp-platform-us-east-apps/providers/Microsoft.App/managedEnvironments/cae-idp-platform-us-east",
+          "identity": {
+            "identityIds": [
+              "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-idp-platform-us-east-apps/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-idp-webservice-runtime"
+            ],
+            "type": "UserAssigned"
+          },
+          "ingress": {
+            "allowInsecureConnections": false,
+            "externalEnabled": true,
+            "targetPort": 8080,
+            "trafficWeight": [
+              {
+                "latestRevision": true,
+                "percentage": 100
+              }
+            ],
+            "transport": "auto"
+          },
+          "registry": [
+            {
+              "identity": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-idp-platform-us-east-apps/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-idp-webservice-runtime",
+              "server": "acridpplatformuseast.azurecr.io"
+            }
+          ],
+          "resourceGroupName": "rg-idp-platform-us-east-apps",
+          "tags": {
+            "CostCenter": "cc-1001",
+            "Environment": "dev",
+            "ManagedBy": "crossplane",
+            "Owner": "jordann6",
+            "Project": "idp-platform",
+            "Release": "ea815373f321",
+            "Team": "team-ops",
+            "WebService": "web-a"
+          },
+          "template": {
+            "container": [
+              {
+                "cpu": 0.25,
+                "image": "acridpplatformuseast.azurecr.io/ecr-public/nginx/nginx-unprivileged@sha256:59678856b05324b7f6371f26eb1520be7fcd8bdc8ab380fc4913db8503e5a842",
+                "memory": "0.5Gi",
+                "name": "app",
+                "startupProbe": [
+                  {
+                    "failureCountThreshold": 10,
+                    "intervalSeconds": 5,
+                    "path": "/",
+                    "port": 8080,
+                    "transport": "HTTP"
+                  }
+                ]
+              }
+            ],
+            "maxReplicas": 1,
+            "minReplicas": 0
+          },
+          "workloadProfileName": "Consumption"
+        },
+        "providerConfigRef": {
+          "kind": "ClusterProviderConfig",
+          "name": "azure"
+        }
+      },
+      "status": {
+        "atProvider": {
+          "tags": {
+            "Release": "aaaaaaaaaaaa"
+          },
+          "ingress": {
+            "fqdn": "idp-team-ops-web-a.example.eastus2.azurecontainerapps.io"
+          }
+        },
+        "conditions": [
+          {
+            "type": "Ready",
+            "status": "True",
+            "reason": "Available",
+            "lastTransitionTime": "2024-01-01T00:00:00Z"
+          },
+          {
+            "type": "LastAsyncOperation",
+            "status": "True",
+            "reason": "Success",
+            "lastTransitionTime": "2024-01-01T00:00:00Z"
+          }
+        ]
+      }
+    }
+  ]
+}

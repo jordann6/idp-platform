@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <!-- No packages. The Kubernetes calls are three GETs and one POST, so a
+       client library would cost more memory than it saves code. -->
+  <ItemGroup>
+    <InternalsVisibleTo Include="StatusApi.Tests" />
+  </ItemGroup>
+</Project>
