@@ -75,13 +75,13 @@ Bootstrap is Terraform, one root at a time with a saved plan, and every root has
 make cp-start
 make cp-tunnel    # leave it running in its own terminal
 make k3s crossplane-install functions
-make argocd-install argocd-root
 make kyverno-install
+make argocd-install argocd-root
 make backstage-build backstage-image backstage-github-apps backstage-oauth backstage-install
 make aws-provider
 ```
 
-The control plane runs only during a session (ADR-0027). A session starts with a saved-plan apply of `bootstrap/aws/egress`, which creates the NAT gateway, then `make cp-start` and `make cp-tunnel`, which serves the API on localhost. It ends with `make cp-stop`, which refuses while any managed resource exists and writes an etcd snapshot to S3 before it stops the instance, and then a destroy of egress. The Backstage image is the platform's own build of `backstage/app`, built on the Mac by `make backstage-build` and carried to the instance by `make backstage-image` (ADR-0019). Providers are installed per cloud (`make aws-provider`, `make azure-provider`, `make gcp-provider`), and the instance holds all three sets at once. Per session modules have their own targets (`make aws-ingress`, `make azure-apps`) and cleanup targets to run before they are destroyed. A replaced instance is restored from a snapshot with the same OIDC issuer and JWKS, so no cloud trust changes (`make cp-restore`, ADR-0028).
+[docs/runbooks/platform.md](docs/runbooks/platform.md) has the full order, and the steps for recovery, rotation, upgrades and teardown, each with what was really run. The control plane runs only during a session (ADR-0027). A session starts with a saved-plan apply of `bootstrap/aws/egress`, which creates the NAT gateway, then `make cp-start` and `make cp-tunnel`, which serves the API on localhost. It ends with `make cp-stop`, which refuses while any managed resource exists and writes an etcd snapshot to S3 before it stops the instance, and then a destroy of egress. The Backstage image is the platform's own build of `backstage/app`, built on the Mac by `make backstage-build` and carried to the instance by `make backstage-image` (ADR-0019). Providers are installed per cloud (`make aws-provider`, `make azure-provider`, `make gcp-provider`), and the instance holds all three sets at once. Per session modules have their own targets (`make aws-ingress`, `make azure-apps`) and cleanup targets to run before they are destroyed. A replaced instance is restored from a snapshot with the same OIDC issuer and JWKS, so no cloud trust changes (`make cp-restore`, ADR-0028).
 
 ## Status
 
