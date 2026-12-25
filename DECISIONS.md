@@ -757,7 +757,7 @@ The condition. ReleaseReady is True only when all of these hold.
 - On the observed service: ingress, invokerIamDisabled and the seven platform labels are what this claim asks for.
 - Google's own state: reconciling is not true, terminalCondition is CONDITION_SUCCEEDED, observedGeneration is set and equals generation, and the latest created revision is the latest ready one.
 - The provider's own conditions on the V2Service: Synced is True and not about an older generation, and LastAsyncOperation is not False.
-- The V2Service is not being deleted.
+- The V2Service is not being deleted. A claim being deleted keeps its last value until it is gone, because Crossplane no longer runs the Composition for it.
 
 A field the provider does not report counts as not applied, except reconciling, which Google leaves out when it is false.
 
@@ -779,7 +779,7 @@ Limits.
 - A provider that cannot reach Google now makes a serving service read Unknown and not Ready until its next good read. The service itself is not touched.
 - A claim changed and changed back while the first change is still being applied can read Released until that operation ends. The provider skips its read while its own operation runs and reports Synced=True, and nothing on the V2Service says so. It then reads RollingOut until the claim is applied.
 - AWS and Azure were checked the same way and not changed. On AWS a change of healthPath, which is on the target group, or of owner, which is only a tag, renders Released at once, because the condition follows the task definition. A size change does not, maxInstances changes nothing there, and visibility internal is refused while the internal load balancer is off. On Azure healthPath, size, visibility and maxInstances are part of the release tag and read RollingOut, and only owner renders Released at once.
-- Traffic is not compared. If someone moves traffic to an older revision outside the platform, the service still reads Released.
+- Traffic is not compared. If someone moves traffic to an older revision outside the platform, the service still reads Released, and so does the next release, which would get no traffic either.
 - A claim the pipeline refuses, such as an image from another registry, keeps its last ReleaseReady. The claim's own Synced says False.
 - Unproven until a live run: that a settled service reads Released at all, each changed field on a real service, how long the provider shows a refusal, that the two generations match, and that a removed databaseRef takes the service off the network for good.
 
