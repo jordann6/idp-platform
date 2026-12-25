@@ -1,0 +1,29 @@
+# Lets Backstage's own backend ask for a short-lived token of a team's
+# status-caller, after it looked up the signed-in person's team in the catalog
+# (ADR-0031). A status-caller can read nothing in the cluster. The rule is by
+# name and not by namespace, because the least-privilege-connsecret policy refuses
+# a RoleBinding in a team namespace for an account from another namespace. So
+# whoever controls the Backstage pod can read every team's status, and nothing more
+# through this.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: status-api-backstage-caller
+rules:
+  - apiGroups: [""]
+    resources: [serviceaccounts/token]
+    resourceNames: [status-caller]
+    verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: status-api-backstage-caller
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: status-api-backstage-caller
+subjects:
+  - kind: ServiceAccount
+    name: backstage
+    namespace: backstage

@@ -607,3 +607,35 @@ backstage-install:
 	helm repo add backstage https://backstage.github.io/charts --force-update
 	@test -n "$(BACKSTAGE_IMAGE_TAG)" || (echo "backstage/app is not committed, so there is no image tag. Commit it first." && exit 1)
 	helm upgrade --install backstage backstage/backstage --version $(BACKSTAGE_CHART_VERSION) --namespace backstage --create-namespace --kubeconfig $(KUBECONFIG) --kube-context idp-k3s --values backstage/values.yaml --set backstage.image.tag=$(BACKSTAGE_IMAGE_TAG) --wait --timeout 10m
+
+# The status API (ADR-0031), carried to the instance like the Backstage image
+# and tagged with the git tree hash of its folder. Order for a session:
+# status-api-build, then with the tunnel up status-api-image and, once Argo CD,
+# the team apps and Backstage are there, status-api-install.
+STATUS_API           := ../../status-api
+STATUS_API_IMAGE_TAG := $(shell git rev-parse --short HEAD:status-api 2>/dev/null)
+STATUS_API_IMAGE_TAR := $(HOME)/.cache/idp-platform/idp-status-api-$(STATUS_API_IMAGE_TAG).tar
+
+.PHONY: status-api-committed status-api-build status-api-image status-api-install status-api-remove
+
+status-api-committed:
+	@test -n "$(STATUS_API_IMAGE_TAG)" || (echo "status-api is not committed, so there is no image tag. Commit it first." && exit 1)
+	@test -z "$$(git status --porcelain -- $(STATUS_API))" || (echo "status-api has uncommitted changes; the tag would not match the image." && exit 1)
+
+status-api-build: status-api-committed
+	docker build --platform linux/arm64 -t idp-status-api:$(STATUS_API_IMAGE_TAG) $(STATUS_API)
+	mkdir -p $(dir $(STATUS_API_IMAGE_TAR))
+	docker save -o $(STATUS_API_IMAGE_TAR) idp-status-api:$(STATUS_API_IMAGE_TAG)
+
+status-api-image: status-api-committed
+	@test -s $(STATUS_API_IMAGE_TAR) || (echo "Missing $(STATUS_API_IMAGE_TAR). Run make status-api-build first." && exit 1)
+	cd ansible && ansible-playbook backstage-image.yml -e image_tar=$(STATUS_API_IMAGE_TAR) $(CP_VARS)
+
+# The GCP project ID has no fixed shape, so the API is told to mask it. It is
+# read here and never committed.
+status-api-install: status-api-committed
+	@project=$$(terraform -chdir=$(GCP_AUTH_TF) output -raw project_id) && test -n "$$project" && \
+	KUBECTL="$(KCTL)" IMAGE=idp-status-api:$(STATUS_API_IMAGE_TAG) MASK_LITERALS="$$project" $(STATUS_API)/scripts/install.sh
+
+status-api-remove:
+	KUBECTL="$(KCTL)" $(STATUS_API)/scripts/remove.sh
