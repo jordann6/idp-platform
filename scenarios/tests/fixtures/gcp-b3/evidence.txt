@@ -1,0 +1,33 @@
+== a
+2026-12-24T01:06:54.478841Z	google.cloud.run.v2.Services.UpdateService	idp-crossplane-provider-gcp@<project>.iam.gserviceaccount.com
+== b
+NAME                                CREATION_TIMESTAMP           STATUS  REASON
+idp-team-data-orders-api-00003-hqm  2026-12-24T01:06:55.133034Z  False   HealthCheckContainerError
+idp-team-data-orders-api-00002-j5w  2026-12-24T00:54:51.997134Z  True
+idp-team-data-orders-api-00001-sld  2026-12-24T00:43:12.994299Z  True    Retired
+== c
+2026-12-24T01:07:00.563203Z	idp-team-data-orders-api-00003-hqm		fail: App.MigrationService[349416890] Migration failed: 23502 column "note" of relation "items" contains null values; retrying in 00:00:01
+2026-12-24T01:07:01.574306Z	idp-team-data-orders-api-00003-hqm		fail: App.MigrationService[349416890] Migration failed: 23502 column "note" of relation "items" contains null values; retrying in 00:00:02
+2026-12-24T01:07:03.583376Z	idp-team-data-orders-api-00003-hqm		fail: App.MigrationService[349416890] Migration failed: 23502 column "note" of relation "items" contains null values; retrying in 00:00:04
+2026-12-24T01:07:07.592673Z	idp-team-data-orders-api-00003-hqm		fail: App.MigrationService[349416890] Migration failed: 23502 column "note" of relation "items" contains null values; retrying in 00:00:08
+2026-12-24T01:07:15.601148Z	idp-team-data-orders-api-00003-hqm		fail: App.MigrationService[349416890] Migration failed: 23502 column "note" of relation "items" contains null values; retrying in 00:00:16
+2026-12-24T01:07:31.610837Z	idp-team-data-orders-api-00003-hqm		fail: App.MigrationService[349416890] Migration failed: 23502 column "note" of relation "items" contains null values; retrying in 00:00:30
+2026-12-24T01:07:54.601452Z	idp-team-data-orders-api-00003-hqm	ERROR	STARTUP HTTP probe failed 12 times consecutively for container "app" on port 8080 path "/healthz/ready". The instance was not started.
+HTTP request returned status 503 Service Unavailable.
+Contents: {"status":"unready","reason":"migration failed: 23502 column \"note\" of relation \"items\" contains null values","release":"v2-broken"}
+2026-12-24T01:07:57.234686Z	idp-team-data-orders-api-00003-hqm		fail: App.MigrationService[349416890] Migration failed: 23502 column "note" of relation "items" contains null values; retrying in 00:00:01
+2026-12-24T01:07:58.243623Z	idp-team-data-orders-api-00003-hqm		fail: App.MigrationService[349416890] Migration failed: 23502 column "note" of relation "items" contains null values; retrying in 00:00:02
+2026-12-24T01:08:00.251187Z	idp-team-data-orders-api-00003-hqm		fail: App.MigrationService[349416890] Migration failed: 23502 column "note" of relation "items" contains null values; retrying in 00:00:04
+2026-12-24T01:08:04.258650Z	idp-team-data-orders-api-00003-hqm		fail: App.MigrationService[349416890] Migration failed: 23502 column "note" of relation "items" contains null values; retrying in 00:00:08
+2026-12-24T01:08:12.266647Z	idp-team-data-orders-api-00003-hqm		fail: App.MigrationService[349416890] Migration failed: 23502 column "note" of relation "items" contains null values; retrying in 00:00:16
+2026-12-24T01:08:28.274836Z	idp-team-data-orders-api-00003-hqm		fail: App.MigrationService[349416890] Migration failed: 23502 column "note" of relation "items" contains null values; retrying in 00:00:30
+2026-12-24T01:08:51.673816Z	idp-team-data-orders-api-00003-hqm	ERROR	STARTUP HTTP probe failed 12 times consecutively for container "app" on port 8080 path "/healthz/ready". The instance was not started.
+HTTP request returned status 503 Service Unavailable.
+Contents: {"status":"unready","reason":"migration failed: 23502 column \"note\" of relation \"items\" contains null values","release":"v2-broken"}
+2026-12-24T01:08:54.238376Z	idp-team-data-orders-api-00003-hqm		fail: App.MigrationService[349416890] Migration failed: 23502 column "note" of relation "items" contains null values; retrying in 00:00:01
+2026-12-24T01:08:55.247344Z	idp-team-data-orders-api-00003-hqm		fail: App.MigrationService[349416890] Migration failed: 23502 column "note" of relation "items" contains null values; retrying in 00:00:02
+2026-12-24T01:08:57.261454Z	idp-team-data-orders-api-00003-hqm		fail: App.MigrationService[349416890] Migration failed: 23502 column "note" of relation "items" contains null values; retrying in 00:00:04
+2026-12-24T01:09:01.270509Z	idp-team-data-orders-api-00003-hqm		fail: App.MigrationService[349416890] Migration failed: 23502 column "note" of relation "items" contains null values; retrying in 00:00:08
+2026-12-24T01:09:09.279080Z	idp-team-data-orders-api-00003-hqm		fail: App.MigrationService[349416890] Migration failed: 23502 column "note" of relation "items" contains null values; retrying in 00:00:16
+2026-12-24T01:09:25.289008Z	idp-team-data-orders-api-00003-hqm		fail: App.MigrationService[349416890] Migration failed: 23502 column "note" of relation "items" contains null values; retrying in 00:00:30
+polls after merge 437 ready_fail 0 row_fail 0

@@ -166,6 +166,22 @@ jobs:
       - run: python3 -B -m unittest test_checker
         working-directory: platform/aws-release-checker
 
+  # The acceptance scenario runner. Replays recorded runs and walks its live
+  # path against stand-ins for every CLI, so it needs no credential and reaches
+  # no cloud.
+  scenario-runner:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - run: npm ci --prefix tests --ignore-scripts --no-audit --no-fund
+      - run: node --test scenarios/tests/*.test.mjs
+
   # v2 Phase 1: offline checks for what the cluster would build. compositions
   # renders every case in tests/render/cases through its Composition with the
   # real functions, validates the XR and every composed resource against the

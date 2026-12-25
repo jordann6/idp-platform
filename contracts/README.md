@@ -52,3 +52,6 @@ One file per scenario, cloud and run (scenario-report.schema.json), next to a re
 - availability records the longest gap between polls, because a poll that slept proves nothing about the gap.
 - A failed run is kept. A rerun gets a new runId.
 - The runner writes a report only after the ID scan is clean, so sanitized is always true.
+- scope is a second verdict on part of the scenario, such as the claim and the cloud without the service page. result always covers the whole scenario, and only result counts for a release.
+- findings lists facts that need a follow-up but do not decide the result. accepted names each scenario whose missing evidence the operator accepted, with the reason, and basedOn names the runs the report relied on. deployment ties reports to one deployment of the service.
+- cleanup.reason says why a cleanup did not run or what is left to do.

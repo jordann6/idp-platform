@@ -1,0 +1,20 @@
+22:15:49 master rv=146762 {"platform.jordandesigns.io/credential-generation":"1"} {}
+22:15:49 rds ["available","1",[]]
+22:15:49 sm [["version-1","AWSCURRENT"]]
+22:15:49 xr {"gen":1,"stGen":1,"stPw":1,"ready":"True 2026-12-23T21:30:55Z","resp":"True 2026-12-23T21:30:54Z "}
+22:15:49 mr [["store-version-g1",1,"True","version-1"]]
+22:15:49 ws   Responsive=True WatchCircuitClosed @2026-12-23T22:12:33Z |    ReleaseReady=True Released @2026-12-23T22:14:23Z | ECS is at steady state on task definition idp-team-demo-orders-api:9 PRIMARY	COMPLETED	idp-team-demo-orders-api:9	1	0	ECS deployment ecs-svc/DEPLOYMENT completed.
+22:17:35 master rv=164409 {"platform.jordandesigns.io/credential-generation":"2"} {}
+22:17:35 rds ["resetting-master-credentials","2",["MasterUserPassword"]]
+22:17:35 xr {"gen":2,"stGen":1,"stPw":2,"ready":"True 2026-12-23T22:17:30Z","resp":"True 2026-12-23T22:17:29Z "}
+22:18:36 rds ["available","2",[]]
+22:19:05 sm [["version-1","AWSPREVIOUS"],["version-2","AWSCURRENT"]]
+22:19:05 xr {"gen":2,"stGen":null,"stPw":2,"ready":"False 2026-12-23T22:19:02Z","resp":"True 2026-12-23T22:19:02Z "}
+22:19:05 mr [["store-version-g2",2,null]]
+22:19:10 xr {"gen":2,"stGen":2,"stPw":2,"ready":"True 2026-12-23T22:19:04Z","resp":"True 2026-12-23T22:19:02Z "}
+22:19:10 mr [["store-version-g2",2,"True","version-2"]]
+22:19:10 ws   Responsive=True WatchCircuitClosed @2026-12-23T22:19:06Z |    ReleaseReady=False RollingOut @2026-12-23T22:19:04Z | ECS is rolling out task definition idp-team-demo-orders-api:9 PRIMARY	IN_PROGRESS	idp-team-demo-orders-api:10	0	0	ECS deployment ecs-svc/DEPLOYMENT in progress.
+22:19:15 ws   Responsive=True WatchCircuitClosed @2026-12-23T22:19:06Z |    ReleaseReady=False RollingOut @2026-12-23T22:19:08Z | ECS is rolling out task definition idp-team-demo-orders-api:10 PRIMARY	IN_PROGRESS	idp-team-demo-orders-api:10	0	0	ECS deployment ecs-svc/DEPLOYMENT in progress.
+22:20:55 ws   Responsive=True WatchCircuitClosed @2026-12-23T22:19:06Z |    ReleaseReady=False RollingOut @2026-12-23T22:19:08Z | ECS is rolling out task definition idp-team-demo-orders-api:10 PRIMARY	IN_PROGRESS	idp-team-demo-orders-api:10	1	0	ECS deployment ecs-svc/DEPLOYMENT in progress.
+22:22:23 ws   Responsive=True WatchCircuitClosed @2026-12-23T22:19:06Z |    ReleaseReady=True Released @2026-12-23T22:22:17Z | ECS is at steady state on task definition idp-team-demo-orders-api:10 PRIMARY	IN_PROGRESS	idp-team-demo-orders-api:10	1	0	ECS deployment ecs-svc/DEPLOYMENT in progress.
+22:22:49 ws   Responsive=True WatchCircuitClosed @2026-12-23T22:19:06Z |    ReleaseReady=True Released @2026-12-23T22:22:17Z | ECS is at steady state on task definition idp-team-demo-orders-api:10 PRIMARY	COMPLETED	idp-team-demo-orders-api:10	1	0	ECS deployment ecs-svc/DEPLOYMENT completed.

@@ -1,0 +1,8 @@
+merged 2026-12-24T01:35:31Z
+01:35:39 claim[bacd967c90c8 Ready=False/Creating (Unready resources: service) ReleaseReady=False/RolloutFailed (the release of revision idp-team-data-orders-api-00003-hqm failed and is not retried; Cloud Run serves idp-team-data-orders-api-00002-j5w. Deploy another digest to recover. Cloud Run: The user-provided container failed the configured startup probe checks. Logs)] google[00003-hqm 00002-j5w bacd967c90c8]
+01:35:43 claim[1a2d829ea2b4 Ready=False/Creating (Unready resources: service) ReleaseReady=False/RollingOut (Cloud Run is rolling out this release)] google[00004-btp 00002-j5w 1a2d829ea2b4]
+01:35:52 claim[1a2d829ea2b4 Ready=False/Creating (Unready resources: service) ReleaseReady=False/RollingOut (Cloud Run is rolling out this release)] google[00004-btp 00004-btp 1a2d829ea2b4]
+01:35:56 claim[1a2d829ea2b4 Ready=True/Available () ReleaseReady=True/Released (Cloud Run serves revision idp-team-data-orders-api-00004-btp)] google[00004-btp 00004-btp 1a2d829ea2b4]
+RESULT released=1 polls=146 failed_ready=0 failed_row=0
+health: {"status":"ready","release":"v1"}
+row 1: {"id":1,"name":"gcp-v1","createdAt":"2026-12-24T00:55:19.354459+00:00"} 200
