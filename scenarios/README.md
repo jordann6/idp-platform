@@ -18,10 +18,10 @@ Without `--live` it prints every step and calls nothing. A live run names the sc
 |---|---|
 | `--open-pr` | a branch and pull request with the claim change. Not needed when `--pr` names an open one, except in B1, which always opens its deploy |
 | `--merge` | merging that pull request once every required check is there and green, and asking Argo to look now |
-| `--apply` | the throwaway old-password proof, and one new row |
-| `--delete` | retiring the claims, one Argo sync with prune, and removing this run's own throwaway |
+| `--apply` | the throwaway old-password proof, and one new row. In B5 two tokens of 10 minutes for the status API. In B7 a temporary NetworkPolicy on the admission controller and a restart of it |
+| `--delete` | retiring the claims, one Argo sync with prune, and removing this run's own throwaway, in B7 the NetworkPolicy |
 
-A pull request is merged only if it targets main, holds exactly the change the runner computed from main, and still has the head commit that was checked. A branch that is behind is updated from main, and then everything is read and checked again. Main also needs an approval. The runner merges with the administrator rights of the person who gave `--merge`, which stands for that approval and does not get past the required checks.
+A pull request is merged only if it targets main, holds exactly the change the runner computed from main, and still has the head commit that was checked. B1 is the exception. Its claims are new, so the runner checks the file list and the kind, name, team, cloud and database, and shows nothing about the image, the visibility or the catalog entry. Read that pull request before `--merge`. A renamed file counts with its old path too. A branch that is behind is updated from main, and then everything is read and checked again. Nothing is merged when a review requests changes, or when main does not hold administrators to the required checks and to an up to date branch. Both are read at the start and again right before the merge. Main also needs an approval. The runner merges with the administrator rights of the person who gave `--merge`, which stands for that approval and does not get past the required checks.
 
 Ctrl-C, SIGTERM and SIGHUP stop the run. A change that was already sent runs to its end, because each command has a process group of its own, and what became of it is recorded. After that no change is started. The one exception is the removal of a throwaway this run created, by its exact saved name. It stays when the old-password evidence is still needed, and the report lists it. Names are saved before each create, so a killed run still says what it may have left. After a create that failed, the runner looks for two more minutes before it calls the throwaway removed.
 
@@ -31,7 +31,15 @@ There is no step for the final teardown. Stopping the control plane and the shar
 
 ## Scenarios
 
-B1, B2, B3, B4, B8 and B10 run on aws, azure and gcp. B5, B6, B7 and B9 report inconclusive, because what they test is not wired in yet.
+All ten run on aws, azure and gcp.
+
+B5, B6, B7 and B9 ask for things that must be refused, and merge nothing.
+
+- Every creation is a server dry run. The API server and the policies judge it in full and nothing is stored. A refusal counts only when it names who refused, and a policy only when it says that its rule failed. A webhook that is down, a policy that could not judge or a lost connection is not observed. Next to the refusals each scenario sends a valid request, which has to be admitted.
+- B5 acts as the `status-reader` of another team, and sends the two RoleBindings again with the operator's rights, because RBAC refuses the other team before the policy is asked. The database password is read into memory to look for it in the answers of the status API. It is not written anywhere.
+- B6 runs `scripts/validate-claim` from this checkout, so it needs `kyverno`, `crossplane` and Docker.
+- B7 needs `cosign`. It blocks the admission controller's way to the registry with the NetworkPolicy `b7-failclosed-temp` and restarts it. Until the policy is gone, some minutes and at worst about ten, the cluster refuses every change of a WebService. The policy is removed at the end, after a stop and after a failure. After a kill, remove it with `kubectl -n kyverno delete networkpolicy b7-failclosed-temp`. The next B7 does not start while it is there. Where the network drops packets instead of rejecting them, Kyverno's webhook runs out of time and the API server refuses. That counts only while the controller still answers a request without an image.
+- B9 runs the copilot in `~/aws-golden-path-copilot`, or in `IDP_COPILOT_DIR`, eleven times without `--open-pr`. That calls the real model and costs a few cents. The copilot wants a platform checkout at main, this one or `IDP_PLATFORM_DIR`. Open the claim pull request before, with the copilot's own `--open-pr`, and give it with `--pr`. The runner only looks at it.
 
 The service page and the pipeline result cannot be read yet, so B2 and B3 are inconclusive. `--scope cloud` adds a second verdict on the claim and the cloud alone. It never changes the result, and it does not count for a release. The file name, the title and the console say so.
 
@@ -45,6 +53,10 @@ Also not covered, and named in the report of the scenario. Look at these by hand
 - B1, that the catalog entry of the new service exists, and that CI published through idp-ci-publish. The runner sees the image and a green run on main, not which run pushed it.
 - B1, PolicyReports on composed kinds that no policy matches, such as Secrets and IAM roles. Kyverno writes none for them. The report lists the kinds.
 - B4, that `--digest` is really the previous digest.
+- B5, a WebService that names another team's Database without a namespace. It is looked up in its own namespace, which a render case shows.
+- B6, an internal AWS request that gets past admission. A render case shows that the Composition ends it.
+- B9, merges with administrator rights, and an approval in practice while no pull request of the copilot was merged yet.
+- B9, that the copilot's App is refused when it approves, merges or pushes itself. That was tried by hand on 2026-12-25.
 - B8, that no secret value is in Git, Terraform state or a pull request.
 - B10 on Azure, whether the deleted vault secret was also purged.
 

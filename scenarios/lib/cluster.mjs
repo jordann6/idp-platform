@@ -8,7 +8,9 @@ import { act, awsEnv, read, readJson } from './exec.mjs';
 import { mainFile, ROOT, withMain, yaml } from './github.mjs';
 
 const K = () => ['--kubeconfig', process.env.IDP_KUBECONFIG ?? join(homedir(), '.kube', 'idp-k3s.yaml'), '--context', 'idp-k3s', '--request-timeout=10s'];
-export const kube = (args, map) => readJson('kubectl', [...K(), ...args, '-o', 'json'], map);
+export const args = (a) => [...K(), ...a];
+export const kubectl = (a, options) => read('kubectl', args(a), options);
+export const kube = (a, map) => readJson('kubectl', args([...a, '-o', 'json']), map);
 const condition = (d, type) => d.status?.conditions?.find((c) => c.type === type);
 const G = 'platform.jordandesigns.io/credential-generation';
 
