@@ -1,0 +1,3 @@
+2026-12-23T23:43:38Z claim=bf048291  | az {"image":"bf048291","latest":"0000001","prov":"Succeeded","ready":"0000001","release":"82676cc7cf36"}
+2026-12-23T23:43:43Z claim=bf048291 Synced=True/ReconcileSuccess Ready=True/Available ReleaseReady=True/Released | az {"image":"bf048291","latest":"0000001","prov":"Succeeded","ready":"0000001","release":"82676cc7cf36"}
+2026-12-24T00:03:30Z claim=60dfe0e0 Synced=True/ReconcileSuccess Ready=True/Available ReleaseReady=True/Released | az {"image":"60dfe0e0","latest":"0000002","prov":"Succeeded","ready":"0000001","release":"710a7d90c93a"}

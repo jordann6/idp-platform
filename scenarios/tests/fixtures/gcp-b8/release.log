@@ -1,0 +1,8 @@
+merged 2026-12-24T01:40:56Z
+01:41:03 claim[1a2d829ea2b4 Ready=True/Available () ReleaseReady=True/Released (Cloud Run serves revision idp-team-data-orders-api-00004-btp)] google[00004-btp 00004-btp 1a2d829ea2b4]
+01:41:20 claim[1a2d829ea2b4 Ready=False/Creating (Unready resources: service) ReleaseReady=False/RollingOut (Cloud Run is rolling out this release)] google[00004-btp 00004-btp 1a2d829ea2b4]
+01:41:32 claim[1a2d829ea2b4 Ready=False/Creating (Unready resources: service) ReleaseReady=False/RollingOut (Cloud Run is rolling out this release)] google[00005-fgz 00004-btp 1a2d829ea2b4]
+01:41:40 claim[1a2d829ea2b4 Ready=False/Creating (Unready resources: service) ReleaseReady=False/RollingOut (Cloud Run is rolling out this release)] google[00005-fgz 00005-fgz 1a2d829ea2b4]
+01:41:44 claim[1a2d829ea2b4 Ready=True/Available () ReleaseReady=True/Released (Cloud Run serves revision idp-team-data-orders-api-00005-fgz)] google[00005-fgz 00005-fgz 1a2d829ea2b4]
+RESULT released=1 polls=296 failed_ready=0 failed_row=1
+polls 184 failed 0 first  last
