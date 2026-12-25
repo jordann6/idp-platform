@@ -15,6 +15,9 @@ locals {
   # cannot reach past the repository segment into the ref.
   subject = "repo:${var.github_org}@${var.github_org_id}/*:ref:${var.publish_ref}"
 
+  # The platform repository itself, by owner and repository ID.
+  platform_repo = "repo:${var.platform_repository}"
+
   repository_arn = "arn:aws:ecr-public::${data.aws_caller_identity.current.account_id}:repository/${var.github_org}/*"
 }
 
@@ -171,4 +174,68 @@ resource "aws_iam_policy" "publish" {
 resource "aws_iam_role_policy_attachment" "publish" {
   role       = aws_iam_role.publish.name
   policy_arn = aws_iam_policy.publish.arn
+}
+
+# Pull-only sign-in for this repository's own checks. Anonymous downloads from
+# ECR Public share a data limit per address with everyone else on GitHub's
+# runners, and image verification failed on it ("Data limit exceeded").
+#
+# Pull request runs may assume this role, so code from a pull request can too.
+# It therefore holds only the two actions a registry login needs: the token
+# identifies the account and can download what is public already. It cannot
+# push, create, tag, delete, or read anything else.
+data "aws_iam_policy_document" "pull_trust" {
+  statement {
+    actions = ["sts:AssumeRoleWithWebIdentity"]
+
+    principals {
+      type        = "Federated"
+      identifiers = [data.aws_iam_openid_connect_provider.github.arn]
+    }
+
+    condition {
+      test     = "StringEquals"
+      variable = "${local.oidc_host}:aud"
+      values   = ["sts.amazonaws.com"]
+    }
+
+    condition {
+      test     = "StringEquals"
+      variable = "${local.oidc_host}:sub"
+      values = [
+        "${local.platform_repo}:pull_request",
+        "${local.platform_repo}:ref:refs/heads/main",
+      ]
+    }
+  }
+}
+
+resource "aws_iam_role" "pull" {
+  name                 = "idp-ci-pull"
+  description          = "Assumed by GitHub Actions in idp-platform to sign in to ECR Public for downloads only."
+  assume_role_policy   = data.aws_iam_policy_document.pull_trust.json
+  max_session_duration = 3600
+}
+
+data "aws_iam_policy_document" "pull" {
+  #checkov:skip=CKV_AWS_107:The ECR Public login token is the purpose of this role, and the role has no other registry action the token could use.
+  #checkov:skip=CKV_AWS_356:Neither action accepts a resource.
+  # Not narrowed by sts:AWSServiceName, for the reason on the publish role.
+  statement {
+    sid       = "PublicRegistryLogin"
+    actions   = ["ecr-public:GetAuthorizationToken", "sts:GetServiceBearerToken"]
+    resources = ["*"]
+
+    condition {
+      test     = "StringEquals"
+      variable = "aws:RequestedRegion"
+      values   = [var.region]
+    }
+  }
+}
+
+resource "aws_iam_role_policy" "pull" {
+  name   = "ecr-public-login"
+  role   = aws_iam_role.pull.id
+  policy = data.aws_iam_policy_document.pull.json
 }

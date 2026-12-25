@@ -384,6 +384,8 @@ Consequences.
 
 ---
 
+CI signs in to ECR Public, 2026-12-25. The image-policy job failed repeatedly with "TOOMANYREQUESTS: Data limit exceeded", the limit on anonymous downloads, and its retries could not outlast it. The image-policy and templates jobs now assume a new role, idp-ci-pull, and sign in first. Pull request runs may assume it, so code in a pull request from this repository can too, which is an exception to the rule that guardrails.yml holds no cloud permission. The role can therefore only request the login token: it has no push, create, delete or read action, and no other role in the account trusts this repository's pull requests (checked the same day). Pull requests from forks get no identity token and stay anonymous, and so does a run whose sign-in fails.
+
 ## ADR-0024: Repo and pipeline scaffolding runs on two GitHub Apps, a dedicated organization, and keyless image publishing
 
 Status: Accepted (validated live 2026-10-02 on GCP, Azure, and AWS; deploying built images on AWS completed 2026-10-03, see ADR-0022). Design approved for build 2026-10-02 (decisions: organization idp-platform-apps, scaffolded repositories public only, the service runs the image its own pipeline builds)
