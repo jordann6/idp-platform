@@ -1,0 +1,4 @@
+# The service still serves, but it is being deleted.
+xr condition ReleaseReady False RollingOut
+xr message ReleaseReady the Cloud Run service is being deleted
+xr ready False

@@ -213,6 +213,9 @@ spec:
                 role: roles/secretmanager.secretAccessor
                 member: {{ printf "serviceAccount:%s" $appEmail }}
             {{- end }}
+            {{- $ingress := ternary "INGRESS_TRAFFIC_ALL" "INGRESS_TRAFFIC_INTERNAL_ONLY" $public }}
+            {{- $account := ternary $appEmail (printf "%s@%s.iam.gserviceaccount.com" $gcp.webRuntimeServiceAccountId $project) (not (not $bound)) }}
+            {{- $labels := dict "project" "idp-platform" "managed-by" "crossplane" "owner" $spec.owner "cost-center" $spec.costCenter "environment" $spec.environment "team" $ns "webservice" $name }}
             {{- /*
               Release state (ADR-0022, the GCP counterpart of the AWS release
               gate). The provider waits for Cloud Run's operation, which fails
@@ -220,36 +223,68 @@ spec:
               stored the new template by then, so the provider's next observe
               finds nothing to change, clears its own failure, and reports the
               service Ready while the previous revision serves. The Service
-              itself is therefore the source: reconciling, terminalCondition,
-              and the latest created and ready revisions. While the provider's
-              operation runs atProvider still describes the previous release, so
-              nothing counts until the observed template is the desired one.
+              itself is therefore the source: generation, reconciling,
+              terminalCondition, and the latest created and ready revisions.
+              While the provider's operation runs, or after Cloud Run refused
+              it, atProvider still describes the previous release with
+              Synced=True, so every field the claim decides is compared, and a
+              field atProvider lacks never matches.
             */}}
             {{- $svc := dig "observed" "resources" "service" "resource" dict $ }}
             {{- $at := dig "status" "atProvider" dict $svc }}
             {{- $wantEnv := dict }}
-            {{- range $k, $v := (default dict $spec.env) }}{{ $_ := set $wantEnv $k ($v | toString) }}{{ end }}
+            {{- range $k, $v := (default dict $spec.env) }}{{ $_ := set $wantEnv $k (list "value" ($v | toString)) }}{{ end }}
             {{- if $bound }}
-            {{- $_ := set $wantEnv "DB_HOST" ($bind.host | toString) }}
-            {{- $_ := set $wantEnv "DB_CREDENTIAL_GENERATION" ($bind.credentialGeneration | toString) }}
+            {{- range $k, $v := (dict "DB_HOST" $bind.host "DB_PORT" $bind.port "DB_NAME" "app" "DB_USER" "app_admin" "DB_SSLMODE" "require" "DB_CREDENTIAL_GENERATION" $bind.credentialGeneration) }}{{ $_ := set $wantEnv $k (list "value" ($v | toString)) }}{{ end }}
+            {{- $_ := set $wantEnv "DB_PASSWORD" (list "secret" $bind.secretReference ($bind.secretVersion | toString)) }}
             {{- end }}
+            {{- /* The template: what a revision runs. */}}
             {{- $matches := false }}
             {{- range (dig "template" "containers" list $at) }}
             {{- $gotEnv := dict }}
-            {{- range (default list .env) }}{{ if or (hasKey $wantEnv .name) (not (hasPrefix "DB_" .name)) }}{{ $_ := set $gotEnv .name (dig "value" "" . | toString) }}{{ end }}{{ end }}
-            {{- $matches = and (eq (dig "image" "" .) $image) (eq (dig "resources" "limits" "cpu" "" .) (index $cpu $spec.size)) (eq (dig "resources" "limits" "memory" "" .) (index $mem $spec.size)) (eq (toJson $gotEnv) (toJson $wantEnv)) }}
+            {{- range (default list .env) }}
+            {{- $secret := dig "valueSource" "secretKeyRef" dict . }}
+            {{- $_ := set $gotEnv .name (ternary (list "secret" (dig "secret" "" $secret | base) (dig "version" "" $secret | toString)) (list "value" (dig "value" "" . | toString)) (gt (len $secret) 0)) }}
+            {{- end }}
+            {{- $matches = and (eq (dig "image" "" .) $image) (eq (dig "resources" "limits" "cpu" "" .) (index $cpu $spec.size)) (eq (dig "resources" "limits" "memory" "" .) (index $mem $spec.size)) (eq (toJson $gotEnv) (toJson $wantEnv)) (eq (dig "ports" "containerPort" 0 . | int) ($spec.port | int)) (eq (dig "startupProbe" "httpGet" "port" 0 . | int) ($spec.port | int)) (eq (dig "startupProbe" "httpGet" "path" "" .) $spec.healthPath) }}
+            {{- end }}
+            {{- $matches = and $matches (eq (dig "template" "scaling" "maxInstanceCount" 0 $at | int) ($spec.maxInstances | int)) (eq (dig "template" "serviceAccount" "" $at) $account) (eq (dig "template" "vpcAccess" "egress" "" $at) (ternary "PRIVATE_RANGES_ONLY" "" (not (not $bound)))) }}
+            {{- /* The rest of the service: who can reach it, and the labels. Kept apart, because a failed release is judged by its template alone. */}}
+            {{- $applied := and $matches (eq (dig "ingress" "" $at) $ingress) (dig "invokerIamDisabled" false $at) }}
+            {{- range $k, $v := $labels }}
+            {{- if ne (dig "labels" $k "" $at) $v }}{{ $applied = false }}{{ end }}
+            {{- end }}
+            {{- /*
+              The provider's own conditions. Synced=False is a failed read or
+              update, so atProvider may be out of date. An observedGeneration is
+              compared only when present: after an error clears, the provider
+              leaves it off for good (upjet sets the condition without one, and
+              crossplane-runtime then counts the two as equal).
+            */}}
+            {{- $synced := "" }}
+            {{- $current := false }}
+            {{- $opFailed := false }}
+            {{- range (dig "status" "conditions" list $svc) }}
+            {{- if eq .type "Synced" }}
+            {{- $synced = .status }}
+            {{- $seen := dig "observedGeneration" 0 . | int64 }}
+            {{- $current = and (eq .status "True") (or (eq $seen 0) (eq $seen (dig "metadata" "generation" 0 $svc | int64))) }}
+            {{- else if and (eq .type "LastAsyncOperation") (eq .status "False") }}
+            {{- $opFailed = true }}
+            {{- end }}
             {{- end }}
             {{- $terminal := dict }}
             {{- range (dig "terminalCondition" list $at) }}{{ $terminal = . }}{{ end }}
             {{- $createdRev := dig "latestCreatedRevision" "" $at }}
             {{- $readyRev := dig "latestReadyRevision" "" $at }}
-            {{- $settled := and $matches (not (dig "reconciling" false $at)) }}
-            {{- $failed := and $settled (eq (dig "state" "" $terminal) "CONDITION_FAILED") }}
-            {{- $released := and $settled (not $failed) $createdRev (eq $createdRev $readyRev) }}
-            {{- $refused := false }}
-            {{- range (dig "status" "conditions" list $svc) }}
-            {{- if and (eq .type "LastAsyncOperation") (eq .status "False") (not $matches) }}{{ $refused = true }}{{ end }}
-            {{- end }}
+            {{- $runGen := dig "generation" "" $at | toString }}
+            {{- /* An absent reconciling is false, since Google leaves false out. An absent terminalCondition or generation is not a success. */}}
+            {{- $quiet := not (dig "reconciling" false $at) }}
+            {{- $failed := and $matches $quiet (eq (dig "state" "" $terminal) "CONDITION_FAILED") }}
+            {{- $serving := and $applied $quiet (eq (dig "state" "" $terminal) "CONDITION_SUCCEEDED") $runGen (eq (dig "observedGeneration" "" $at | toString) $runGen) $createdRev (eq $createdRev $readyRev) }}
+            {{- $deleting := not (not (dig "metadata" "deletionTimestamp" "" $svc)) }}
+            {{- $released := and $serving $current (not $opFailed) (not $deleting) }}
+            {{- $unknown := and (not $released) (not $failed) (not $opFailed) $synced (ne $synced "True") }}
             {{- /* A service that asks for a Database is never started without it, and a bound one waits for its read grant (ADR-0029). The resolve step holds a running one as it is. */}}
             {{- if and (not (and $wantsDb (not $bound))) (or (not $bound) $grantReady) }}
             ---
@@ -266,6 +301,11 @@ spec:
               labels:
                 platform.jordandesigns.io/component: service
             spec:
+              # Not late-initialized. When databaseRef is removed, the provider
+              # would copy the old vpcAccess from Cloud Run back into the spec,
+              # so the service would stay attached to the network and never
+              # match the claim again.
+              managementPolicies: [Observe, Create, Update, Delete]
               providerConfigRef:
                 kind: ClusterProviderConfig
                 name: gcp
@@ -275,24 +315,20 @@ spec:
                 deletionProtection: false
                 # visibility internal: only the platform network (and other
                 # Google internal sources in this project) can reach it.
-                ingress: {{ ternary "INGRESS_TRAFFIC_ALL" "INGRESS_TRAFFIC_INTERNAL_ONLY" $public }}
+                ingress: {{ $ingress }}
                 # No invoker IAM check, so reachability is decided by ingress
                 # alone, as it is by the ALB on AWS; a public service needs no
                 # allUsers binding.
                 invokerIamDisabled: true
                 labels:
-                  project: idp-platform
-                  managed-by: crossplane
-                  owner: {{ $spec.owner }}
-                  cost-center: {{ $spec.costCenter }}
-                  environment: {{ $spec.environment }}
-                  team: {{ $ns }}
-                  webservice: {{ $name }}
+                  {{- range $k, $v := $labels }}
+                  {{ $k }}: {{ $v }}
+                  {{- end }}
                 template:
                   # The role-less runtime identity from bootstrap/gcp/web, never
                   # the default compute service account.
                   # Bound, the service's own account (ADR-0029).
-                  serviceAccount: {{ ternary $appEmail (printf "%s@%s.iam.gserviceaccount.com" $gcp.webRuntimeServiceAccountId $project) (not (not $bound)) }}
+                  serviceAccount: {{ $account }}
                   {{- if $bound }}
                   vpcAccess:
                     egress: PRIVATE_RANGES_ONLY
@@ -370,7 +406,7 @@ spec:
                 credentialGeneration: {{ $bind.credentialGeneration }}
                 {{- else }}
                 state: Pending
-                reason: {{ ternary (printf "Rolling out credential generation %v." (dig "credentialGeneration" 0 $bind)) (dig "reason" "Waiting for the binding." $bind) (not (not $bound)) | quote }}
+                reason: {{ ternary (printf (ternary "Whether Cloud Run serves credential generation %v is unknown." "Rolling out credential generation %v." (not (not $unknown))) (dig "credentialGeneration" 0 $bind)) (dig "reason" "Waiting for the binding." $bind) (not (not $bound)) | quote }}
                 {{- end }}
               {{- end }}
             {{- if $svc }}
@@ -396,11 +432,17 @@ spec:
                 reason: RolloutFailed
                 message: {{ printf "the release of revision %s failed and is not retried; Cloud Run serves %s. Deploy another digest to recover. Cloud Run: %s" (base $createdRev) (base (default "no revision" $readyRev)) $why | quote }}
                 target: CompositeAndClaim
+              {{- else if $unknown }}
+              - type: ReleaseReady
+                status: "Unknown"
+                reason: ReadinessUnknown
+                message: "the provider cannot read or update the Cloud Run service right now, so whether this release is applied is unknown"
+                target: CompositeAndClaim
               {{- else }}
               - type: ReleaseReady
                 status: "False"
                 reason: RollingOut
-                message: {{ ternary "Cloud Run has not accepted this release; the provider's last update failed and is retried" "Cloud Run is rolling out this release" $refused | quote }}
+                message: {{ ternary "the Cloud Run service is being deleted" (ternary "Cloud Run has not accepted this release; the provider's last update failed and is retried" "Cloud Run is rolling out this release" $opFailed) $deleting | quote }}
                 target: CompositeAndClaim
               {{- end }}
             {{- end }}

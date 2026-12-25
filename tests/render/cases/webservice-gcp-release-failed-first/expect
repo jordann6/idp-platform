@@ -1,0 +1,5 @@
+# The first release never became ready, so no revision serves and Google has
+# no ingress to report. It still reads as failed, not as rolling out.
+xr condition ReleaseReady False RolloutFailed
+xr message ReleaseReady Cloud Run serves no revision.
+xr ready False

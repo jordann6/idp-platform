@@ -1,0 +1,8 @@
+# The Database's secret has version 3 and the running revision pins 2. The
+# credential generation alone does not show it.
+field service spec.forProvider.template.containers.0.env.6.valueSource.secretKeyRef.version 3
+xr field status.binding.state Pending
+xr field status.binding.reason Rolling out credential generation 2.
+xr condition ReleaseReady False RollingOut
+xr message ReleaseReady Cloud Run is rolling out this release
+xr ready False

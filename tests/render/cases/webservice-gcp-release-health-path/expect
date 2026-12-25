@@ -1,0 +1,6 @@
+# healthPath changed from / to /broken.
+# Cloud Run still has the previous release, ready and healthy.
+field service spec.forProvider.template.containers.0.startupProbe.httpGet.path /broken
+xr condition ReleaseReady False RollingOut
+xr message ReleaseReady Cloud Run is rolling out this release
+xr ready False

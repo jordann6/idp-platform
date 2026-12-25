@@ -1,0 +1,8 @@
+# Everything the claim asks for is what Cloud Run reports. env and the labels
+# are settled too. The provider left observedGeneration off Synced, as it does
+# after an error clears, and Google left reconciling out, as it does for false.
+xr condition ReleaseReady True Released
+xr message ReleaseReady Cloud Run serves revision idp-team-data-web-a-00002-abc
+xr ready True
+# Late initialization would put a removed vpcAccess back.
+field service spec.managementPolicies ["Observe","Create","Update","Delete"]

@@ -1,0 +1,5 @@
+# The provider's Synced is about the V2Service's previous generation, so it
+# has not looked at the current one yet.
+xr condition ReleaseReady False RollingOut
+xr message ReleaseReady Cloud Run is rolling out this release
+xr ready False

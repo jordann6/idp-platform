@@ -1,0 +1,4 @@
+# A public service that still checks callers' IAM answers 403 to everyone.
+xr condition ReleaseReady False RollingOut
+xr message ReleaseReady Cloud Run is rolling out this release
+xr ready False

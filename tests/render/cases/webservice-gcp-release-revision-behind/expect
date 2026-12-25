@@ -1,0 +1,3 @@
+# Everything matches, but the revision last created is not the one serving.
+xr condition ReleaseReady False RollingOut
+xr ready False

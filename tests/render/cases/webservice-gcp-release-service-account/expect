@@ -1,0 +1,3 @@
+# Only the runtime identity is not the one the claim leads to.
+xr condition ReleaseReady False RollingOut
+xr ready False

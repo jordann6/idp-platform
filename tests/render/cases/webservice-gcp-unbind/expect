@@ -6,3 +6,8 @@ resource secret-reader absent
 resource usage-app-account absent
 resource usage-secret-reader absent
 xr field status.binding absent
+# Cloud Run still runs the bound revision, with the database credentials.
+xr condition ReleaseReady False RollingOut
+xr ready False
+# Late initialization would put a removed vpcAccess back.
+field service spec.managementPolicies ["Observe","Create","Update","Delete"]

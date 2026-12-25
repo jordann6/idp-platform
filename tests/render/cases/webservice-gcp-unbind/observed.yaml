@@ -40,9 +40,68 @@ status:
     template:
       containers:
       - name: app
+        image: us-east1-docker.pkg.dev/idp-platform-test/ecr-public/nginx/nginx-unprivileged@sha256:59678856b05324b7f6371f26eb1520be7fcd8bdc8ab380fc4913db8503e5a842
         env:
+        - name: DB_HOST
+          value: 10.80.0.3
+        - name: DB_PORT
+          value: "5432"
+        - name: DB_NAME
+          value: app
+        - name: DB_USER
+          value: app_admin
+        - name: DB_SSLMODE
+          value: require
         - name: DB_CREDENTIAL_GENERATION
           value: "2"
+        - name: DB_PASSWORD
+          value: ""
+          valueSource:
+            secretKeyRef:
+              secret: idp-team-data-orders
+              version: "3"
+        ports:
+          containerPort: 8080
+          name: http1
+        resources:
+          cpuIdle: true
+          limits:
+            cpu: "1"
+            memory: 512Mi
+        startupProbe:
+          failureThreshold: 12
+          httpGet:
+            path: /
+            port: 8080
+          periodSeconds: 5
+          timeoutSeconds: 1
+      maxInstanceRequestConcurrency: 80
+      scaling:
+        maxInstanceCount: 1
+        minInstanceCount: 0
+      serviceAccount: idp-app-8ab1ebe42a72@idp-platform-test.iam.gserviceaccount.com
+      vpcAccess:
+        egress: PRIVATE_RANGES_ONLY
+        networkInterfaces:
+        - network: idp-platform-us-east
+          subnetwork: idp-platform-us-east
+    ingress: INGRESS_TRAFFIC_ALL
+    invokerIamDisabled: true
+    labels:
+      project: idp-platform
+      managed-by: crossplane
+      owner: jordann6
+      cost-center: cc-1001
+      environment: dev
+      team: team-data
+      webservice: web-a
+    generation: "4"
+    observedGeneration: "4"
+    reconciling: false
+    terminalCondition:
+    - type: Ready
+      state: CONDITION_SUCCEEDED
+      message: ""
   conditions:
   - type: Ready
     status: "True"
