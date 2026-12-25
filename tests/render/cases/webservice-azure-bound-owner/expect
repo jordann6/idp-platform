@@ -1,0 +1,6 @@
+# Only owner changed on a bound service. The release waits for the tag, but no
+# credential rolls, so the binding stays Bound.
+xr ready False
+xr condition ReleaseReady False RollingOut
+xr field status.binding.state Bound
+xr field status.binding.credentialGeneration 1

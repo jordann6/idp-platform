@@ -796,15 +796,20 @@ A field the provider does not report counts as not applied. If ECS is done and t
 
 A port change on AWS. The target group is now always composed with port 80, whatever the claim's port. That number is only the default for a target registered without a port. ECS registers each task with its container port, and the health check uses the target's own port. So the port rolls out like an image does, in one target group, and the circuit breaker can still go back. Putting the port in the target group's name was considered. It would have needed a second target group during the change, and because ECS registers tasks in one of the two, the route would have pointed at an empty group before or after the switch, for good after a rollback. While the new task definition has no ARN yet, the Service keeps the port of the one it runs, or ECS would refuse a port that container does not have.
 
+The binding. Bound says that the running revision carries the credential generation, so it follows the checker's answer and not the whole claim. A new owner on a steady service reads RollingOut on the release and stays Bound.
+
 A visibility change on AWS. Each visibility has its own rule, listener-rule and listener-rule-internal, with its own Usage. The old route is removed and the new one composed. A target group belongs to one load balancer at a time, so AWS refuses the new rule until the old one is gone and the provider retries. The service has no route for that time. That is the safe direction, since the public route goes first.
 
-The condition on Azure. The Release tag is sent with the template and covers everything in its hash. Only the owner, cost center and environment were outside it. Released now also needs the app's seven other tags to be what the claim asks for, and the app not to be deleted. Late initialization is left on. The provider fills only top-level fields that are empty, and template and identity are always set, so a removed databaseRef does not come back as vpcAccess did on GCP.
+The condition on Azure. The Release tag is sent with the template and covers everything in its hash. Only the owner, cost center and environment were outside it. Released now also needs the app's seven other tags to be what the claim asks for, and the app not to be deleted. Late initialization is left on. The provider fills only top-level fields that are empty, template and identity are always set, and the provider lists secret as ignored, so a removed databaseRef does not come back as vpcAccess did on GCP.
 
 What does not change. Every AWS and Azure case was rendered with the old and the new Composition. On Azure the composed resources are the same. On AWS only the target group's port differs, and in the port case the Service's port.
 
 Limits.
 - A target group composed before this has the claim's port and would be stuck at Synced=False. None existed when this was written.
 - A health path change on AWS is applied in place and starts no deployment. Tasks that then fail the new path are replaced by ECS while the claim reads Released, because ECS still reports the last deployment as completed. On GCP and Azure the path is part of the revision.
+- As on GCP, a claim changed and changed back while the first change is still being applied to the ECS Service or the Container App can read Released until that operation ends.
+- After a visibility change on AWS, Released needs the new rule to exist, not a passed health check from the new load balancer. IngressReady still says Routed while neither rule exists.
+- A failed update of only the ECS Service's tags is taken for a failed release, and the claim stays RolloutFailed until the next task definition. This was so before.
 - maxInstances still changes nothing on AWS.
 - Azure's own Synced condition is not compared. A provider that cannot read keeps the last tags it saw, and the checker reads the revision itself.
 - Unproven until a live run: that a settled service reads Released on both clouds with these fields, that ECS registers tasks on their own port in a target group with port 80, a port change and a visibility change, and how long the second leaves the service without a route.

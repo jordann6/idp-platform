@@ -7,6 +7,8 @@
 #      for a resource by name, such as a bound Database) through the
 #      Composition its kind and
 #      cloud label select, with the real functions and EnvironmentConfigs.
+#      A platform-*.yaml in the case replaces that fixture of
+#      tests/render/environment, for example to enable the internal ALB.
 #   2. crossplane resource validate checks the XR and every composed resource
 #      against the XRDs and the CRDs of the providers make installs
 #      (crossplane/providers/*/providers.yaml, database.yaml, and binding.yaml), including
@@ -132,6 +134,21 @@ for dir in tests/render/cases/*/; do
   out="$work/$case_name"
   mkdir -p "$out"
 
+  environment=("${required[@]}")
+  for own in "$dir"platform-*.yaml; do
+    [ -e "$own" ] || continue
+    fixture="tests/render/environment/$(basename "$own")"
+    replaced=0
+    for i in "${!environment[@]}"; do
+      [ "${environment[$i]}" = "$fixture" ] && environment[i]=$own && replaced=1
+    done
+    if [ "$replaced" -eq 0 ] || [ "$(keys "$own")" != "$(keys "$fixture")" ]; then
+      echo "FAIL $case_name: $(basename "$own") does not replace a fixture with the same keys"
+      status=1
+      continue 2
+    fi
+  done
+
   observed=()
   [ -f "$dir/observed.yaml" ] && observed=(-o "$dir/observed.yaml")
   # ADR-0029: resources the pipeline asks for by name, such as the Database a
@@ -147,7 +164,7 @@ for dir in tests/render/cases/*/; do
   render() {
     crossplane render "$xr" "$composition" "$work/functions.yaml" \
       --crossplane-version="$crossplane_version" --xrd "$xrd" -x \
-      "${required[@]}" ${observed[@]+"${observed[@]}"} 2> "$out/render.err"
+      "${environment[@]}" ${observed[@]+"${observed[@]}"} 2> "$out/render.err"
   }
 
   expected_error=$(sed -n 's/^render fail *//p' "$dir/expect")

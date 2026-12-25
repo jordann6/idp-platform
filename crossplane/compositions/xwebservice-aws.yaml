@@ -663,7 +663,8 @@ spec:
             {{- $ruleReady := dig "observed" "resources" $ruleName "resource" "status" "atProvider" "arn" "" $ }}
             {{- /* Bound only once AWS runs the task definition of this hash, not the one the Service falls back to while it is created. */}}
             {{- $currentTd := dig "observed" "resources" (printf "task-definition-%s" $tdHash) "resource" "status" "atProvider" "arn" "" $ }}
-            {{- $onTd := and $currentTd (eq $tdArn $currentTd) $released }}
+            {{- /* A tag or the route still on its way does not touch the credential. */}}
+            {{- $onTd := and $currentTd (eq $tdArn $currentTd) $completed }}
             apiVersion: {{ $xr.apiVersion }}
             kind: {{ $xr.kind }}
             status:

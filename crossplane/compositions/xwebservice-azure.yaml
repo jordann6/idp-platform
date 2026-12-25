@@ -490,13 +490,13 @@ spec:
               url: {{ printf "https://%s" $fqdn }}
               {{- end }}
               {{- if $wantsDb }}
-              {{- /* Bound once the release that carries this generation is out. */}}
+              {{- /* Bound once the revision that carries this generation serves. A tag still on its way does not touch the credential. */}}
               {{- $obs := dig "observed" "resources" "app" "resource" dict $ }}
               {{- $runningGen := "" }}
               {{- range (dig "status" "atProvider" "template" "container" list $obs) }}{{ range (default list .env) }}{{ if eq .name "DB_CREDENTIAL_GENERATION" }}{{ $runningGen = .value }}{{ end }}{{ end }}{{ end }}
               binding:
                 database: {{ $wantsDb }}
-                {{- if and $bound $released (eq $runningGen (toString (dig "credentialGeneration" 0 $bind))) }}
+                {{- if and $bound $serves (eq $runningGen (toString (dig "credentialGeneration" 0 $bind))) }}
                 state: Bound
                 credentialGeneration: {{ $bind.credentialGeneration }}
                 {{- else }}

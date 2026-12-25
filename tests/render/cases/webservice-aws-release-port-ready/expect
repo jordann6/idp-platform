@@ -1,0 +1,8 @@
+# Only the port changed, and its task definition has an ARN. The Service takes
+# the new port together with the task definition that listens on it.
+xr ready False
+xr condition ReleaseReady False RollingOut
+resource task-definition-0010449c53 present
+field target-group spec.forProvider.port 80
+field service spec.forProvider.loadBalancer.0.containerPort 9090
+field service spec.forProvider.taskDefinition arn:aws:ecs:us-east-1:ACCOUNT_ID:task-definition/idp-team-demo-web-a:3
