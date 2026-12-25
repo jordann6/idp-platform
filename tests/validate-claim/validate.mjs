@@ -256,8 +256,10 @@ async function main() {
     const apply = () => run("kyverno", ["apply", ...list.map((p) => p.path), "--resource", join(dir, "claim.json"), ...extra,
       "--policy-report", "--output-format", "json"],
       // Kyverno runs in parallel would race on the shared Sigstore cache in
-      // the home folder and refuse signed images, so each gets its own.
-      { TUF_ROOT: join(dir, "tuf") });
+      // the home folder and refuse signed images, so each gets its own. One
+      // library reads TUF_ROOT and the other always uses the home folder. The
+      // registry sign-in stays where it was.
+      { TUF_ROOT: join(dir, "tuf"), HOME: join(dir, "home"), DOCKER_CONFIG: process.env.DOCKER_CONFIG ?? join(homedir(), ".docker") });
     let r = await apply();
     // ECR Public limits anonymous reads. Waiting changes the answer, so this
     // one failure is tried again. Every other one is reported at once.
