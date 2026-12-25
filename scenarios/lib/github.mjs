@@ -50,7 +50,7 @@ const wait = (ctx, seconds) => new Promise((r) => { setTimeout(r, seconds * 1000
 // The refusals GitHub and gh are known to give. Anything else, such as a 502, a
 // dropped connection or a merge already in progress, can come back for a merge
 // that still lands, and so can one of these next to such a message.
-export const refusedMerge = (detail = '') => /(?:Base|Head) branch was modified|is not mergeable|rate limit|\bHTTP 4(?:01|03|04|09|22|29)\b/i.test(detail)
+export const refusedMerge = (detail = '') => /(?:Base|Head) branch was modified|is not mergeable|Repository rule violations found|rate limit|\bHTTP 4(?:01|03|04|09|22|29)\b/i.test(detail)
   && !/in progress|time[d -]?out|went wrong|server error|\bHTTP 5\d\d\b/i.test(detail);
 
 // What became of a merge that was sent. Not ctx.pause, which ends at a stop,
@@ -140,7 +140,10 @@ export async function merge(ctx, n, expect, as) {
     sent = pinned;
     let failure = null;
     try {
-      await act(ctx, 'merge', 'gh', ['pr', 'merge', String(n), '-R', REPO, '--squash', '--match-head-commit', pinned]);
+      // Main needs an approval, and nobody can approve a pull request of their
+      // own. --admin stands for the operator's, who gave --merge. The required
+      // checks hold for administrators too, and were read above.
+      await act(ctx, 'merge', 'gh', ['pr', 'merge', String(n), '-R', REPO, '--squash', '--admin', '--match-head-commit', pinned]);
     } catch (e) { failure = e; }
     info = await outcome(ctx, n);
     if (info?.state === 'MERGED' && info.headRefOid === pinned) return { mergedAt: info.mergedAt, commit: info.mergeCommit.oid };

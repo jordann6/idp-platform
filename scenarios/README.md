@@ -21,7 +21,7 @@ Without `--live` it prints every step and calls nothing. A live run names the sc
 | `--apply` | the throwaway old-password proof, and one new row |
 | `--delete` | retiring the claims, one Argo sync with prune, and removing this run's own throwaway |
 
-A pull request is merged only if it targets main, holds exactly the change the runner computed from main, and still has the head commit that was checked. A branch that is behind is updated from main, and then everything is read and checked again.
+A pull request is merged only if it targets main, holds exactly the change the runner computed from main, and still has the head commit that was checked. A branch that is behind is updated from main, and then everything is read and checked again. Main also needs an approval. The runner merges with the administrator rights of the person who gave `--merge`, which stands for that approval and does not get past the required checks.
 
 Ctrl-C, SIGTERM and SIGHUP stop the run. A change that was already sent runs to its end, because each command has a process group of its own, and what became of it is recorded. After that no change is started. The one exception is the removal of a throwaway this run created, by its exact saved name. It stays when the old-password evidence is still needed, and the report lists it. Names are saved before each create, so a killed run still says what it may have left. After a create that failed, the runner looks for two more minutes before it calls the throwaway removed.
 

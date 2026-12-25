@@ -121,7 +121,7 @@ if (tool === 'gh') {
     if (!pending || !c.pendingFor) mark('checked');
     out(pending && c.pendingFor ? [] : [{ name: 'templates', bucket: 'pass' }, { name: 'other', bucket: 'skipping' }]);
   }
-  if (is('pr merge')) { if (!is(`--match-head-commit ${sha}`)) die('GraphQL: Head branch was modified. Review and try the merge again. (mergePullRequest)'); if (c.mergeSays && (c.mergeSaysTimes ?? 1e6) >= count('refusals')) { mark('refused'); if (c.landsAfter) mark(`merged-${n}`, c.landsAfter); die(c.mergeSays); } mark(`merged-${n}`, c.slowMerge); await slow(c.slowMerge ?? 0); mark('merge-client-ended'); process.exit(0); }
+  if (is('pr merge')) { if (!is(' --admin')) die('GraphQL: Repository rule violations found\n\nAt least 1 approving review is required by reviewers with write access.\n (mergePullRequest)'); if (!is(`--match-head-commit ${sha}`)) die('GraphQL: Head branch was modified. Review and try the merge again. (mergePullRequest)'); if (c.mergeSays && (c.mergeSaysTimes ?? 1e6) >= count('refusals')) { mark('refused'); if (c.landsAfter) mark(`merged-${n}`, c.landsAfter); die(c.mergeSays); } mark(`merged-${n}`, c.slowMerge); await slow(c.slowMerge ?? 0); mark('merge-client-ended'); process.exit(0); }
   if (is('pr create')) out('https://github.com/x/y/pull/7\n');
   if (is('required_status_checks')) out({ contexts: ['templates'] });
   if (is('commits/main')) out({ sha: 'e'.repeat(40) });

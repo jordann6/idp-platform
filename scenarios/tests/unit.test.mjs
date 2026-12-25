@@ -312,6 +312,6 @@ test('the fixtures carry no cloud identifier or address', () => {
 });
 
 test('only a refusal in the words of GitHub means that a merge did not happen', () => {
-  for (const said of ['GraphQL: Base branch was modified. Review and try the merge again. (mergePullRequest)', 'HTTP 403: Resource not accessible', 'GraphQL: API rate limit exceeded', 'X Pull request #7 is not mergeable: the base branch policy prohibits the merge.']) assert.ok(refusedMerge(said), said);
+  for (const said of ['GraphQL: Base branch was modified. Review and try the merge again. (mergePullRequest)', 'HTTP 403: Resource not accessible', 'GraphQL: API rate limit exceeded', 'GraphQL: Repository rule violations found\n\n6 of 6 required status checks have not succeeded: 1 expected.\n', 'X Pull request #7 is not mergeable: the base branch policy prohibits the merge.']) assert.ok(refusedMerge(said), said);
   for (const said of ['HTTP 502: Bad Gateway', 'HTTP 408: Request Timeout', 'Post "https://api.github.com/graphql": EOF', 'read: connection reset by peer', 'GraphQL: Something went wrong while executing your query.', 'X Pull request #7 is not mergeable, HTTP 503', 'GraphQL: Merge already in progress (mergePullRequest)', 'HTTP 405: Merge already in progress', 'GraphQL: timeout', 'GraphQL: Internal server error', 'GraphQL: Base branch was modified, Something went wrong', '']) assert.ok(!refusedMerge(said), said);
 });
