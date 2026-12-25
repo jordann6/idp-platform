@@ -108,13 +108,18 @@ if (tool === 'gh') {
   const sha = c.headMoves && has('checked') ? '9'.repeat(40) : (has(`updated-${n}`) ? 'b' : 'c').repeat(39) + (['5', '8'].includes(n) ? n : '7');
   if (is('api -i user')) out(`HTTP/2.0 200 OK${c.scopes === null ? '' : `\r\nX-Oauth-Scopes: ${c.scopes ?? 'repo, read:org'}`}\r\n\r\n{"login":"${c.login ?? 'operator'}","id":1}`);
   if (is('api -i')) out(c.noDate ? 'HTTP/2.0 200 OK\r\n\r\n{}' : `HTTP/2.0 200 OK\r\nDate: ${new Date(Date.now() + ((c.skew ?? 0) + (c.drift && has(`merged-${b10 ? 8 : 7}`) ? c.drift : 0)) * 1000).toUTCString()}\r\n\r\n{}`);
-  if (is('pr view', 'author')) out({ state: 'OPEN', baseRefName: 'main', author: { login: c.author ?? 'app/idp-platform-copilot', is_bot: true }, reviewDecision: 'REVIEW_REQUIRED', files: [`claims/${team}/b9.yaml`, `backstage/catalog/resources/${team}/b9.yaml`, ...(c.extraFile ? [c.extraFile] : [])].map((path) => ({ path })) });
+  const listed = all.match(/pulls\/(\d+)\/files/);
+  if (listed) {
+    const mine = scenario === 'B9' ? [`claims/${team}/b9.yaml`, `backstage/catalog/resources/${team}/b9.yaml`] : listed[1] === '5' ? paths : b10 ? (listed[1] !== '8' ? paths.slice(0, 2) : paths.slice(2)) : b8 ? [paths[2]] : paths.slice(0, 2);
+    out([...mine, ...(c.extraFile ? [c.extraFile] : [])].map((filename, i) => ({ filename, status: c.renamedFrom && !i ? 'renamed' : 'modified', ...(c.renamedFrom && !i ? { previous_filename: c.renamedFrom } : {}) })));
+  }
+  if (is('pr view', 'author')) out({ state: 'OPEN', baseRefName: 'main', author: { login: c.author ?? 'app/idp-platform-copilot', is_bot: true }, reviewDecision: 'REVIEW_REQUIRED' });
   if (is('pr view')) {
     if (c.landsOnView && has('refused') && count('later') === c.landsOnView) mark(`merged-${n}`);
     const m = has(`merged-${n}`);
     if (m && (c.viewFails ?? 0) >= count('views')) die('HTTP 502');
     out({ state: m ? 'MERGED' : 'OPEN', baseRefName: c.base ?? 'main', headRefOid: sha, reviewDecision: c.changesRequested === true || (c.changesRequested === 'later' && has('checked')) ? 'CHANGES_REQUESTED' : 'REVIEW_REQUIRED', mergeStateStatus: c.behind && !has(`updated-${n}`) ? 'BEHIND' : 'CLEAN',
-      files: [...files, ...(c.extraFile ? [c.extraFile] : [])].map((path) => ({ path })), mergedAt: m ? time(when(`merged-${n}`)) : null, mergeCommit: m ? { oid: 'd'.repeat(40) } : null });
+      mergedAt: m ? time(when(`merged-${n}`)) : null, mergeCommit: m ? { oid: 'd'.repeat(40) } : null });
   }
   if (is('pr update-branch')) { mark(`updated-${n}`); process.exit(0); }
   if (is('pr checks')) {
@@ -132,6 +137,7 @@ if (tool === 'gh') {
   if (is('git/trees')) out({ truncated: false, tree: ['README.md', ...paths.filter((p) => !files.includes(p) || c.notDeleted)].map((path) => ({ path })) });
   if (is('/contents/')) {
     const [, path, ref] = all.match(/contents\/(\S+)\?ref=(\S+)/);
+    if (path === '.github/CODEOWNERS') out('# owners\n* @Owner\n');
     out((ref === 'main' || ref === 'e'.repeat(40) || /5$/.test(ref) ? main : head())[path]);
   }
   if (is('run list')) out([{ conclusion: 'success' }]);

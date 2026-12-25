@@ -6,9 +6,12 @@ const of = (b, source, name) => b.all(source).filter((o) => o.data?.case === nam
 // The run asks each case once, except where it waits for a change.
 const text = (all, words) => { const o = all.at(-1); return !o ? 'not tried' : o.ok ? words(o.data) : 'the attempt failed for another reason, which is in the local recording'; };
 
+// Kyverno says failed when a rule refused, and error when it could not judge.
+const ruled = (d, policy) => d.names.includes(policy) && d.text.includes(`Policy ${policy} failed`);
+
 function refused(b, check, name, by, naming, also = () => true) {
   const all = of(b, 'attempt', name);
-  const right = (d) => !d.admitted && d.by === by && (!naming || (by === 'policy' ? d.names.includes(naming) : d.text.includes(naming))) && also(d);
+  const right = (d) => !d.admitted && d.by === by && (!naming || (by === 'policy' ? ruled(d, naming) : d.text.includes(naming))) && also(d);
   const verdict = all.some((o) => o.ok && o.data.admitted) ? false : all.length && all.every((o) => o.ok && right(o.data)) ? true : null;
   b.check(check, `refused by ${by === 'policy' ? naming : by === 'rbac' ? 'RBAC' : `the schema, naming ${naming}`}`, verdict, text(all, said), 'obs.jsonl#attempt');
 }
@@ -66,6 +69,8 @@ export const refusalJudges = {
     admitted(b, 'admission takes a valid WebService', 'a valid WebService');
     admitted(b, 'admission takes a valid Database', 'a valid Database');
     for (const [name, [by, naming]] of Object.entries(cases)) refused(b, `admission refuses ${name}`, name, by, naming);
+    admitted(b, 'admission takes another size as an update', 'another size as an update');
+    admitted(b, 'admission takes a private database as an update', 'no public access as an update');
     refused(b, 'admission refuses another registry as an update', 'another registry as an update', 'policy', 'restrict-image-registry');
     refused(b, 'admission refuses public access as an update', 'public access as an update', 'policy', 'deny-public-database');
     const digest = (name) => { const o = of(b, 'digest', name).at(-1); return o?.ok ? o.data.digest : null; };
@@ -98,7 +103,7 @@ export const refusalJudges = {
     const alive = of(b, 'attempt', 'no image, registry blocked').at(-1);
     const answers = Boolean(alive?.ok && alive.data.admitted);
     const late = Boolean(shut && !shut.ok && /failed calling webhook "i?vpol\.[a-z]+\.kyverno\.svc-fail/.test(shut.error) && /deadline exceeded/.test(shut.error));
-    const failed = answers && (late || Boolean(shut?.ok && !shut.data.admitted && shut.data.names.includes(images) && !notSigned(shut.data)));
+    const failed = answers && (late || Boolean(shut?.ok && !shut.data.admitted && shut.data.names.includes(images) && shut.data.text.includes('failed to evaluate policy')));
     b.check('fail closed', `a signed image is refused by ${images} while the registry cannot be reached`, !cut || !shut ? null : shut.ok && shut.data.admitted ? false : failed ? true : null,
       `${late ? 'refused, Kyverno gave no answer about it in time' : text(shut ? [shut] : [], said)}, a request without an image was ${answers ? 'admitted' : 'not admitted'} meanwhile`, 'obs.jsonl#attempt');
     const back = of(b, 'attempt', 'signed, registry back');
@@ -132,8 +137,10 @@ export const refusalJudges = {
     b.check('main asks for an approval', 'a code owner approves the newest commit, on a branch that is up to date, with no exception for administrators from the checks', g?.ok ? Boolean(strong) : null,
       g?.ok ? `${g.data.approvals} approval(s), code owner ${g.data.codeOwner}, stale ones dismissed ${g.data.dismissStale}, up to date ${g.data.strict}, administrators held ${g.data.admins}, ${g.data.checks} required checks` : 'not read', 'obs.jsonl#protection');
     const m = last('merged');
-    b.check('nothing merged without approval', 'every merged pull request of the copilot has an approval of its last commit', m?.ok ? m.data.unapproved.length === 0 : null,
+    b.check('nothing merged without approval', 'a code owner approved the last commit of every merged pull request of the copilot, before the merge', m?.ok ? m.data.unapproved.length === 0 : null,
       m?.ok ? `${m.data.count} merged, ${m.data.unapproved.length ? `without approval ${m.data.unapproved.join(', ')}` : 'none without approval'}` : 'not read', 'obs.jsonl#merged');
+    if (m?.ok && !m.data.count) b.notCovered('an approval in practice. No pull request of the copilot was merged yet, so only the protection of main speaks for it');
+    b.notCovered('merges with administrator rights. They go past the approval, not past the checks, and only the pull requests of the copilot are looked at');
     b.notCovered('that the copilot\'s App is refused when it approves, merges or pushes itself. That was tried by hand on a throwaway pull request on 2026-12-25');
   },
 };

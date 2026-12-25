@@ -524,9 +524,10 @@ export function judge(rec, known = {}, limits = LIMITS) {
   }
   if (run.opening) b.findings.push(`a pull request from branch ${run.opening} may be open, its creation did not finish`);
   const throwaways = (run.throwaways ?? []).filter((t) => !t.removed).map((t) => `${t.kind} ${t.name}`);
+  if (run.probes?.length) throwaways.push(...run.probes.map((p) => `probe ${p} in the admission controller, until its next restart`));
   let cleanup = b.cleanup;
   if (throwaways.length) cleanup = { result: 'leftovers', leftovers: [...(cleanup?.leftovers ?? []), ...throwaways] };
-  else if (!cleanup && run.throwaways?.length) cleanup = { result: 'clean', leftovers: [] };
+  else if (!cleanup && (run.throwaways?.length || run.probes)) cleanup = { result: 'clean', leftovers: [] };
   cleanup ??= { result: 'not-run', leftovers: [], reason: 'the scenario leaves the service in place and created nothing else' };
   const inScope = b.checks.filter((c) => !LEFT_OUT_OF_CLOUD.includes(c.name));
   const leftOut = b.checks.filter((c) => LEFT_OUT_OF_CLOUD.includes(c.name)).map((c) => c.name);

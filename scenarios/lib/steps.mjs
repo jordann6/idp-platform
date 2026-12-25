@@ -234,12 +234,23 @@ export async function removeThrowaways(ctx) {
         await new Promise((r) => { setTimeout(r, 5000 * ctx.limits.pace); });
         found = await find();
       }
-      for (const x of new Set(found)) await kind.drop(ctx, t, x);
+      for (const x of new Set(found)) {
+        // While the NetworkPolicy is there no WebService can change, so one
+        // lost connection must not leave it. A minute of tries.
+        for (let i = 1; ; i += 1) {
+          try { await kind.drop(ctx, t, x); break; } catch (e) {
+            if (kind !== egress || i >= 6) throw e;
+            // It went, and only the answer was lost.
+            if (!(await find().catch(() => [x])).length) break;
+          }
+          await new Promise((r) => { setTimeout(r, 10000 * ctx.limits.pace); });
+        }
+      }
       t.removed = true;
       ctx.rec.save();
     } catch (e) {
       ctx.rec.observe('runner', { ok: false, error: `${e.message}. ${e.detail ?? ''}` });
-      ctx.say(`${t.kind} ${t.name} is still there, remove it by hand`);
+      ctx.say(`${t.kind} ${t.name} may still be there, remove it by hand${t.kind === 'NetworkPolicy' ? `, kubectl -n kyverno delete networkpolicy ${t.name}` : ''}`);
     }
   }
 }

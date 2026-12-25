@@ -45,7 +45,9 @@ export async function refusals({ tool, args, all, is, out, die, has, mark, c, te
   if (is('create', '--dry-run=server') || is('patch', '--dry-run=server')) {
     const d = is('create') ? JSON.parse(readFileSync(0, 'utf8')) : null;
     if (!d) {
+      if (is('webservice') && is('size')) settle('size update', null);
       if (is('webservice')) settle('image update', denied('restrict-image-registry', 'failed: the image must come from public.ecr.aws'));
+      if (/false/.test(args[args.indexOf('-p') + 1])) settle('private update', null);
       settle('database update', denied('deny-public-database', 'failed: Databases must have public access explicitly disabled'));
     }
     if (as) settle(`as ${d.kind}`, forbidden(as, 'create', `${d.kind.toLowerCase()}s`, d.metadata.namespace));
@@ -101,7 +103,7 @@ export async function refusals({ tool, args, all, is, out, die, has, mark, c, te
   if (is('logs')) out(all.includes('b7-blocked') && !c.notEnforced ? "wget: can't connect to remote host: Connection refused\n" : '  HTTP/1.1 401 Unauthorized\nwget: server returned error: HTTP/1.1 401 Unauthorized\n');
   if (is('get networkpolicies')) out((c.leftBefore && !args.includes('-l')) || (has('blocked') && !has('unblocked')) ? 'networkpolicy.networking.k8s.io/b7-failclosed-temp\n' : '');
   if (is('create -f -')) { writeFileSync(file('policy.json'), readFileSync(0)); mark('blocked'); out('x'); }
-  if (is('delete networkpolicy')) { if (c.stuck) die('timeout'); writeFileSync(file('unblocked'), String(Date.now())); writeFileSync(file('blocked'), String(Date.now() + 1e9)); out('x'); }
+  if (is('delete networkpolicy')) { if (c.stuck || (c.stuckTimes ?? 0) >= count('removals')) die('timeout'); writeFileSync(file('unblocked'), String(Date.now())); writeFileSync(file('blocked'), String(Date.now() + 1e9)); out('x'); }
   if (is('rollout restart')) { if (c.restartFails) die('conflict'); mark('restarted'); out('x'); }
   if (is('rollout status')) out('x');
   if (is('get service kubernetes')) out({ spec: { clusterIP: ['10', '43', '0', '1'].join('.'), ports: [{ port: 443 }] } });

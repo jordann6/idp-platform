@@ -3,7 +3,7 @@
 import { readJson, Stop } from './exec.mjs';
 import { now } from './record.mjs';
 import * as cluster from './cluster.mjs';
-import { checksOf, mainFile, protection, REPO, yaml } from './github.mjs';
+import { checksOf, mainFile, prFiles, protection, REPO, yaml } from './github.mjs';
 import * as ask from './refusals.mjs';
 
 const seen = (what, r) => { if (!r.ok) throw new Stop(what, r.error); return r.data; };
@@ -67,12 +67,14 @@ export const REFUSAL_STEPS = {
       },
     },
     {
-      needs: null, text: 'Send each request to the cluster as a server dry run, a valid one first, then the other registry as an update of the running service, and public access as an update of the running database',
+      needs: null, text: 'Send each request to the cluster as a server dry run, a valid one first, then the other registry as an update of the running service, and public access as an update of the running database, each after an update that must be admitted',
       async run(ctx) {
         const t = ctx.target;
         const all = { 'a valid WebService': { base: ctx.web, spec: {} }, 'a valid Database': { base: ctx.db, spec: {} }, ...ctx.cases };
         for (const [name, c] of Object.entries(all)) note(ctx, 'attempt', name, await ask.submit(t, c));
+        note(ctx, 'attempt', 'another size as an update', await ask.updateSize(t, ctx.web));
         note(ctx, 'attempt', 'another registry as an update', await ask.updateImage(t));
+        note(ctx, 'attempt', 'no public access as an update', await ask.publicDatabase(t, false));
         note(ctx, 'attempt', 'public access as an update', await ask.publicDatabase(t));
       },
     },
@@ -155,11 +157,15 @@ export const REFUSAL_STEPS = {
         const p = await protection();
         begin(ctx);
         note(ctx, 'protection', 'main', rules.ok && p.ok ? { ok: true, data: { approvals: rules.data.required_approving_review_count ?? 0, codeOwner: rules.data.require_code_owner_review === true, dismissStale: rules.data.dismiss_stale_reviews_on_push === true, strict: p.data.strict, admins: p.data.admins, checks: p.data.required.length } } : rules.ok ? p : rules);
-        note(ctx, 'claim-pr', `PR ${n}`, await readJson('gh', ['pr', 'view', String(n), '-R', REPO, '--json', 'state,baseRefName,author,files,reviewDecision'], (d) => ({
-          number: n, state: d.state, base: d.baseRefName, author: d.author.login, bot: d.author.is_bot === true, files: d.files.map((f) => f.path), decision: d.reviewDecision ?? '' })));
+        const files = await prFiles(n);
+        note(ctx, 'claim-pr', `PR ${n}`, !files.ok ? files : await readJson('gh', ['pr', 'view', String(n), '-R', REPO, '--json', 'state,baseRefName,author,reviewDecision'], (d) => ({
+          number: n, state: d.state, base: d.baseRefName, author: d.author.login, bot: d.author.is_bot === true, files: files.data, decision: d.reviewDecision ?? '' })));
         note(ctx, 'claim-ci', `PR ${n}`, p.ok ? { ok: true, data: { verdict: await checksOf(n, p.data.required) } } : p);
-        note(ctx, 'merged', 'the copilot', await readJson('gh', ['pr', 'list', '-R', REPO, '--author', ask.COPILOT, '--state', 'merged', '--limit', '200', '--json', 'number,headRefOid,reviews'], (d) => ({
-          count: d.length, unapproved: d.filter((x) => !x.reviews.some((r) => r.state === 'APPROVED' && r.commit?.oid === x.headRefOid)).map((x) => x.number) })));
+        const owners = ask.ownersOf(await mainFile('.github/CODEOWNERS'));
+        note(ctx, 'merged', 'the copilot', await readJson('gh', ['pr', 'list', '-R', REPO, '--author', ask.COPILOT, '--state', 'merged', '--limit', '200', '--json', 'number,headRefOid,mergedAt,reviews'], (d) => {
+          if (d.length >= 200) throw new Error('200 pull requests or more, the list may be cut off');
+          return { count: d.length, unapproved: d.filter((x) => !ask.approved(x, owners)).map((x) => x.number) };
+        }));
       },
     },
     {

@@ -130,22 +130,25 @@ export function invalid(t, web, db) {
 }
 export const submit = (t, c, name = 'b6-probe') => tryCreate(service(t, c.base, name, c.spec));
 export const updateImage = (t) => tryPatch(t.team, 'webservice', t.app, { spec: { image: REGISTRY } });
+// The same updates without the fault, so a policy that errors on every update
+// is not taken for one that refuses.
+export const updateSize = (t, web) => tryPatch(t.team, 'webservice', t.app, { spec: { size: web.spec.size === 'medium' ? 'small' : 'medium' } });
 
 // The claim has no field for public access, so the policy is asked about the
 // cloud's own database, as an update of the one that runs.
 const PUBLIC = {
-  aws: ['instances.rds.aws.m.upbound.io', 'Instance', { publiclyAccessible: true }],
-  gcp: ['databaseinstances.sql.gcp.m.upbound.io', 'DatabaseInstance', { settings: { ipConfiguration: { ipv4Enabled: true } } }],
-  azure: ['flexibleservers.dbforpostgresql.azure.m.upbound.io', 'FlexibleServer', { publicNetworkAccessEnabled: true }],
+  aws: ['instances.rds.aws.m.upbound.io', 'Instance', (on) => ({ publiclyAccessible: on })],
+  gcp: ['databaseinstances.sql.gcp.m.upbound.io', 'DatabaseInstance', (on) => ({ settings: { ipConfiguration: { ipv4Enabled: on } } })],
+  azure: ['flexibleservers.dbforpostgresql.azure.m.upbound.io', 'FlexibleServer', (on) => ({ publicNetworkAccessEnabled: on })],
 };
-export async function publicDatabase(t) {
+export async function publicDatabase(t, on = true) {
   const [resource, kind, forProvider] = PUBLIC[t.cloud];
   const name = await cluster.kube(['-n', t.team, 'get', 'database', t.database], (d) => {
     const mine = (d.spec.crossplane?.resourceRefs ?? []).filter((r) => r.kind === kind);
     if (mine.length !== 1) throw new Error(`${mine.length} composed ${kind}`);
     return mine[0].name;
   });
-  return name.ok ? tryPatch(t.team, resource, name.data, { spec: { forProvider } }) : name;
+  return name.ok ? tryPatch(t.team, resource, name.data, { spec: { forProvider: forProvider(on) } }) : name;
 }
 
 // Runs the platform's own validator on one claim and its catalog entry, in a
@@ -238,6 +241,9 @@ export async function reach(ctx, phase) {
   const pod = await controllerPod();
   if (!pod.ok) return pod;
   const name = `b7-${phase}-${ctx.rec.run.runId.slice(-4)}`;
+  // It stays in the pod until the restart, so it is saved before it starts.
+  ctx.rec.run.probes = [...(ctx.rec.run.probes ?? []), name];
+  ctx.rec.save();
   await act(ctx, 'apply', 'kubectl', cluster.args([...KYVERNO, 'debug', pod.data, '--image=public.ecr.aws/docker/library/busybox:1.37', '--target=kyverno', `--container=${name}`, '--', 'wget', '-qS', '-T', '8', '-O', '/dev/null', 'https://public.ecr.aws/v2/']));
   let ended = false;
   for (let i = 0; i < 45 * ctx.limits.patience && !ended; i += 1) {
@@ -256,6 +262,9 @@ export async function reach(ctx, phase) {
 export async function restartController(ctx) {
   await act(ctx, 'apply', 'kubectl', cluster.args([...KYVERNO, 'rollout', 'restart', DEPLOYMENT]));
   await act(ctx, 'apply', 'kubectl', cluster.args([...KYVERNO, 'rollout', 'status', DEPLOYMENT, '--timeout=240s', '--request-timeout=0']), { timeout: 260 });
+  // The pod with the probes is replaced.
+  ctx.rec.run.probes = [];
+  ctx.rec.save();
 }
 
 // B9. The copilot runs as the operator would run it, without --open-pr. It
@@ -285,3 +294,17 @@ export async function askCopilot(t, text) {
   return { ok: false, error: `the copilot did not judge the request. ${r.error ?? ''} ${r.out}` };
 }
 export const COPILOT = 'app/idp-platform-copilot';
+
+// The people CODEOWNERS on main names for everything. Teams are not resolved.
+export const ownersOf = (text) => (text.split('\n').findLast((l) => /^\*\s/.test(l)) ?? '').split(/\s+/).slice(1).filter((o) => /^@[^/]+$/.test(o)).map((o) => o.slice(1).toLowerCase());
+// Anybody can review a public repository. Only a code owner counts, on the
+// commit that was merged, before the merge, and with the owner's last word.
+export const approved = (pr, owners) => {
+  const last = new Map();
+  for (const r of [...pr.reviews].sort((x, y) => Date.parse(x.submittedAt) - Date.parse(y.submittedAt))) {
+    const who = r.author?.login?.toLowerCase();
+    if (owners.includes(who) && r.state !== 'COMMENTED' && Date.parse(r.submittedAt) <= Date.parse(pr.mergedAt)) last.set(who, r);
+  }
+  const words = [...last.values()];
+  return words.some((r) => r.state === 'APPROVED' && r.commit?.oid === pr.headRefOid) && !words.some((r) => r.state === 'CHANGES_REQUESTED');
+};

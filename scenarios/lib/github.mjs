@@ -42,7 +42,13 @@ export async function fileAt(path, ref) {
 }
 export const mainFile = async (path) => fileAt(path, 'main');
 
-export const readPr = (n) => readJson('gh', ['pr', 'view', String(n), '-R', REPO, '--json', 'state,baseRefName,headRefOid,mergeStateStatus,reviewDecision,files,mergedAt,mergeCommit']);
+export const readPr = (n) => readJson('gh', ['pr', 'view', String(n), '-R', REPO, '--json', 'state,baseRefName,headRefOid,mergeStateStatus,reviewDecision,mergedAt,mergeCommit']);
+// The files as GitHub's REST answer gives them. gh pr view shows only the new
+// path of a renamed file, so the old one, which leaves main, would go unseen.
+export const prFiles = async (n) => readJson('gh', ['api', `repos/${REPO}/pulls/${n}/files?per_page=100`], (d) => {
+  if (d.length >= 100) throw new Error('100 files or more, the list may be cut off');
+  return d.flatMap((f) => (f.previous_filename ? [f.previous_filename, f.filename] : [f.filename]));
+});
 export const prInfo = async (n) => must(await readPr(n), `PR ${n} cannot be read`);
 
 // How main is protected. The runner merges with administrator rights, so these
@@ -94,10 +100,11 @@ const same = (a, b) => a.length === b.length && [...a].sort().join('\n') === [..
 
 // expect(get) returns { path: content }, null for a file that must be gone,
 // computed from main as it is now. The pull request must hold exactly that.
-async function verify(n, info, head, expect) {
+async function verify(n, head, expect) {
+  const files = must(await prFiles(n), `the files of PR ${n} cannot be read`);
   const sha = await mainSha();
-  const want = await expect((path) => fileAt(path, sha), (path) => fileAt(path, head), info.files.map((f) => f.path));
-  if (!same(info.files.map((f) => f.path), Object.keys(want))) throw new Stop(`PR ${n} does not change exactly the expected files`);
+  const want = await expect((path) => fileAt(path, sha), (path) => fileAt(path, head), files);
+  if (!same(files, Object.keys(want))) throw new Stop(`PR ${n} does not change exactly the expected files`);
   const gone = Object.keys(want).filter((p) => want[p] === null);
   if (gone.length) {
     const tree = must(await readJson('gh', ['api', `repos/${REPO}/git/trees/${head}?recursive=1`], (d) => {
@@ -135,14 +142,14 @@ export async function merge(ctx, n, expect, as) {
     check(info);
     pinned = info.headRefOid;
     if (info.mergeStateStatus === 'BEHIND') {
-      await verify(n, info, pinned, expect);
+      await verify(n, pinned, expect);
       await act(ctx, 'merge', 'gh', ['pr', 'update-branch', String(n), '-R', REPO]);
       for (let i = 0; i < 30 && info.headRefOid === pinned; i += 1) { await ctx.pause(4); info = await prInfo(n); }
       if (info.headRefOid === pinned) throw new Stop(`PR ${n} was not updated from main`);
       pinned = null;
       continue;
     }
-    await verify(n, info, pinned, expect);
+    await verify(n, pinned, expect);
     let verdict = 'waiting';
     for (let i = 0; i < 180 * ctx.limits.patience && verdict === 'waiting'; i += 1) {
       verdict = await checksOf(n, required);
