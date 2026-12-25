@@ -2,7 +2,7 @@
 // tools that could reach anything real.
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { cpus, tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -51,7 +51,8 @@ export async function run(args, config = {}, { signal, prepare, then, change, en
   const bin = join(dir, 'bin');
   mkdirSync(bin);
   mkdirSync(join(dir, 'tmp'));
-  for (const tool of ['gh', 'git', 'kubectl', 'gcloud', 'aws', 'az', 'terraform']) {
+  mkdirSync(join(dir, 'aws-golden-path-copilot'));
+  for (const tool of ['gh', 'git', 'kubectl', 'gcloud', 'aws', 'az', 'terraform', 'cosign', 'python3', 'node']) {
     writeFileSync(join(bin, tool), `#!/bin/sh\nexec "${process.execPath}" "${join(here, 'fake-cli.mjs')}" ${tool} "$@"\n`);
     chmodSync(join(bin, tool), 0o755);
   }
@@ -81,7 +82,9 @@ export async function run(args, config = {}, { signal, prepare, then, change, en
     r.calls = calls();
     const reports = join(out, 'reports');
     r.files = existsSync(reports) ? readdirSync(reports).filter((f) => f.includes(cloud) && /\d{8}T/.test(f)) : [];
-    const mine = r.files.filter((f) => f.endsWith('.json')).map((f) => JSON.parse(readFileSync(join(reports, f), 'utf8'))).sort((a, b) => Date.parse(a.finishedAt) - Date.parse(b.finishedAt));
+    // By when the file was written. The clock in a report is measured again by
+    // every process, so two quick runs can carry their times in the wrong order.
+    const mine = r.files.filter((f) => f.endsWith('.json')).sort((a, b) => statSync(join(reports, a)).mtimeMs - statSync(join(reports, b)).mtimeMs).map((f) => JSON.parse(readFileSync(join(reports, f), 'utf8')));
     r.report = mine.at(-1);
     for (const x of mine) assert.deepEqual(validate(x), []);
     r.markdown = r.files.filter((f) => f.endsWith('.md')).map((f) => readFileSync(join(reports, f), 'utf8')).join('\n');

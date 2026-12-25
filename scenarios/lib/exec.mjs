@@ -30,8 +30,8 @@ function run(cmd, args, { timeout = 30, input, cwd, env } = {}) {
     child.on('error', (e) => end({ ok: false, error: e.message, out: '' }));
     child.on('close', (code, signal) => {
       const [stdout, stderr] = [out, err].map((x) => Buffer.concat(x).toString());
-      if (code === 0 && !late) end({ ok: true, out: stdout, err: stderr.trim() });
-      else end({ ok: false, unsure: late || signal !== null, error: late ? `${cmd} gave no answer in ${timeout}s` : stderr.trim() || `${cmd} ended with ${signal ?? code}`, out: stdout });
+      if (code === 0 && !late) end({ ok: true, code, out: stdout, err: stderr.trim() });
+      else end({ ok: false, code: late ? null : code, unsure: late || signal !== null, error: late ? `${cmd} gave no answer in ${timeout}s` : stderr.trim() || `${cmd} ended with ${signal ?? code}`, out: stdout });
     });
     child.stdin.end(input ?? '');
   });

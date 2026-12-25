@@ -6,7 +6,7 @@ import { parseArgs } from 'node:util';
 import { randomBytes } from 'node:crypto';
 import { setTimeout as wait } from 'node:timers/promises';
 import { clock, now, Recording } from './record.mjs';
-import { judge, LIMITS, SCENARIOS, STUBS } from './judge.mjs';
+import { judge, LIMITS, SCENARIOS } from './judge.mjs';
 import { headline, write } from './report.mjs';
 import { mask } from './sanitize.mjs';
 import { flagName, FLAGS, read, Stop } from './exec.mjs';
@@ -22,9 +22,10 @@ const usage = `usage: node scenarios/run.mjs <${Object.keys(SCENARIOS).join('|')
   --live            run it. Without this the plan is printed and nothing changes
   --open-pr         may open the pull request
   --merge           may merge the pull request and ask Argo to look now
-  --apply           may start the throwaway proof and write a row
+  --apply           may start the throwaway proof, write a row, ask for short tokens (B5), and block and
+                    restart the admission controller (B7)
   --delete          may retire claims and remove this run's own throwaway
-  --pr <n[,n]>      use pull requests that are already open
+  --pr <n[,n]>      use pull requests that are already open. B9 only looks at it
   --digest <sha256> the image digest to deploy (B2, B3, B4)
   --size <size>     the new size (B2)
   --row <id>        the row that must survive, default 1
@@ -182,7 +183,7 @@ export async function main(argv, { limits: changed } = {}) {
       const skip = needsOf(s).includes('openPr') && prs.length > 0 && scenario !== 'B1';
       console.log(`${String(i + 1).padStart(2)}. [${needsOf(s).map(flagName).join(' ') || 'read only'}] ${skip ? 'Skipped, --pr is given. ' : ''}${s.text}`);
     });
-    console.log(`\nTo run it: node scenarios/run.mjs ${scenario} --cloud ${v.cloud} --live${flags.map((f) => ` ${flagName(f)}`).join('')}`);
+    console.log(`\nTo run it: node scenarios/run.mjs ${scenario} --cloud ${v.cloud} --live${flags.map((f) => ` ${flagName(f)}`).join('')}${scenario === 'B9' ? ' --pr <n>' : ''}`);
     console.log('Final teardown is not part of any scenario.');
     return 0;
   }
@@ -192,6 +193,8 @@ export async function main(argv, { limits: changed } = {}) {
   if (missing.length) fail(`${scenario} also needs ${missing.map(flagName).join(' and ')}, nothing was started`);
   if (scenario === 'B1' && (![1, 2].includes(prs.length) || !v.database)) fail('B1 starts from the claim pull requests the Backstage templates opened. Give one or two with --pr, the database first, and --database');
   if (scenario === 'B10' && ![0, 2].includes(prs.length)) fail('B10 takes two pull requests, the service first, or none with --open-pr');
+  if (['B5', 'B6', 'B7'].includes(scenario) && prs.length) fail(`${scenario} takes no pull request`);
+  if (scenario === 'B9' && prs.length !== 1) fail('B9 looks at a claim pull request that the copilot opened. Open one with the copilot\'s --open-pr and give it with --pr');
   if (['B2', 'B3', 'B4', 'B8'].includes(scenario) && prs.length > 1) fail(`${scenario} takes one pull request`);
   if (['B2', 'B3', 'B4'].includes(scenario) && !/^sha256:[0-9a-f]{64}$/.test(v.digest ?? '')) fail(`${scenario} needs --digest sha256:<64 hex characters>, which the pull request is checked against`);
   if (scenario === 'B2' ? !['small', 'medium', 'large'].includes(v.size ?? '') : v.size) fail(scenario === 'B2' ? 'B2 includes a size change, give --size' : '--size is for B2');
@@ -204,10 +207,11 @@ export async function main(argv, { limits: changed } = {}) {
     const head = await read('git', ['-C', ROOT, 'rev-parse', 'HEAD']);
     if (!head.ok) throw new Stop('the commit cannot be read');
     commit = head.out.trim();
-    if (!STUBS[scenario]) {
-      known = await identifiers(v.cloud, scenario);
-      offset = await clockOffset();
-      if (!offset || Math.abs(offset.offsetMs) > limits.clockOffset * 1000) throw new Stop(offset ? `this computer's clock is ${Math.round(offset.offsetMs / 1000)}s away from GitHub's` : 'the difference to GitHub\'s clock cannot be measured');
+    known = await identifiers(v.cloud, scenario);
+    offset = await clockOffset();
+    if (!offset || Math.abs(offset.offsetMs) > limits.clockOffset * 1000) throw new Stop(offset ? `this computer's clock is ${Math.round(offset.offsetMs / 1000)}s away from GitHub's` : 'the difference to GitHub\'s clock cannot be measured');
+    // B7 and B9 need no running service.
+    if (!['B7', 'B9'].includes(scenario)) {
       target.database = v.database ?? databaseOf(await mainFile(cluster.claimPath(target)));
       if (!/^[a-z0-9-]+$/.test(target.database ?? '')) throw new Stop('the database name is not known, give --database');
     }

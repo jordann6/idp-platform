@@ -7,6 +7,7 @@
 //   - Ready means the cloud says so. The claim is what is being tested.
 //   - A partial scope gets its own verdict and never changes the result.
 import { carriesId } from './sanitize.mjs';
+import { refusalJudges } from './refusal-judges.mjs';
 
 const T = (at) => Date.parse(at);
 const secs = (a, b) => Math.round((T(b) - T(a)) / 1000);
@@ -271,6 +272,7 @@ class Bench {
 }
 
 const judges = {
+  ...refusalJudges,
   B1(b) {
     const { run } = b;
     b.settledRead('repository', run.startedAt, 'repository and pipeline', 'the repository exists with push protection, and CI published the image',
@@ -499,24 +501,17 @@ function oldPassword(b) {
   b.check('old password refused', 'accepted before the rotation, and every attempt after it refused with 28P01', verdict, text, ['obs.jsonl#old-password', 'logs/old-password.json']);
 }
 
-export const STUBS = {
-  B5: 'the status API and the per-team read-only ServiceAccounts do not exist yet',
-  B6: 'scripts/validate-claim is not wired in yet, and acceptance needs it beside the admission dry runs',
-  B7: 'the runner has no steps for the image signature policy yet, so B7 is still run by hand from docs/acceptance.md',
-  B9: 'the copilot adapter does not exist yet',
-};
-
 const verdictOf = (checks) => (checks.some((c) => c.result === 'fail') ? 'fail' : checks.every((c) => c.result === 'pass') ? 'pass' : 'inconclusive');
 
 // Returns the report body, before masking.
 export function judge(rec, known = {}, limits = LIMITS) {
   const b = new Bench(rec, known, limits);
   const { run } = b;
-  if (STUBS[run.scenario]) {
-    b.check(SCENARIOS[run.scenario], 'the scenario runs', null, `not built, ${STUBS[run.scenario]}`);
-  } else if (!judges[run.scenario]) {
+  if (!judges[run.scenario]) {
     throw new Error(`no judge for ${run.scenario}`);
-  } else if (!run.mergedAt) {
+  } else if (refusalJudges[run.scenario] && !run.begunAt) {
+    b.check('started', 'the scenario asked for something', null, run.stopped ?? 'nothing was asked, so there is nothing to judge', 'run.json');
+  } else if (!refusalJudges[run.scenario] && !run.mergedAt) {
     b.check('started', 'the change was merged', null, run.merging ? `merge state unknown for PR ${run.merging.pr}, so nothing is judged` : run.stopped ?? 'nothing was merged, so there is nothing to judge', 'run.json');
   } else {
     judges[run.scenario](b);
@@ -532,7 +527,7 @@ export function judge(rec, known = {}, limits = LIMITS) {
   let cleanup = b.cleanup;
   if (throwaways.length) cleanup = { result: 'leftovers', leftovers: [...(cleanup?.leftovers ?? []), ...throwaways] };
   else if (!cleanup && run.throwaways?.length) cleanup = { result: 'clean', leftovers: [] };
-  cleanup ??= { result: 'not-run', leftovers: [], reason: STUBS[run.scenario] ? 'nothing was started' : 'the scenario leaves the service in place and created nothing else' };
+  cleanup ??= { result: 'not-run', leftovers: [], reason: 'the scenario leaves the service in place and created nothing else' };
   const inScope = b.checks.filter((c) => !LEFT_OUT_OF_CLOUD.includes(c.name));
   const leftOut = b.checks.filter((c) => LEFT_OUT_OF_CLOUD.includes(c.name)).map((c) => c.name);
   for (const a of run.accepted ?? []) b.findings.push(`the operator accepted that ${a.scenario} has no usable evidence, ${a.reason}`);

@@ -33,7 +33,7 @@ test('identifiers are masked, and a report that still has one is not written', (
   assert.ok(!carriesId('image in projects/<project>/x failed'), 'the platform masked it');
   assert.ok(carriesId('image in projects/real-one/x failed'));
   assert.ok(!carriesId('Cloud Run serves idp-team-data-orders-api-00002-j5w'));
-  const r = judge(Recording.create(tmp(), { runId: 'r1', commit: '0'.repeat(40), environment: 'dev', cloud: 'gcp', scenario: 'B5', startedAt: '2026-12-24T00:00:00Z', finishedAt: '2026-12-24T00:00:01Z' }));
+  const r = judge(Recording.create(tmp(), { runId: 'r1', commit: '0'.repeat(40), environment: 'dev', cloud: 'gcp', scenario: 'B4', startedAt: '2026-12-24T00:00:00Z', finishedAt: '2026-12-24T00:00:01Z' }));
   assert.throws(() => write({ ...r, runId: ['-----BEGIN', 'PRIVATE', 'KEY-----'].join(' ') }, tmp()), /not written/);
 });
 
@@ -286,12 +286,12 @@ test('removal waits for evidence about this deployment, and says what was accept
   assert.match(evidence(dir, { ...run, deployment: 'bbbbbbbbbbbb' }, ['B1']).accepted[0].reason, /another deployment/);
 });
 
-test('every stub is inconclusive, B7 among them', () => {
-  for (const scenario of ['B5', 'B6', 'B7', 'B9']) {
+test('a scenario that never started is inconclusive', () => {
+  for (const scenario of ['B4', 'B5', 'B6', 'B7', 'B9']) {
     const r = judge(Recording.create(tmp(), { runId: 'r1', commit: '0'.repeat(40), environment: 'dev', cloud: 'gcp', scenario, startedAt: '2026-12-24T00:00:00Z', finishedAt: '2026-12-24T00:00:01Z' }));
     assert.deepEqual(validate(r), []);
     assert.equal(r.result, 'inconclusive');
-    assert.match(r.checks[0].observed, /not built/);
+    assert.equal(r.checks[0].name, 'started');
   }
 });
 

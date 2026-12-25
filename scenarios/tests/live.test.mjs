@@ -404,7 +404,7 @@ describe('live path', { concurrency: PARALLEL }, () => {
   test('finish on an unknown service merge says that the database is still to retire', async () => {
     const r = await run(args.B10('gcp'), { viewFails: 1e6 });
     assert.equal(r.run.merging?.pr, 7, r.why);
-    await r.again(['finish', r.recording], { viewFails: 0 });
+    await r.again(['finish', r.recording], { viewFails: 0, skew: -2 });
     assert.equal(r.report.result, 'inconclusive');
     assert.match(JSON.stringify(r.report.checks), /database has to be retired by hand/);
   });

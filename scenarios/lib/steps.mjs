@@ -10,7 +10,9 @@ import * as cluster from './cluster.mjs';
 import * as github from './github.mjs';
 import { after, before, CLOUDS, sizeOf } from './clouds.mjs';
 import { deploy, field, rotate } from './change.mjs';
-import { cloudServes, failureAt, judge, STUBS } from './judge.mjs';
+import { cloudServes, failureAt, judge } from './judge.mjs';
+import { REFUSAL_STEPS } from './refusal-steps.mjs';
+import { egress } from './refusals.mjs';
 import { now } from './record.mjs';
 
 const parse = (text) => github.yaml().parse(text);
@@ -222,7 +224,8 @@ const proofComplete = (ctx) => {
 export async function removeThrowaways(ctx) {
   for (const t of (ctx.rec.run.throwaways ?? []).filter((x) => !x.removed)) {
     try {
-      const find = async () => { const r = await ctx.cloud.proof.find(t); if (!r.ok) throw new Stop(`the ${t.kind} list cannot be read`, r.error); return r.data; };
+      const kind = t.kind === 'NetworkPolicy' ? egress : ctx.cloud.proof;
+      const find = async () => { const r = await kind.find(t); if (!r.ok) throw new Stop(`the ${t.kind} list cannot be read`, r.error); return r.data; };
       let found = await find();
       // A create that failed or was cut off can still show up. Not ctx.pause,
       // which ends at a stop.
@@ -231,7 +234,7 @@ export async function removeThrowaways(ctx) {
         await new Promise((r) => { setTimeout(r, 5000 * ctx.limits.pace); });
         found = await find();
       }
-      for (const x of new Set(found)) await ctx.cloud.proof.drop(ctx, t, x);
+      for (const x of new Set(found)) await kind.drop(ctx, t, x);
       t.removed = true;
       ctx.rec.save();
     } catch (e) {
@@ -246,6 +249,7 @@ const retire = (what, paths) => openPr(`Open the pull request that deletes the $
 const webserviceFiles = (t) => [cluster.claimPath(t), cluster.entityPath(t)];
 
 export const STEPS = {
+  ...REFUSAL_STEPS,
   B1: [
     {
       needs: 'merge', text: 'Merge the claim pull requests the Backstage templates opened, after checking their files, team, cloud and names',
@@ -500,8 +504,6 @@ export const STEPS = {
   ],
 };
 
-for (const s of Object.keys(STUBS)) STEPS[s] = [{ needs: null, text: 'Nothing to run yet. The report says inconclusive and why', async run() {} }];
-
 export const needsOf = (step) => (step.needs === null ? [] : [].concat(step.needs));
 
 // Every flag the run will need, checked before the first step, so a run never
@@ -514,6 +516,7 @@ export function flagsFor(scenario, prs) {
 // Walks the steps. A step whose flag was not given stops the run, whatever the
 // command line already checked.
 export async function runSteps(ctx, steps) {
+  ctx.removeThrowaways = () => removeThrowaways(ctx);
   for (const [i, step] of steps.entries()) {
     if (needsOf(step).includes('openPr') && step.skip?.(ctx)) continue;
     ctx.say(`${i + 1}/${steps.length} ${step.text}`);

@@ -42,8 +42,30 @@ export async function fileAt(path, ref) {
 }
 export const mainFile = async (path) => fileAt(path, 'main');
 
-export const readPr = (n) => readJson('gh', ['pr', 'view', String(n), '-R', REPO, '--json', 'state,baseRefName,headRefOid,mergeStateStatus,files,mergedAt,mergeCommit']);
+export const readPr = (n) => readJson('gh', ['pr', 'view', String(n), '-R', REPO, '--json', 'state,baseRefName,headRefOid,mergeStateStatus,reviewDecision,files,mergedAt,mergeCommit']);
 export const prInfo = async (n) => must(await readPr(n), `PR ${n} cannot be read`);
+
+// How main is protected. The runner merges with administrator rights, so these
+// two are what makes GitHub itself hold the merge to checks that ran on the
+// newest main. A rule that was switched off for a moment stops the merge.
+export const protection = () => readJson('gh', ['api', `repos/${REPO}/branches/main/protection`], (d) => ({
+  required: d.required_status_checks.contexts, strict: d.required_status_checks.strict === true, admins: d.enforce_admins.enabled === true }));
+async function protectedMain() {
+  const p = must(await protection(), 'the protection of main cannot be read');
+  if (!p.required.length) throw new Stop('main has no required checks, so nothing is merged');
+  if (!p.admins) throw new Stop('the required checks of main do not hold for administrators, so nothing is merged');
+  if (!p.strict) throw new Stop('main does not require a branch to be up to date, so nothing is merged');
+  return p.required;
+}
+
+// gh exits non-zero while checks are pending or failed, with the list on
+// stdout. No list means not registered yet, or unreadable.
+export async function checksOf(n, required) {
+  const r = await read('gh', ['pr', 'checks', String(n), '-R', REPO, '--json', 'name,bucket']);
+  let checks = [];
+  try { checks = JSON.parse(r.out || '[]'); } catch { /* read again */ }
+  return checksVerdict(checks, required);
+}
 
 const wait = (ctx, seconds) => new Promise((r) => { setTimeout(r, seconds * 1000 * ctx.limits.pace); });
 
@@ -96,7 +118,7 @@ async function verify(n, info, head, expect) {
 export async function merge(ctx, n, expect, as) {
   const { run } = ctx.rec;
   let sent = null;
-  const required = must(await readJson('gh', ['api', `repos/${REPO}/branches/main/protection/required_status_checks`], (d) => d.contexts), 'the required checks cannot be read');
+  const required = await protectedMain();
   let pinned = null;
   for (let round = 0; round < 5; round += 1) {
     let info = await prInfo(n);
@@ -106,6 +128,8 @@ export async function merge(ctx, n, expect, as) {
     const check = (i) => {
       if (i.state !== 'OPEN') throw new Stop(`PR ${n} is ${i.state}, expected OPEN`);
       if (i.baseRefName !== 'main') throw new Stop(`PR ${n} does not target main`);
+      // --admin would go over the head of a reviewer who said no.
+      if (i.reviewDecision === 'CHANGES_REQUESTED') throw new Stop(`PR ${n} has a review that requests changes`);
       if (pinned && i.headRefOid !== pinned) throw new Stop(`PR ${n} got a new commit during the run`);
     };
     check(info);
@@ -121,15 +145,12 @@ export async function merge(ctx, n, expect, as) {
     await verify(n, info, pinned, expect);
     let verdict = 'waiting';
     for (let i = 0; i < 180 * ctx.limits.patience && verdict === 'waiting'; i += 1) {
-      const r = await read('gh', ['pr', 'checks', String(n), '-R', REPO, '--json', 'name,bucket']);
-      // gh exits non-zero while checks are pending or failed, with the list on
-      // stdout. No list means not registered yet, or unreadable.
-      let checks = [];
-      try { checks = JSON.parse(r.out || '[]'); } catch { /* read again */ }
-      verdict = checksVerdict(checks, required);
+      verdict = await checksOf(n, required);
       if (verdict === 'waiting') await ctx.pause(10);
     }
     if (verdict !== 'pass') throw new Stop(`PR ${n} not merged, its checks ended as ${verdict}`);
+    // The checks can take half an hour, so both are read again.
+    await protectedMain();
     info = await prInfo(n);
     if (landed(info)) return landed(info);
     check(info);

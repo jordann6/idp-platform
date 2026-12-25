@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { deploy, rotate } from '../lib/change.mjs';
 import { sizeOf } from '../lib/clouds.mjs';
+import { refusals } from './fake-refusals.mjs';
 
 const [tool, ...args] = process.argv.slice(2);
 const dir = process.env.FAKE_STATE;
@@ -107,11 +108,12 @@ if (tool === 'gh') {
   const sha = c.headMoves && has('checked') ? '9'.repeat(40) : (has(`updated-${n}`) ? 'b' : 'c').repeat(39) + (['5', '8'].includes(n) ? n : '7');
   if (is('api -i user')) out(`HTTP/2.0 200 OK${c.scopes === null ? '' : `\r\nX-Oauth-Scopes: ${c.scopes ?? 'repo, read:org'}`}\r\n\r\n{"login":"${c.login ?? 'operator'}","id":1}`);
   if (is('api -i')) out(c.noDate ? 'HTTP/2.0 200 OK\r\n\r\n{}' : `HTTP/2.0 200 OK\r\nDate: ${new Date(Date.now() + ((c.skew ?? 0) + (c.drift && has(`merged-${b10 ? 8 : 7}`) ? c.drift : 0)) * 1000).toUTCString()}\r\n\r\n{}`);
+  if (is('pr view', 'author')) out({ state: 'OPEN', baseRefName: 'main', author: { login: c.author ?? 'app/idp-platform-copilot', is_bot: true }, reviewDecision: 'REVIEW_REQUIRED', files: [`claims/${team}/b9.yaml`, `backstage/catalog/resources/${team}/b9.yaml`, ...(c.extraFile ? [c.extraFile] : [])].map((path) => ({ path })) });
   if (is('pr view')) {
     if (c.landsOnView && has('refused') && count('later') === c.landsOnView) mark(`merged-${n}`);
     const m = has(`merged-${n}`);
     if (m && (c.viewFails ?? 0) >= count('views')) die('HTTP 502');
-    out({ state: m ? 'MERGED' : 'OPEN', baseRefName: c.base ?? 'main', headRefOid: sha, mergeStateStatus: c.behind && !has(`updated-${n}`) ? 'BEHIND' : 'CLEAN',
+    out({ state: m ? 'MERGED' : 'OPEN', baseRefName: c.base ?? 'main', headRefOid: sha, reviewDecision: c.changesRequested === true || (c.changesRequested === 'later' && has('checked')) ? 'CHANGES_REQUESTED' : 'REVIEW_REQUIRED', mergeStateStatus: c.behind && !has(`updated-${n}`) ? 'BEHIND' : 'CLEAN',
       files: [...files, ...(c.extraFile ? [c.extraFile] : [])].map((path) => ({ path })), mergedAt: m ? time(when(`merged-${n}`)) : null, mergeCommit: m ? { oid: 'd'.repeat(40) } : null });
   }
   if (is('pr update-branch')) { mark(`updated-${n}`); process.exit(0); }
@@ -123,7 +125,9 @@ if (tool === 'gh') {
   }
   if (is('pr merge')) { if (!is(' --admin')) die('GraphQL: Repository rule violations found\n\nAt least 1 approving review is required by reviewers with write access.\n (mergePullRequest)'); if (!is(`--match-head-commit ${sha}`)) die('GraphQL: Head branch was modified. Review and try the merge again. (mergePullRequest)'); if (c.mergeSays && (c.mergeSaysTimes ?? 1e6) >= count('refusals')) { mark('refused'); if (c.landsAfter) mark(`merged-${n}`, c.landsAfter); die(c.mergeSays); } mark(`merged-${n}`, c.slowMerge); await slow(c.slowMerge ?? 0); mark('merge-client-ended'); process.exit(0); }
   if (is('pr create')) out('https://github.com/x/y/pull/7\n');
-  if (is('required_status_checks')) out({ contexts: ['templates'] });
+  if (is('branches/main/protection')) out({ required_status_checks: { contexts: ['templates'], strict: c.strict ?? true }, enforce_admins: { enabled: !(c.admins === false || (c.adminsOffLater && has('checked'))) } });
+  if (is('rules/branches/main')) out([{ type: 'pull_request', parameters: { required_approving_review_count: c.approvals ?? 1, require_code_owner_review: true, dismiss_stale_reviews_on_push: true } }]);
+  if (is('pr list')) out(c.mergedByCopilot ?? []);
   if (is('commits/main')) out({ sha: 'e'.repeat(40) });
   if (is('git/trees')) out({ truncated: false, tree: ['README.md', ...paths.filter((p) => !files.includes(p) || c.notDeleted)].map((path) => ({ path })) });
   if (is('/contents/')) {
@@ -134,6 +138,8 @@ if (tool === 'gh') {
   if (is('/idp-platform-apps/') || is('api repos/idp-platform-apps')) out({ security_and_analysis: { secret_scanning_push_protection: { status: 'enabled' } } });
   if (is('repo list')) out(all.includes('--jq') ? `${repos.join('\n')}\n` : [...(c.shortList ? [] : ['platform.reference-app']), ...repos].map((name) => ({ name })));
 }
+
+if (['B5', 'B6', 'B7', 'B9'].includes(scenario)) await refusals({ tool, args, all, is, out, die, has, mark, c, team, cloud, file, count });
 
 const moving = t >= 0 && !ended;
 const ref = (group, kind) => ({ apiVersion: `${group}.${cloud}.m.upbound.io/v1beta1`, kind, name: `orders-${kind.toLowerCase()}` });
@@ -170,9 +176,9 @@ if (tool === 'kubectl') {
 
 // The provider's updates, and an audit log that lags or not.
 const m7 = when('merged-7');
-// With retryLate the second update is in the log only from the second look on,
+// With retryLate the second update is in the log only five seconds after the first look,
 // although a newer event is there at once.
-const updates = () => { const late = c.retryLate && count('audits') < 2; return [m7 + 900, ...(c.retry && !late ? [m7 + 4200] : [])].filter((x) => m7 && x < Date.now()); };
+const updates = () => { if (!has('audited')) writeFileSync(file('audited'), String(Date.now())); const late = c.retryLate && Date.now() - Number(readFileSync(file('audited'), 'utf8')) < 5000; return [m7 + 900, ...(c.retry && !late ? [m7 + 4200] : [])].filter((x) => m7 && x < Date.now()); };
 const newest = c.auditLag ? m7 + 3000 : Date.now();
 const names = { aws: { service: svc, database: `idp-${team}-orders`, secret: `idp/${team}/orders`, identity: `${svc}-1a2b` }, azure: { service: svc, database: `idp-${team}-orders-9f`, secret: `idp-${team}-orders`, identity: `id-${svc}` }, gcp: { service: svc, database: `idp-${team}-orders`, secret: `idp-${team}-orders`, identity: 'idp-app-1a2b3c' } }[cloud];
 const left = (k) => [...((k === 'service' ? serviceGone : k === 'identity' ? serviceGone : dbGone) && !c.left?.includes(k) || c.missing === k ? [] : [names[k]]), ...(c.others?.[k] ?? [])];

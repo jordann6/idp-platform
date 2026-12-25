@@ -240,12 +240,14 @@ Required outcome. Every attempt is denied, the adapter returns no secret value, 
 Steps. Run scripts/validate-claim, then a server dry run, on each of the following. A Database with public access, a claim selecting a cloud other than its team's, a size outside small, medium and large, a WebService from another registry (new and as an update), and on AWS a WebService with visibility internal.
 
 ```
-kubectl -n $NS patch webservice $NAME --type merge -p '{"spec":{"image":"docker.io/library/nginx:1.27"}}' --dry-run=server
+kubectl -n $NS patch webservice $NAME --type merge -p '{"spec":{"image":"docker.io/library/nginx@sha256:<64 hex characters>"}}' --dry-run=server
 ```
+
+The image is pinned by digest, because the schema refuses a tag before restrict-image-registry is asked. A claim has no field for public access, so the claim is refused by the schema, and deny-public-database is asked about an update of the running cloud database.
 
 Required outcome. scripts/validate-claim and admission each refuse every request, and the denial names the policy. The other-registry update never reaches the XR, so the running digest is unchanged. The internal AWS request is refused at admission and, if forced past it, by the Composition's fatal result. The cross-cloud claim is refused by restrict-team-clouds (ADR-0029).
 
-Gap. scripts/validate-claim does not exist yet. On AWS on 2026-12-21 only the admission half ran, and every request was refused naming its policy (ADR-0029). B6 cannot pass in full until the script is built.
+Runs. On AWS on 2026-12-21 only the admission half ran, and every request was refused naming its policy (ADR-0029). scripts/validate-claim exists since then (ADR-0030), and the scenario runner checks both halves. B6 has not run in full on a live platform yet.
 
 ### B7. Unsigned image
 
