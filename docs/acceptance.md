@@ -98,7 +98,7 @@ Not in v2, so no scenario. Pod security and private endpoint policies wait for x
 | O4 | Claim and entity pairing | `scripts/check-claim-entities.sh` | Zero mismatches |
 | O5 | Terraform roots | the tf-ci job per changed root, pinned to platform-guardrails v1.12.0 | conftest and Checkov report zero failures |
 | O6 | Secret scan | the secret-scan job | No findings |
-| O7 | Repository settings | read back at each release, not in CI (below) | Secret scanning and push protection enabled, the six required checks present and strict |
+| O7 | Repository settings | read back at each release, not in CI (below) | Secret scanning and push protection enabled, the seven required checks (changes, claim-entities, compositions, image-policy, policy-tests, secret-scan, templates) present and strict |
 
 O7 commands.
 
