@@ -20,14 +20,14 @@
     - name: Copy the image tar to the instance
       ansible.builtin.copy:
         src: "{{ image_tar }}"
-        dest: /tmp/idp-image.tar
+        dest: "/tmp/{{ image_tar | basename }}"
         mode: "0600"
 
     - name: Import it into K3s's containerd
-      ansible.builtin.command: /usr/local/bin/k3s ctr images import /tmp/idp-image.tar
+      ansible.builtin.command: "/usr/local/bin/k3s ctr images import /tmp/{{ image_tar | basename }}"
       changed_when: true
 
     - name: Remove the tar
       ansible.builtin.file:
-        path: /tmp/idp-image.tar
+        path: "/tmp/{{ image_tar | basename }}"
         state: absent
