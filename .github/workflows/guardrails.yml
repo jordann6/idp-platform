@@ -108,8 +108,30 @@ jobs:
           sudo tar -xzf "${FILE}" -C /usr/local/bin crane
           kyverno version
           crane version
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - name: Install the Crossplane CLI
+        run: |
+          VERSION=v2.5.0
+          # Downloaded outside the checkout, whose crossplane/ directory
+          # would otherwise take the file's name.
+          cd "$RUNNER_TEMP"
+          curl -sSfL -o crossplane "https://cli.crossplane.io/stable/${VERSION}/bin/linux_amd64/crossplane"
+          echo "065dd6b40c9ea5fc71e49900d5c924cc0bec7f58375922ddbde6b402f292347e  crossplane" | sha256sum -c -
+          sudo install crossplane /usr/local/bin/crossplane && rm crossplane
+      - name: Install check dependencies
+        run: npm ci --prefix tests --ignore-scripts --no-audit --no-fund
       - name: Check the image signature policy
         run: scripts/check-image-policy.sh
+      - name: Test validate-claim against real images
+        if: ${{ !cancelled() }}
+        run: node tests/validate-claim/check.mjs online
+      # Small mutations of valid claims, read by this checker and by the Go
+      # decoder Argo CD uses. No claim they read differently may pass.
+      - name: Fuzz the YAML subset against Go
+        if: ${{ !cancelled() }}
+        run: node tests/validate-claim/fuzz.mjs
 
   # ADR-0029: the reference app the service template scaffolds, in all three
   # releases (v1, v2, v2-broken): tests against PostgreSQL 17, each image
@@ -225,9 +247,12 @@ jobs:
 
   templates:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      # The checkout comes after every tool install and right before the claims
+      # are judged, so nothing from the pull request can act first. In a
+      # checkout setup-node runs yarn --version, which runs a file that .yarnrc
+      # names, and reads package.json to turn a cache on. npm ci obeys .npmrc.
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
@@ -244,15 +269,28 @@ jobs:
         run: |
           VERSION=1.19.1
           FILE="kyverno-cli_v${VERSION}_linux_x86_64.tar.gz"
+          cd "$RUNNER_TEMP"
           curl -sSLO "https://github.com/kyverno/kyverno/releases/download/v${VERSION}/${FILE}"
           echo "b38228f367fc0fdc2b08f4c83ea50ac5f16c60ff8d62d76a66157c33c47b70ae  ${FILE}" | sha256sum -c -
           sudo tar -xzf "${FILE}" -C /usr/local/bin kyverno
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      # In full, signature included, so a pull request that changes a claim
+      # needs ECR Public and Sigstore to answer. The base commit's checks run
+      # first, and a refusal skips every step below.
+      - name: Judge the claims this pull request changes
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: scripts/ci-validate-claims.sh
       - name: Install check dependencies
         run: npm ci --prefix tests --ignore-scripts --no-audit --no-fund
       - name: Render and check every template case
         run: scripts/check-templates.sh
       - name: Check the platform contracts (ADR-0030)
         run: scripts/check-contracts.sh
+      # Offline, every tool failure included. The cases that need ECR Public
+      # or Sigstore run in the image-policy job.
+      - name: Test validate-claim (ADR-0030)
+        run: node tests/validate-claim/check.mjs offline
 
   # The tf-ci secret scan only runs when a Terraform root changed, so a PR
   # that touches only claims, Compositions, or Backstage still needs one.

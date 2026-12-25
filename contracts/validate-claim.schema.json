@@ -21,6 +21,7 @@
     "result": {
       "enum": [
         "valid",
+        "valid-offline",
         "refused",
         "error"
       ]
@@ -144,13 +145,226 @@
         },
         "else": {
           "properties": {
-            "result": {
-              "const": "valid"
-            },
             "findings": {
               "maxItems": 0
             }
-          }
+          },
+          "oneOf": [
+            {
+              "properties": {
+                "result": {
+                  "const": "valid"
+                },
+                "checks": {
+                  "allOf": [
+                    {
+                      "contains": {
+                        "properties": {
+                          "name": {
+                            "const": "parse"
+                          },
+                          "status": {
+                            "const": "pass"
+                          }
+                        },
+                        "required": [
+                          "name",
+                          "status"
+                        ]
+                      }
+                    },
+                    {
+                      "contains": {
+                        "properties": {
+                          "name": {
+                            "const": "schema"
+                          },
+                          "status": {
+                            "const": "pass"
+                          }
+                        },
+                        "required": [
+                          "name",
+                          "status"
+                        ]
+                      }
+                    },
+                    {
+                      "contains": {
+                        "properties": {
+                          "name": {
+                            "const": "context"
+                          },
+                          "status": {
+                            "const": "pass"
+                          }
+                        },
+                        "required": [
+                          "name",
+                          "status"
+                        ]
+                      }
+                    },
+                    {
+                      "contains": {
+                        "properties": {
+                          "name": {
+                            "const": "pairing"
+                          },
+                          "status": {
+                            "const": "pass"
+                          }
+                        },
+                        "required": [
+                          "name",
+                          "status"
+                        ]
+                      }
+                    },
+                    {
+                      "contains": {
+                        "properties": {
+                          "name": {
+                            "const": "policy"
+                          },
+                          "status": {
+                            "const": "pass"
+                          }
+                        },
+                        "required": [
+                          "name",
+                          "status"
+                        ]
+                      }
+                    },
+                    {
+                      "contains": {
+                        "properties": {
+                          "name": {
+                            "const": "image-signature"
+                          },
+                          "status": {
+                            "const": "pass"
+                          }
+                        },
+                        "required": [
+                          "name",
+                          "status"
+                        ]
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "properties": {
+                "result": {
+                  "const": "valid-offline"
+                },
+                "checks": {
+                  "allOf": [
+                    {
+                      "contains": {
+                        "properties": {
+                          "name": {
+                            "const": "parse"
+                          },
+                          "status": {
+                            "const": "pass"
+                          }
+                        },
+                        "required": [
+                          "name",
+                          "status"
+                        ]
+                      }
+                    },
+                    {
+                      "contains": {
+                        "properties": {
+                          "name": {
+                            "const": "schema"
+                          },
+                          "status": {
+                            "const": "pass"
+                          }
+                        },
+                        "required": [
+                          "name",
+                          "status"
+                        ]
+                      }
+                    },
+                    {
+                      "contains": {
+                        "properties": {
+                          "name": {
+                            "const": "context"
+                          },
+                          "status": {
+                            "const": "pass"
+                          }
+                        },
+                        "required": [
+                          "name",
+                          "status"
+                        ]
+                      }
+                    },
+                    {
+                      "contains": {
+                        "properties": {
+                          "name": {
+                            "const": "pairing"
+                          },
+                          "status": {
+                            "const": "pass"
+                          }
+                        },
+                        "required": [
+                          "name",
+                          "status"
+                        ]
+                      }
+                    },
+                    {
+                      "contains": {
+                        "properties": {
+                          "name": {
+                            "const": "policy"
+                          },
+                          "status": {
+                            "const": "pass"
+                          }
+                        },
+                        "required": [
+                          "name",
+                          "status"
+                        ]
+                      }
+                    },
+                    {
+                      "contains": {
+                        "properties": {
+                          "name": {
+                            "const": "image-signature"
+                          },
+                          "status": {
+                            "const": "skipped"
+                          }
+                        },
+                        "required": [
+                          "name",
+                          "status"
+                        ]
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          ]
         }
       }
     }
