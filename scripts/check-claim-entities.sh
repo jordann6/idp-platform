@@ -15,6 +15,12 @@
 # Both files are template output with one key per line, so plain text
 # extraction is enough; a value that cannot be read counts as a mismatch.
 #
+# Argo CD loads more from a team's folder than claim files. It reads .yml,
+# .json and .jsonnet, switches tool on a kustomization.yaml, merges
+# .argocd-source.yaml into the Application, and follows links. So anything
+# under claims/ that is not a regular file named claims/<team>/<name>.yaml or
+# .gitkeep is refused here, before anything else looks at it.
+#
 # An optional argument names another root to check, laid out like this
 # repository; scripts/check-templates.sh uses it on rendered template output.
 set -eu
@@ -24,6 +30,34 @@ if [ $# -gt 0 ]; then
 fi
 
 status=0
+LC_ALL=C
+export LC_ALL
+
+# refuse_paths <why> <paths>: one line per path that broke a layout rule.
+refuse_paths() {
+  [ -n "$2" ] || return 0
+  printf '%s\n' "$2" | sed "s|^|$1: |"
+  status=1
+}
+
+if [ -e claims ] || [ -L claims ]; then
+  found=$(find claims ! -type d ! -name .DS_Store)
+  dirs=$(find claims -type d)
+  links=$(find claims -type l)
+  refuse_paths "not a claim file (claims/<team>/<name>.yaml or .gitkeep)" \
+    "$(printf '%s\n' "$found" | grep -vE '^(claims/[a-z0-9][a-z0-9-]*/([a-z0-9]([a-z0-9-]*[a-z0-9])?(\.webservice)?\.yaml|\.gitkeep))?$' || true)"
+  refuse_paths "Argo CD would read this as Kustomize" \
+    "$(printf '%s\n' "$found" | grep -E '/kustomization\.yaml$' || true)"
+  refuse_paths "not a team folder (claims/<team>)" \
+    "$(printf '%s\n' "$dirs" | grep -vE '^claims(/[a-z0-9][a-z0-9-]*)?$' || true)"
+  refuse_paths "a symbolic link, not a regular file" "$links"
+  # What git will check out elsewhere, which a checkout without link support
+  # hides.
+  if [ -e .git ]; then
+    modes=$(git ls-files -s -- claims)
+    refuse_paths "not a regular file in git" "$(printf '%s\n' "$modes" | grep -vE '^(100(644|755) .*)?$' || true)"
+  fi
+fi
 
 # claim_value <file> <key>: value of a two-space-indented spec key.
 claim_value() {

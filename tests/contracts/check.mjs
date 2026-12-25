@@ -17,14 +17,15 @@ const examples = {};
 for (const f of readdirSync('contracts/examples')) {
   const name = f.split('.')[0];
   const doc = load(`contracts/examples/${f}`);
-  examples[name] = doc;
+  examples[f.replace('.json', '')] = doc;
+  examples[name] ??= doc;
   const ok = schemas[name]?.(doc) ?? false;
   say(ok, `${f}${ok ? '' : `: ${ajv.errorsText(schemas[name]?.errors)}`}`);
 }
 for (const name of Object.keys(schemas)) if (!examples[name]) say(false, `${name} has no example`);
 
-const refuse = (name, text, change) => {
-  const doc = structuredClone(examples[name]);
+const refuse = (name, text, change, example = name) => {
+  const doc = structuredClone(examples[example]);
   change(doc);
   say(!schemas[name](doc), `${name} refuses ${text}`);
 };
@@ -36,6 +37,9 @@ refuse('validate-claim', 'an unknown result', (d) => { d.result = 'warning'; });
 refuse('validate-claim', 'a result with no checks', (d) => { d.checks = []; });
 refuse('validate-claim', 'valid with a failed check', (d) => { d.result = 'valid'; });
 refuse('validate-claim', 'refused with a check that could not run', (d) => { d.checks[4].status = 'error'; });
+refuse('validate-claim', 'valid with the signature skipped', (d) => { d.result = 'valid'; }, 'validate-claim.valid-offline');
+refuse('validate-claim', 'valid-offline with a check missing', (d) => { d.checks.pop(); }, 'validate-claim.valid-offline');
+refuse('validate-claim', 'valid-offline with the policies skipped', (d) => { d.checks[4].status = 'skipped'; }, 'validate-claim.valid-offline');
 refuse('scenario-report', 'an unsanitized report', (d) => { d.sanitized = false; });
 refuse('scenario-report', 'a pass with a check not observed', (d) => { d.checks[0].result = 'not-observed'; });
 process.exit(failed);
