@@ -1,0 +1,12 @@
+# The ingress fixture with the internal ALB enabled, for this case only.
+apiVersion: apiextensions.crossplane.io/v1beta1
+kind: EnvironmentConfig
+metadata:
+  name: platform-aws-ingress
+data:
+  awsIngress:
+    publicListenerArn: arn:aws:elasticloadbalancing:us-east-1:ACCOUNT_ID:listener/app/idp-platform-us-east/0000000000000002/0000000000000003
+    internalListenerArn: arn:aws:elasticloadbalancing:us-east-1:ACCOUNT_ID:listener/app/idp-platform-us-east-int/0000000000000005/0000000000000006
+    executionRoleArn: arn:aws:iam::ACCOUNT_ID:role/idp-platform-us-east-task-execution
+    ecrCacheRegistry: ACCOUNT_ID.dkr.ecr.us-east-1.amazonaws.com
+    tasksSecurityGroupId: sg-00000000000000000

@@ -778,10 +778,41 @@ What does not change. Only the ready mark and the claim's status follow this con
 Limits.
 - A provider that cannot reach Google now makes a serving service read Unknown and not Ready until its next good read. The service itself is not touched.
 - A claim changed and changed back while the first change is still being applied can read Released until that operation ends. The provider skips its read while its own operation runs and reports Synced=True, and nothing on the V2Service says so. It then reads RollingOut until the claim is applied.
-- AWS and Azure were checked the same way and not changed. On AWS a change of healthPath, which is on the target group, or of owner, which is only a tag, renders Released at once, because the condition follows the task definition. A size change does not, maxInstances changes nothing there, and visibility internal is refused while the internal load balancer is off. On Azure healthPath, size, visibility and maxInstances are part of the release tag and read RollingOut, and only owner renders Released at once.
+- AWS and Azure were checked the same way and not changed. On AWS a change of healthPath, which is on the target group, or of owner, which is only a tag, renders Released at once, because the condition follows the task definition. A size change does not, maxInstances changes nothing there, and visibility internal is refused while the internal load balancer is off. On Azure healthPath, size, visibility and maxInstances are part of the release tag and read RollingOut, and only owner renders Released at once. (Fixed for both by the next amendment.)
 - Traffic is not compared. If someone moves traffic to an older revision outside the platform, the service still reads Released, and so does the next release, which would get no traffic either.
 - A claim the pipeline refuses, such as an image from another registry, keeps its last ReleaseReady. The claim's own Synced says False.
 - Unproven until a live run: that a settled service reads Released at all, each changed field on a real service, how long the provider shows a refusal, that the two generations match, and that a removed databaseRef takes the service off the network for good.
+
+Amendment, 2026-12-24. On AWS and Azure, Released means the whole claim is applied too. Proposed, checked by rendering only. It has not run against AWS or Azure.
+
+The gap on AWS. ECS answers for the task definition. The health path is on the target group, the visibility is the listener the rule belongs to, and the owner, cost center and environment are tags, so a change of any of them read Released at once. Two changes could also never be applied. The target group's port and the rule's listenerArn both force a replacement in the provider's Terraform source (6.65.0), and the provider refuses replacements. A port change left the target group at Synced=False for good. With the internal load balancer on, a change from public to internal would have read Released while the public route stayed.
+
+The condition on AWS. Released needs the checker's completed deployment, as before, and all of these.
+- The target group reports the claim's health path, and the listener rule reports the listener for the claim's visibility.
+- The target group, listener rule, ECS service and task definition report the claim's seven tags, and for a bound service the execution role does too.
+- The target group, listener rule and ECS service have Synced True and not about an older generation, no failed LastAsyncOperation, and are not being deleted. These are the rules the status API uses for the load balancer.
+
+A field the provider does not report counts as not applied. If ECS is done and the rest is not, the claim reads False, RollingOut. If the provider's last read or update of one of the three failed, it reads Unknown, ReadinessUnknown, as on GCP. A failed release stays RolloutFailed.
+
+A port change on AWS. The target group is now always composed with port 80, whatever the claim's port. That number is only the default for a target registered without a port. ECS registers each task with its container port, and the health check uses the target's own port. So the port rolls out like an image does, in one target group, and the circuit breaker can still go back. Putting the port in the target group's name was considered. It would have needed a second target group during the change, and because ECS registers tasks in one of the two, the route would have pointed at an empty group before or after the switch, for good after a rollback. While the new task definition has no ARN yet, the Service keeps the port of the one it runs, or ECS would refuse a port that container does not have.
+
+The binding. Bound says that the running revision carries the credential generation, so it follows the checker's answer and not the whole claim. A new owner on a steady service reads RollingOut on the release and stays Bound.
+
+A visibility change on AWS. Each visibility has its own rule, listener-rule and listener-rule-internal, with its own Usage. The old route is removed and the new one composed. A target group belongs to one load balancer at a time, so AWS refuses the new rule until the old one is gone and the provider retries. The service has no route for that time. That is the safe direction, since the public route goes first.
+
+The condition on Azure. The Release tag is sent with the template and covers everything in its hash. Only the owner, cost center and environment were outside it. Released now also needs the app's seven other tags to be what the claim asks for, and the app not to be deleted. Late initialization is left on. The provider fills only top-level fields that are empty, template and identity are always set, and the provider lists secret as ignored, so a removed databaseRef does not come back as vpcAccess did on GCP.
+
+What does not change. Every AWS and Azure case was rendered with the old and the new Composition. On Azure the composed resources are the same. On AWS only the target group's port differs, and in the port case the Service's port. With the internal load balancer on, an internal service's rule also has its new name.
+
+Limits.
+- A target group composed before this has the claim's port and would be stuck at Synced=False. None existed when this was written.
+- A health path change on AWS is applied in place and starts no deployment. Tasks that then fail the new path are replaced by ECS while the claim reads Released, because ECS still reports the last deployment as completed. On GCP and Azure the path is part of the revision.
+- As on GCP, a claim changed and changed back while the first change is still being applied to the ECS Service or the Container App can read Released until that operation ends.
+- After a visibility change on AWS, Released needs the new rule to exist, not a passed health check from the new load balancer. IngressReady still says Routed while neither rule exists.
+- A failed update of only the ECS Service's tags is taken for a failed release, and the claim stays RolloutFailed until the next task definition. This was so before.
+- maxInstances still changes nothing on AWS.
+- Azure's own Synced condition is not compared. A provider that cannot read keeps the last tags it saw, and the checker reads the revision itself.
+- Unproven until a live run: that a settled service reads Released on both clouds with these fields, that ECS registers tasks on their own port in a target group with port 80, a port change and a visibility change, and how long the second leaves the service without a route.
 
 ---
 

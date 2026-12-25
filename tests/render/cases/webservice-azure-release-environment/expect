@@ -1,0 +1,7 @@
+# Only environment changed. It is not part of the Release tag, so it makes no new
+# revision, and Azure still has the old tag.
+xr ready False
+xr condition ReleaseReady False RollingOut
+xr message ReleaseReady waiting for the app's tags to match this claim
+field app spec.forProvider.tags.Environment staging
+field app spec.forProvider.tags.Release ea815373f321

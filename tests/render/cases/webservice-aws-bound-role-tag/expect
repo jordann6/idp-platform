@@ -1,0 +1,5 @@
+# Every tag is applied except the owner on the execution role. The release is
+# not done, but no credential rolls, so the binding stays Bound.
+xr ready False
+xr field status.binding.state Bound
+xr condition ReleaseReady False RollingOut

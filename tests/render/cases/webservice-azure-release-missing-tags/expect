@@ -1,0 +1,4 @@
+# The provider reports only the Release tag. A missing tag never counts as applied.
+xr ready False
+xr condition ReleaseReady False RollingOut
+xr message ReleaseReady waiting for the app's tags to match this claim

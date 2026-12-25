@@ -1,0 +1,6 @@
+# Only costCenter changed, from cc-0001. It is a tag, so it makes no new task definition.
+xr ready False
+xr condition ReleaseReady False RollingOut
+xr message ReleaseReady waiting for the health check, the route and the tags to match this claim
+resource task-definition-da42374b0d present
+field service spec.forProvider.tags.CostCenter cc-1001

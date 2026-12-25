@@ -16,6 +16,13 @@ spec:
 status:
   atProvider:
     tags:
+      Project: idp-platform
+      ManagedBy: crossplane
+      Owner: jordann6
+      CostCenter: cc-1001
+      Environment: dev
+      Team: team-ops
+      WebService: web-a
       Release: bbbbbbbbbbbb
     ingress:
       fqdn: idp-team-ops-web-a.example.eastus2.azurecontainerapps.io

@@ -1,0 +1,4 @@
+# The provider reports only the ARNs. A missing field never counts as applied.
+xr ready False
+xr condition ReleaseReady False RollingOut
+xr message ReleaseReady waiting for the health check, the route and the tags to match this claim

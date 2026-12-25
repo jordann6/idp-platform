@@ -1,0 +1,12 @@
+# visibility went from public to internal with the internal ALB enabled. The
+# public rule is dropped and one on the internal listener composed. The admission
+# policy still refuses internal on AWS, so enabling it means changing that too.
+policy deny-internal-webservice-aws fail
+xr ready False
+xr condition ReleaseReady False RollingOut
+resource listener-rule absent
+resource usage-target-group-listener-rule absent
+resource listener-rule-internal present
+field listener-rule-internal spec.forProvider.listenerArn arn:aws:elasticloadbalancing:us-east-1:ACCOUNT_ID:listener/app/idp-platform-us-east-int/0000000000000005/0000000000000006
+resource service present
+xr url absent

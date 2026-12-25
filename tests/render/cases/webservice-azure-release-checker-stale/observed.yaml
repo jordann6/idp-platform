@@ -14,6 +14,13 @@ spec:
 status:
   atProvider:
     tags:
+      Project: idp-platform
+      ManagedBy: crossplane
+      Owner: jordann6
+      CostCenter: cc-1001
+      Environment: dev
+      Team: team-ops
+      WebService: web-a
       Release: ea815373f321
     latestRevisionName: idp-team-ops-web-a--0000002
     ingress:
