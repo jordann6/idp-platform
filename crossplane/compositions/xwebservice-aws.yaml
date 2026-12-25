@@ -182,6 +182,14 @@ spec:
               IngressReady condition carries the reason.
             */}}
             {{- $refused := not $listener }}
+            {{- /*
+              A rule cannot move to another listener (listenerArn forces a
+              replacement, which the provider refuses), so each visibility has
+              a rule of its own. A visibility change removes the old route and
+              composes the new one. A target group belongs to one load balancer
+              at a time, so AWS takes the new rule only once the old is gone.
+            */}}
+            {{- $ruleName := ternary "listener-rule" "listener-rule-internal" $public }}
             {{- $domain := ternary $aws.webAppsDomain $aws.webInternalDomain $public }}
             {{- $host := printf "%s.%s.%s" $name $ns $domain }}
             {{- /*
@@ -364,7 +372,12 @@ spec:
               forProvider:
                 region: {{ $aws.region }}
                 name: {{ $tgName }}
-                port: {{ $spec.port }}
+                # Not the claim's port. A target group's port cannot be changed,
+                # and it is only the default for targets registered without
+                # one. ECS registers every task with its container port, and
+                # the health check follows the target's own port, so a port
+                # change rolls out in this same target group.
+                port: 80
                 protocol: HTTP
                 protocolVersion: HTTP1
                 targetType: ip
@@ -398,9 +411,9 @@ spec:
             kind: LBListenerRule
             metadata:
               annotations:
-                gotemplating.fn.crossplane.io/composition-resource-name: listener-rule
+                gotemplating.fn.crossplane.io/composition-resource-name: {{ $ruleName }}
               labels:
-                platform.jordandesigns.io/component: listener-rule
+                platform.jordandesigns.io/component: {{ $ruleName }}
             spec:
               # Listener rule loop, 2026-12-21. Composed with the bare
               # targetGroupArn, the rule had forward filled in by late
@@ -535,12 +548,53 @@ spec:
             {{- $primary := get $answer "taskDefinition" | toString }}
             {{- $answerIsMine := and $isNew (ne $tdName "") (eq $primary $tdName) }}
             {{- $answerState := get $answer "state" | toString }}
-            {{- $released := and $settled $answerIsMine (eq $answerState "ready") (eq (get $answer "rolloutState" | toString) "COMPLETED") }}
+            {{- $completed := and $settled $answerIsMine (eq $answerState "ready") (eq (get $answer "rolloutState" | toString) "COMPLETED") }}
+            {{- /*
+              ECS answers for the task definition only. The health path is on
+              the target group, the visibility is the listener of the rule, and
+              the owner, cost center and environment are tags, so Released also
+              needs each of them read back as this claim asks (ADR-0022). A
+              field atProvider lacks never matches. The conditions are read the
+              way the status API reads them: an observedGeneration counts only
+              when present, because upjet can leave it off for good.
+            */}}
+            {{- $tg := dig "observed" "resources" "target-group" "resource" dict $ }}
+            {{- $rule := dig "observed" "resources" $ruleName "resource" dict $ }}
+            {{- $applied := and (eq (dig "status" "atProvider" "healthCheck" "path" "" $tg) $spec.healthPath) (eq (dig "status" "atProvider" "listenerArn" "" $rule) $listener) }}
+            {{- $unreadable := false }}
+            {{- range $r := (list $tg $rule $svc) }}
+            {{- $synced := "" }}
+            {{- range (dig "status" "conditions" list $r) }}
+            {{- if eq .type "Synced" }}
+            {{- $synced = .status }}
+            {{- $seen := dig "observedGeneration" 0 . | int64 }}
+            {{- if and (ne $seen 0) (ne $seen (dig "metadata" "generation" 0 $r | int64)) }}{{ $applied = false }}{{ end }}
+            {{- else if and (eq .type "LastAsyncOperation") (eq .status "False") }}{{ $applied = false }}
+            {{- end }}
+            {{- end }}
+            {{- if ne $synced "True" }}{{ $applied = false }}{{ end }}
+            {{- if and $synced (ne $synced "True") }}{{ $unreadable = true }}{{ end }}
+            {{- if dig "metadata" "deletionTimestamp" "" $r }}{{ $applied = false }}{{ end }}
+            {{- end }}
+            {{- $tagged := list $tg $rule $svc (dig "observed" "resources" (printf "task-definition-%s" $tdHash) "resource" dict $) }}
+            {{- if $bound }}{{ $tagged = append $tagged (dig "observed" "resources" "execution-role" "resource" dict $) }}{{ end }}
+            {{- range $r := $tagged }}
+            {{- range $k, $v := $tags }}
+            {{- if ne (dig "status" "atProvider" "tags" $k "" $r) $v }}{{ $applied = false }}{{ end }}
+            {{- end }}
+            {{- end }}
+            {{- $released := and $completed $applied }}
+            {{- $unreadable = and $completed $unreadable }}
             {{- $gaveUp := and $answerIsMine (eq $answerState "failed") }}
             {{- $notReady := and $answerIsMine (eq $answerState "not-ready") }}
             {{- $rolledBack := and $isNew (ne $primary $tdName) (eq (get $lastFailure "taskDefinition" | toString) $tdName) }}
             {{- /* Written with not, so that it is always a boolean, which ternary needs. */}}
             {{- $unknown := not (or (not $settled) $answer) }}
+            {{- /* The port belongs to the task definition: while the Service keeps the previous one it keeps its port too, or ECS refuses a port that container does not have. */}}
+            {{- $lbPort := $spec.port | int }}
+            {{- if not $hashTd }}
+            {{- range (dig "spec" "forProvider" "loadBalancer" list $svc) }}{{ $lbPort = .containerPort | int }}{{ end }}
+            {{- end }}
             {{- if and $tgArn $tdArn (not $refused) (not $dbHeld) }}
             ---
             apiVersion: ecs.aws.m.upbound.io/v1beta1
@@ -586,7 +640,7 @@ spec:
                   assignPublicIp: false
                 loadBalancer:
                   - containerName: app
-                    containerPort: {{ $spec.port }}
+                    containerPort: {{ $lbPort }}
                     targetGroupArn: {{ $tgArn }}
                 healthCheckGracePeriodSeconds: 30
                 deploymentCircuitBreaker:
@@ -606,7 +660,7 @@ spec:
                   {{- toYaml $tags | nindent 18 }}
             {{- end }}
             ---
-            {{- $ruleReady := dig "observed" "resources" "listener-rule" "resource" "status" "atProvider" "arn" "" $ }}
+            {{- $ruleReady := dig "observed" "resources" $ruleName "resource" "status" "atProvider" "arn" "" $ }}
             {{- /* Bound only once AWS runs the task definition of this hash, not the one the Service falls back to while it is created. */}}
             {{- $currentTd := dig "observed" "resources" (printf "task-definition-%s" $tdHash) "resource" "status" "atProvider" "arn" "" $ }}
             {{- $onTd := and $currentTd (eq $tdArn $currentTd) $released }}
@@ -686,6 +740,18 @@ spec:
                 reason: ReadinessUnknown
                 message: {{ printf "ECS took task definition %s, but there is no current reading of whether its deployment completed (%s)" $tdName (ternary "the checker does not list this service" (ternary "the last reading is too old" "the checker has not reported" (ne $readBy "")) $fresh) | quote }}
                 target: CompositeAndClaim
+              {{- else if $unreadable }}
+              - type: ReleaseReady
+                status: "Unknown"
+                reason: ReadinessUnknown
+                message: "the provider cannot read or update the target group, the listener rule or the ECS service right now, so whether this claim is applied is unknown"
+                target: CompositeAndClaim
+              {{- else if $completed }}
+              - type: ReleaseReady
+                status: "False"
+                reason: RollingOut
+                message: {{ printf "ECS runs task definition %s; waiting for the health check, the route and the tags to match this claim" $tdName | quote }}
+                target: CompositeAndClaim
               {{- else }}
               - type: ReleaseReady
                 status: "False"
@@ -716,16 +782,17 @@ spec:
             {{- $refused := not (ternary $ing.publicListenerArn $ing.internalListenerArn $public) }}
             {{- $users := list }}
             {{- if not $refused }}
-            {{- if dig "observed" "resources" "listener-rule" "resource" "metadata" "name" "" . }}
-            {{- $users = append $users "listener-rule" }}
+            {{- $ruleName := ternary "listener-rule" "listener-rule-internal" $public }}
+            {{- if dig "observed" "resources" $ruleName "resource" "metadata" "name" "" . }}
+            {{- $users = append $users $ruleName }}
             {{- end }}
             {{- if and (dig "observed" "resources" "target-group" "resource" "status" "atProvider" "arn" "" .) (dig "observed" "resources" "service" "resource" "metadata" "name" "" .) }}
             {{- $users = append $users "service" }}
             {{- end }}
             {{- end }}
             {{- range $by := $users }}
-            {{- $kind := ternary "LBListenerRule" "Service" (eq $by "listener-rule") }}
-            {{- $api := ternary "elbv2.aws.m.upbound.io/v1beta1" "ecs.aws.m.upbound.io/v1beta1" (eq $by "listener-rule") }}
+            {{- $kind := ternary "LBListenerRule" "Service" (ne $by "service") }}
+            {{- $api := ternary "elbv2.aws.m.upbound.io/v1beta1" "ecs.aws.m.upbound.io/v1beta1" (ne $by "service") }}
             ---
             apiVersion: protection.crossplane.io/v1beta1
             kind: Usage

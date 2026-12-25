@@ -23,7 +23,7 @@ spec:
       timeout: 5
       unhealthyThreshold: 3
     name: idp-team-demo-web-a-1634adf0
-    port: 8080
+    port: 80
     protocol: HTTP
     protocolVersion: HTTP1
     region: us-east-1
@@ -51,6 +51,17 @@ status:
       reason: ReconcileSuccess
       lastTransitionTime: 2024-01-01T00:00:00Z
   atProvider:
+    port: 80
+    healthCheck:
+      path: /
+    tags:
+      CostCenter: cc-1001
+      Environment: dev
+      ManagedBy: crossplane
+      Owner: jordann6
+      Project: idp-platform
+      Team: team-demo
+      WebService: web-a
     arn: arn:aws:elasticloadbalancing:us-east-1:ACCOUNT_ID:targetgroup/idp-team-demo-web-a/0000000000000001
 ---
 apiVersion: ecs.aws.m.upbound.io/v1beta1
@@ -101,6 +112,14 @@ status:
       reason: ReconcileSuccess
       lastTransitionTime: 2024-01-01T00:00:00Z
   atProvider:
+    tags:
+      CostCenter: cc-1001
+      Environment: dev
+      ManagedBy: crossplane
+      Owner: jordann6
+      Project: idp-platform
+      Team: team-demo
+      WebService: web-a
     arn: arn:aws:ecs:us-east-1:ACCOUNT_ID:task-definition/idp-team-demo-web-a:1
 ---
 apiVersion: elbv2.aws.m.upbound.io/v1beta1
@@ -148,6 +167,15 @@ status:
       reason: ReconcileSuccess
       lastTransitionTime: 2024-01-01T00:00:00Z
   atProvider:
+    listenerArn: arn:aws:elasticloadbalancing:us-east-1:ACCOUNT_ID:listener/app/idp-platform-us-east/0000000000000002/0000000000000003
+    tags:
+      CostCenter: cc-1001
+      Environment: dev
+      ManagedBy: crossplane
+      Owner: jordann6
+      Project: idp-platform
+      Team: team-demo
+      WebService: web-a
     arn: arn:aws:elasticloadbalancing:us-east-1:ACCOUNT_ID:listener-rule/app/idp-platform-us-east/0000000000000002/0000000000000003/0000000000000004
 ---
 apiVersion: ecs.aws.m.upbound.io/v1beta1
@@ -217,5 +245,17 @@ status:
       reason: Success
       lastTransitionTime: 2026-12-24T10:00:00Z
   atProvider:
+    loadBalancer:
+      - containerName: app
+        containerPort: 8080
+        targetGroupArn: arn:aws:elasticloadbalancing:us-east-1:ACCOUNT_ID:targetgroup/idp-team-demo-web-a/0000000000000001
+    tags:
+      CostCenter: cc-1001
+      Environment: dev
+      ManagedBy: crossplane
+      Owner: jordann6
+      Project: idp-platform
+      Team: team-demo
+      WebService: web-a
     arn: arn:aws:ecs:us-east-1:ACCOUNT_ID:service/idp-platform-us-east/idp-team-demo-web-a
     taskDefinition: arn:aws:ecs:us-east-1:ACCOUNT_ID:task-definition/idp-team-demo-web-a:1

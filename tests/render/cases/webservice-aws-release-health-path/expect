@@ -1,0 +1,6 @@
+# Only healthPath changed. It is on the target group, so ECS still reports the
+# old deployment complete while the provider has not applied it.
+xr ready False
+xr condition ReleaseReady False RollingOut
+xr message ReleaseReady waiting for the health check, the route and the tags to match this claim
+field target-group spec.forProvider.healthCheck.path /ready

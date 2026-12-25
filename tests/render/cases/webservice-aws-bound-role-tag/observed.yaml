@@ -1,0 +1,304 @@
+apiVersion: elbv2.aws.m.upbound.io/v1beta1
+kind: LBTargetGroup
+metadata:
+  annotations:
+    crossplane.io/composition-resource-name: target-group
+  generateName: web-a-
+  labels:
+    crossplane.io/composite: web-a
+    platform.jordandesigns.io/component: target-group
+  name: web-a-971914465240
+  namespace: team-demo
+spec:
+  forProvider:
+    deregistrationDelay: '15'
+    healthCheck:
+      enabled: true
+      healthyThreshold: 2
+      interval: 15
+      matcher: 200-399
+      path: /
+      protocol: HTTP
+      timeout: 5
+      unhealthyThreshold: 3
+    name: idp-team-demo-web-a-1634adf0
+    port: 80
+    protocol: HTTP
+    protocolVersion: HTTP1
+    region: us-east-1
+    tags:
+      CostCenter: cc-1001
+      Environment: dev
+      ManagedBy: crossplane
+      Owner: jordann6
+      Project: idp-platform
+      Team: team-demo
+      WebService: web-a
+    targetType: ip
+    vpcId: vpc-0dc3bda580ea7530a
+  providerConfigRef:
+    kind: ClusterProviderConfig
+    name: aws
+status:
+  conditions:
+  - type: Ready
+    status: 'True'
+    reason: Available
+    lastTransitionTime: "2024-01-01T00:00:00Z"
+  - type: Synced
+    status: 'True'
+    reason: ReconcileSuccess
+    lastTransitionTime: "2024-01-01T00:00:00Z"
+  atProvider:
+    port: 80
+    healthCheck:
+      path: /
+    tags:
+      CostCenter: cc-1001
+      Environment: dev
+      ManagedBy: crossplane
+      Owner: jordann6
+      Project: idp-platform
+      Team: team-demo
+      WebService: web-a
+    arn: arn:aws:elasticloadbalancing:us-east-1:ACCOUNT_ID:targetgroup/idp-team-demo-web-a/0000000000000001
+---
+apiVersion: ecs.aws.m.upbound.io/v1beta1
+kind: TaskDefinition
+metadata:
+  annotations:
+    crossplane.io/composition-resource-name: task-definition-b8bc18b07f
+  generateName: web-a-
+  labels:
+    crossplane.io/composite: web-a
+    platform.jordandesigns.io/component: task-definition
+    platform.jordandesigns.io/task-definition-hash: b8bc18b07f
+  name: web-a-b8bc18b07f00
+  namespace: team-demo
+spec:
+  forProvider:
+    containerDefinitions: '[{"environment":[],"essential":true,"image":"ACCOUNT_ID.dkr.ecr.us-east-1.amazonaws.com/nginx/nginx-unprivileged@sha256:59678856b05324b7f6371f26eb1520be7fcd8bdc8ab380fc4913db8503e5a842","logConfiguration":{"logDriver":"awslogs","options":{"awslogs-group":"/idp-platform/webservices/us-east","awslogs-region":"us-east-1","awslogs-stream-prefix":"team-demo/web-a"}},"name":"app","portMappings":[{"containerPort":8080,"protocol":"tcp"}]}]'
+    cpu: '256'
+    executionRoleArn: arn:aws:iam::ACCOUNT_ID:role/idp-apps/idp-team-demo-web-a-1634adf0
+    family: idp-team-demo-web-a
+    memory: '512'
+    networkMode: awsvpc
+    region: us-east-1
+    requiresCompatibilities:
+    - FARGATE
+    runtimePlatform:
+      cpuArchitecture: ARM64
+      operatingSystemFamily: LINUX
+    tags:
+      CostCenter: cc-1001
+      Environment: dev
+      ManagedBy: crossplane
+      Owner: jordann6
+      Project: idp-platform
+      Team: team-demo
+      WebService: web-a
+  providerConfigRef:
+    kind: ClusterProviderConfig
+    name: aws
+status:
+  conditions:
+  - type: Ready
+    status: 'True'
+    reason: Available
+    lastTransitionTime: "2024-01-01T00:00:00Z"
+  - type: Synced
+    status: 'True'
+    reason: ReconcileSuccess
+    lastTransitionTime: "2024-01-01T00:00:00Z"
+  atProvider:
+    tags:
+      CostCenter: cc-1001
+      Environment: dev
+      ManagedBy: crossplane
+      Owner: jordann6
+      Project: idp-platform
+      Team: team-demo
+      WebService: web-a
+    arn: arn:aws:ecs:us-east-1:ACCOUNT_ID:task-definition/idp-team-demo-web-a:2
+---
+apiVersion: elbv2.aws.m.upbound.io/v1beta1
+kind: LBListenerRule
+metadata:
+  annotations:
+    crossplane.io/composition-resource-name: listener-rule
+  generateName: web-a-
+  labels:
+    crossplane.io/composite: web-a
+    platform.jordandesigns.io/component: listener-rule
+  name: web-a-087297bd0488
+  namespace: team-demo
+spec:
+  forProvider:
+    action:
+    - targetGroupArn: arn:aws:elasticloadbalancing:us-east-1:ACCOUNT_ID:targetgroup/idp-team-demo-web-a/0000000000000001
+      type: forward
+    condition:
+    - hostHeader:
+        values:
+        - web-a.team-demo.apps.jordandesigns.io
+    listenerArn: arn:aws:elasticloadbalancing:us-east-1:ACCOUNT_ID:listener/app/idp-platform-us-east/0000000000000002/0000000000000003
+    priority: 3949
+    region: us-east-1
+    tags:
+      CostCenter: cc-1001
+      Environment: dev
+      ManagedBy: crossplane
+      Owner: jordann6
+      Project: idp-platform
+      Team: team-demo
+      WebService: web-a
+  providerConfigRef:
+    kind: ClusterProviderConfig
+    name: aws
+status:
+  conditions:
+  - type: Ready
+    status: 'True'
+    reason: Available
+    lastTransitionTime: "2024-01-01T00:00:00Z"
+  - type: Synced
+    status: 'True'
+    reason: ReconcileSuccess
+    lastTransitionTime: "2024-01-01T00:00:00Z"
+  atProvider:
+    listenerArn: arn:aws:elasticloadbalancing:us-east-1:ACCOUNT_ID:listener/app/idp-platform-us-east/0000000000000002/0000000000000003
+    tags:
+      CostCenter: cc-1001
+      Environment: dev
+      ManagedBy: crossplane
+      Owner: jordann6
+      Project: idp-platform
+      Team: team-demo
+      WebService: web-a
+    arn: arn:aws:elasticloadbalancing:us-east-1:ACCOUNT_ID:listener-rule/app/idp-platform-us-east/0000000000000002/0000000000000003/0000000000000004
+---
+apiVersion: ecs.aws.m.upbound.io/v1beta1
+kind: Service
+metadata:
+  annotations:
+    crossplane.io/composition-resource-name: service
+    crossplane.io/external-name: idp-team-demo-web-a
+  generateName: web-a-
+  labels:
+    crossplane.io/composite: web-a
+    platform.jordandesigns.io/component: service
+  name: web-a-a4ece03d1cff
+  namespace: team-demo
+spec:
+  forProvider:
+    cluster: idp-platform-us-east
+    deploymentCircuitBreaker:
+      enable: true
+      rollback: true
+    desiredCount: 1
+    forceDelete: true
+    healthCheckGracePeriodSeconds: 30
+    launchType: FARGATE
+    loadBalancer:
+    - containerName: app
+      containerPort: 8080
+      targetGroupArn: arn:aws:elasticloadbalancing:us-east-1:ACCOUNT_ID:targetgroup/idp-team-demo-web-a/0000000000000001
+    networkConfiguration:
+      assignPublicIp: false
+      securityGroups:
+      - sg-00000000000000000
+      subnets:
+      - subnet-0dca0cd9e17aad742
+      - subnet-022d0ee77a043dc78
+    platformVersion: LATEST
+    region: us-east-1
+    tags:
+      CostCenter: cc-1001
+      Environment: dev
+      ManagedBy: crossplane
+      Owner: jordann6
+      Project: idp-platform
+      Team: team-demo
+      WebService: web-a
+    taskDefinition: arn:aws:ecs:us-east-1:ACCOUNT_ID:task-definition/idp-team-demo-web-a:2
+    waitForSteadyState: false
+  providerConfigRef:
+    kind: ClusterProviderConfig
+    name: aws
+status:
+  conditions:
+  - type: Ready
+    status: 'True'
+    reason: Available
+    lastTransitionTime: "2024-01-01T00:00:00Z"
+  - type: Synced
+    status: 'True'
+    reason: ReconcileSuccess
+    lastTransitionTime: "2024-01-01T00:00:00Z"
+  atProvider:
+    loadBalancer:
+      - containerName: app
+        containerPort: 8080
+        targetGroupArn: arn:aws:elasticloadbalancing:us-east-1:ACCOUNT_ID:targetgroup/idp-team-demo-web-a/0000000000000001
+    tags:
+      CostCenter: cc-1001
+      Environment: dev
+      ManagedBy: crossplane
+      Owner: jordann6
+      Project: idp-platform
+      Team: team-demo
+      WebService: web-a
+    arn: arn:aws:ecs:us-east-1:ACCOUNT_ID:service/idp-platform-us-east/idp-team-demo-web-a
+    taskDefinition: arn:aws:ecs:us-east-1:ACCOUNT_ID:task-definition/idp-team-demo-web-a:2
+---
+apiVersion: iam.aws.m.upbound.io/v1beta1
+kind: Role
+metadata:
+  annotations:
+    crossplane.io/composition-resource-name: execution-role
+    crossplane.io/external-name: idp-team-demo-web-a-1634adf0
+  name: web-a-0c1d2e3f4a5b
+  namespace: team-demo
+spec:
+  forProvider:
+    path: /idp-apps/
+status:
+  atProvider:
+    tags:
+      CostCenter: cc-1001
+      Environment: dev
+      ManagedBy: crossplane
+      Owner: someone-else
+      Project: idp-platform
+      Team: team-demo
+      WebService: web-a
+    arn: arn:aws:iam::ACCOUNT_ID:role/idp-apps/idp-team-demo-web-a-1634adf0
+  conditions:
+  - type: Ready
+    status: 'True'
+    reason: Available
+  - type: Synced
+    status: 'True'
+    reason: ReconcileSuccess
+---
+apiVersion: iam.aws.m.upbound.io/v1beta1
+kind: RolePolicy
+metadata:
+  annotations:
+    crossplane.io/composition-resource-name: execution-role-policy
+    crossplane.io/external-name: pull-log-and-read-secret
+  name: web-a-6a7b8c9d0e1f
+  namespace: team-demo
+spec:
+  forProvider:
+    role: idp-team-demo-web-a-1634adf0
+status:
+  atProvider:
+    id: idp-team-demo-web-a-1634adf0:pull-log-and-read-secret
+  conditions:
+  - type: Ready
+    status: 'True'
+    reason: Available
+  - type: Synced
+    status: 'True'
+    reason: ReconcileSuccess

@@ -1,0 +1,8 @@
+# Only the port changed, and its task definition has no ARN yet. The target
+# group stays, and the Service keeps the port of the task definition it runs.
+xr ready False
+xr condition ReleaseReady False RollingOut
+resource task-definition-da42374b0d absent
+field target-group spec.forProvider.port 80
+field service spec.forProvider.loadBalancer.0.containerPort 8080
+field service spec.forProvider.taskDefinition arn:aws:ecs:us-east-1:ACCOUNT_ID:task-definition/idp-team-demo-web-a:2

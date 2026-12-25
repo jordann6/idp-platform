@@ -355,7 +355,19 @@ spec:
             {{- $ready := dig "readyRevision" "" $answer }}
             {{- $answerIsMine := and (eq (dig "release" "" $answer) $release) (eq $latest (dig "status" "atProvider" "latestRevisionName" "" $obsApp)) }}
             {{- $answerState := dig "state" "" $answer }}
-            {{- $released := and $accepted $answerIsMine (eq $answerState "ready") (ne $latest "") (eq $latest $ready) }}
+            {{- /*
+              The Release tag travels with the template, so it answers for every
+              field in the hash. The owner, cost center and environment are tags
+              of their own and make no new release, so they are compared here
+              (ADR-0022). A tag atProvider lacks never matches.
+            */}}
+            {{- $tags := dict "Project" "idp-platform" "ManagedBy" "crossplane" "Owner" $spec.owner "CostCenter" $spec.costCenter "Environment" $spec.environment "Team" $ns "WebService" $name }}
+            {{- $applied := not (dig "metadata" "deletionTimestamp" "" $obsApp) }}
+            {{- range $k, $v := $tags }}
+            {{- if ne (dig "status" "atProvider" "tags" $k "" $obsApp) $v }}{{ $applied = false }}{{ end }}
+            {{- end }}
+            {{- $serves := and $accepted $answerIsMine (eq $answerState "ready") (ne $latest "") (eq $latest $ready) }}
+            {{- $released := and $serves $applied }}
             {{- $notReady := and $accepted $answerIsMine (eq $answerState "not-ready") }}
             {{- $updateFailed := and $accepted $answerIsMine (eq $answerState "failed") }}
             {{- $unknown := and $accepted (not $answer) }}
@@ -396,13 +408,7 @@ spec:
                 workloadProfileName: Consumption
                 revisionMode: Single
                 tags:
-                  Project: idp-platform
-                  ManagedBy: crossplane
-                  Owner: {{ $spec.owner }}
-                  CostCenter: {{ $spec.costCenter }}
-                  Environment: {{ $spec.environment }}
-                  Team: {{ $ns }}
-                  WebService: {{ $name }}
+                  {{- toYaml $tags | nindent 6 }}
                   Release: {{ $release | quote }}
                 # The role-less runtime identity, used only to pull from the
                 # cache; attaching it is the one identity the provider may assign.
@@ -525,6 +531,10 @@ spec:
                 status: "Unknown"
                 reason: ReadinessUnknown
                 message: {{ printf "Azure accepted release %s, but there is no current reading of whether its revision is ready (%s)" $release (ternary "the checker does not list this app" (ternary "the last reading is too old" "the checker has not reported" (ne $readBy "")) $fresh) | quote }}
+                {{- else if $serves }}
+                status: "False"
+                reason: RollingOut
+                message: {{ printf "Azure runs release %s; waiting for the app's tags to match this claim" $release | quote }}
                 {{- else }}
                 status: "False"
                 reason: RollingOut

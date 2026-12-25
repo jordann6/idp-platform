@@ -1,0 +1,4 @@
+# Every tag is applied except the owner on the execution role.
+xr ready False
+xr field status.binding.state Pending
+xr condition ReleaseReady False RollingOut

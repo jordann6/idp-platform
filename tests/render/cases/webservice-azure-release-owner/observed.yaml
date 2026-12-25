@@ -1,0 +1,36 @@
+apiVersion: containerapp.azure.m.upbound.io/v1beta1
+kind: ContainerApp
+metadata:
+  annotations:
+    crossplane.io/composition-resource-name: app
+    crossplane.io/external-name: idp-team-ops-web-a
+    platform.jordandesigns.io/release: "ea815373f321"
+    platform.jordandesigns.io/release-baseline: "2024-01-01T00:00:00Z"
+  name: web-a-9f8e7d6c5b4a
+  namespace: team-ops
+spec:
+  forProvider:
+    revisionMode: Single
+status:
+  atProvider:
+    tags:
+      Project: idp-platform
+      ManagedBy: crossplane
+      Owner: jordann6
+      CostCenter: cc-1001
+      Environment: dev
+      Team: team-ops
+      WebService: web-a
+      Release: ea815373f321
+    latestRevisionName: idp-team-ops-web-a--0000002
+    ingress:
+      fqdn: idp-team-ops-web-a.example.eastus2.azurecontainerapps.io
+  conditions:
+  - type: Ready
+    status: "True"
+    reason: Available
+    lastTransitionTime: "2024-01-01T00:00:00Z"
+  - type: LastAsyncOperation
+    status: "True"
+    reason: Success
+    lastTransitionTime: "2024-01-01T00:20:00Z"

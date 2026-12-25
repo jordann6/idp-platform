@@ -1,0 +1,4 @@
+# The provider's last read or update of the service failed.
+xr ready False
+xr condition ReleaseReady Unknown ReadinessUnknown
+xr message ReleaseReady cannot read or update the target group, the listener rule or the ECS service
