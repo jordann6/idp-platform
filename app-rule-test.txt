@@ -1,1 +1,1 @@
-Rule test, not to be merged.
+Rule test, second commit.
