@@ -391,6 +391,63 @@ describe('scorecard', () => {
   });
 });
 
+describe('cost', () => {
+  const SIZE = 'platform.jordandesigns.io/size';
+  const CLAIM = 'platform.jordandesigns.io/claim';
+  const cost = async (database?: any) => {
+    const base = await setup().deps.entity(`component:default/${COMPONENT}`);
+    const { deps } = setup({
+      catalog: {
+        [`component:default/${COMPONENT}`]: {
+          ...base,
+          metadata: {
+            ...base!.metadata,
+            annotations: { ...base!.metadata.annotations, [SIZE]: 'small' },
+          },
+          spec: {
+            ...base!.spec,
+            dependsOn: [
+              `resource:default/${team}-store`,
+              'resource:default/team-other-store',
+            ],
+          },
+        },
+        [`resource:default/${team}-store`]: database,
+        'resource:default/team-other-store': entity('Resource', 'x', {
+          annotations: { [SIZE]: 'large' },
+        }),
+      },
+    });
+    return (await lookup(deps, 'user:default/ana', COMPONENT)).cost;
+  };
+  const store = (origin = ORIGIN, claim = `claims/${team}/store.yaml`) =>
+    entity(
+      'Resource',
+      `${team}-store`,
+      {
+        annotations: { [SIZE]: 'small', [CLAIM]: claim },
+        spec: { owner: `group:default/${team}` },
+      },
+      origin,
+    );
+
+  it('counts the service and its own database', async () => {
+    const parts = new Set((await cost(store())).lines.map(l => l.part));
+    expect([...parts]).toEqual([`Service ${name}`, 'Database store']);
+    expect((await cost(store())).busy).toBeGreaterThan(0);
+  });
+
+  it.each([
+    ['is missing', undefined],
+    ['comes from a registered file', store('url:https://evil')],
+    ['names another claim', store(ORIGIN, 'claims/team-other/store.yaml')],
+  ])('gives no total when the database %s', async (_, database) => {
+    const answer = await cost(database);
+    expect(answer.busy).toBeNull();
+    expect(answer.unpriced.join()).toContain('Database store, because');
+  });
+});
+
 describe('teamToken', () => {
   const read = async (path: string) =>
     path.endsWith('token') ? 'own-token\n' : 'CA';

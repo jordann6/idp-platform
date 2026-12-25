@@ -5,11 +5,13 @@ import {
   ServiceUnavailableError,
 } from '@backstage/errors';
 import { Reply } from './clients';
+import { CostEstimate, estimate, Priced } from './cost';
 import { scorecard } from './scorecard';
 import { readStatus } from './status';
 import { ScorecardItem, ServiceStatus } from './types';
 
 const CLAIM = 'platform.jordandesigns.io/claim';
+const SIZE = 'platform.jordandesigns.io/size';
 const LABEL = '[a-z](?:[a-z0-9-]{0,28}[a-z0-9])?';
 const CLAIM_PATH = new RegExp(
   `^claims/(${LABEL})/(${LABEL})\\.webservice\\.yaml$`,
@@ -24,7 +26,11 @@ export type Deps = {
   log: (message: string) => void;
 };
 
-export type Answer = { status: ServiceStatus; scorecard: ScorecardItem[] };
+export type Answer = {
+  status: ServiceStatus;
+  scorecard: ScorecardItem[];
+  cost: CostEstimate;
+};
 
 /**
  * Answers for one catalog service. The request names the service and nothing
@@ -105,8 +111,28 @@ export async function lookup(
     throw unavailable;
   }
   const owner = await trusted(`group:default/${team}`);
+  // Sizes come from the catalog, which holds what git asks for.
+  const parts: Priced[] = [
+    { kind: 'webservice', name, size: service.metadata.annotations?.[SIZE] },
+  ];
+  const dependsOn = service.spec?.dependsOn;
+  const prefix = `resource:default/${team}-`;
+  for (const ref of Array.isArray(dependsOn) ? dependsOn : []) {
+    if (typeof ref !== 'string' || !ref.startsWith(prefix)) continue;
+    const database = ref.slice(prefix.length);
+    const found = await trusted(ref);
+    const own =
+      found?.spec?.owner === `group:default/${team}` &&
+      found.metadata.annotations?.[CLAIM] === `claims/${team}/${database}.yaml`;
+    parts.push({
+      kind: 'database',
+      name: database,
+      size: own ? found.metadata.annotations?.[SIZE] : undefined,
+    });
+  }
   return {
     status,
     scorecard: scorecard(service, status, owner?.kind === 'Group'),
+    cost: estimate(status.cloud, parts),
   };
 }

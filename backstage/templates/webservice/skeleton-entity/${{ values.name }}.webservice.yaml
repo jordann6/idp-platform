@@ -12,8 +12,12 @@ metadata:
     backstage.io/source-location: url:https://github.com/jordann6/idp-platform/tree/main/claims/${{ values.namespace }}/
     platform.jordandesigns.io/claim: claims/${{ values.namespace }}/${{ values.name }}.webservice.yaml
     platform.jordandesigns.io/cloud: ${{ values.cloud }}
+    platform.jordandesigns.io/size: ${{ values.size }}
     platform.jordandesigns.io/visibility: ${{ values.visibility }}
     platform.jordandesigns.io/requested-by: ${{ values.owner }}
+  links:
+    - url: https://github.com/jordann6/idp-platform/blob/main/docs/runbooks/webservice.md
+      title: Runbook
   tags:
     - webservice
     - ${{ values.cloud }}

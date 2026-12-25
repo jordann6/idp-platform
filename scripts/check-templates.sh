@@ -13,6 +13,7 @@
 #      write it (ADR-0023).
 #   5. A deploy case differs from the service case it read only in the image,
 #      in both the claim and the entity (ADR-0024).
+#   6. Each entity states its size, and a service links a runbook that exists.
 #
 # Needs crossplane, kyverno, and node with tests/node_modules installed
 # (npm ci --prefix tests). No docker: nothing here runs a function.
@@ -125,6 +126,20 @@ for dir in "$work"/cases/service-*/; do
     grep -q '^  databaseRef:$' "$claim" \
       || { echo "FAIL $service: no databaseRef"; status=1; }
   done
+done
+
+# What the Status tab reads from an entity (ADR-0031). A size, and for a
+# service a link titled Runbook to a file that this commit has.
+main=https://github.com/jordann6/idp-platform/blob/main/
+for entity in "$work"/cases/*/out/backstage/catalog/resources/*/*.yaml; do
+  grep -qE '^    platform\.jordandesigns\.io/size: (small|medium|large)$' "$entity" \
+    || { echo "FAIL ${entity#"$work"/cases/}: no size"; status=1; }
+  case "$entity" in *.webservice.yaml) ;; *) continue ;; esac
+  runbook=$(grep -B1 '^      title: Runbook$' "$entity" | sed -n 's/^    - url: *//p')
+  case "$runbook" in
+    "$main"?*) [ -f "${runbook#"$main"}" ] || { echo "FAIL ${entity#"$work"/cases/}: no file for $runbook"; status=1; } ;;
+    *) echo "FAIL ${entity#"$work"/cases/}: no Runbook link"; status=1 ;;
+  esac
 done
 
 echo "${#claims[@]} claims from $cases cases"

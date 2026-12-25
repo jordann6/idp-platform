@@ -89,11 +89,14 @@ compare() {
 check_values() {
   claim=$1
   entity=$2
+  # Every entity that states a size, because the cost estimate reads it there.
+  if grep -q '^    platform\.jordandesigns\.io/size:' "$entity"; then
+    compare "$entity" size "$(annotation "$entity" size)" "$(claim_value "$claim" size)"
+  fi
   grep -q '^    platform\.jordandesigns\.io/repository:' "$entity" || return 0
   compare "$entity" image "$(annotation "$entity" image)" "$(claim_value "$claim" image)"
   compare "$entity" port "$(annotation "$entity" port)" "$(claim_value "$claim" port)"
   compare "$entity" healthPath "$(annotation "$entity" health-path)" "$(claim_value "$claim" healthPath)"
-  compare "$entity" size "$(annotation "$entity" size)" "$(claim_value "$claim" size)"
   compare "$entity" visibility "$(annotation "$entity" visibility)" "$(claim_value "$claim" visibility)"
   compare "$entity" maxInstances "$(annotation "$entity" max-instances)" "$(claim_value "$claim" maxInstances)"
   compare "$entity" environment "$(annotation "$entity" environment)" "$(claim_value "$claim" environment)"

@@ -34,6 +34,24 @@ const answer: Answer = {
       health: signal('brand-new', 'Something new.'),
     },
   },
+  cost: {
+    idle: 14.38,
+    busy: 34.09,
+    lines: [
+      {
+        part: 'Database orders',
+        label: '20 GB storage',
+        usd: 2.3,
+        onlyWhenBusy: false,
+        source: 'https://prices.example',
+        read: '2026-12-24',
+      },
+    ],
+    unpriced: ['Service web: logs'],
+    notes: ['This is not a bill.'],
+    pricesRead: '2026-12-24',
+    calculatedAt: '2026-12-25T00:00:00Z',
+  },
   scorecard: [
     { fact: 'Runbook exists', result: 'fail', detail: 'No link.' },
     { fact: 'Required controls', result: 'enforced', detail: 'Admission.' },
@@ -100,13 +118,34 @@ describe('StatusPage', () => {
       release: { ...answer.status.release, state },
       signals: { health: signal(state, 'About health.') },
     };
-    show(jest.fn(async () => reply(true, { status, scorecard: [] })));
+    show(
+      jest.fn(async () => reply(true, { ...answer, status, scorecard: [] })),
+    );
     await screen.findByText('About health.');
     const marks = screen.getAllByLabelText(/^Status /);
     expect(marks.map(m => m.getAttribute('aria-label'))).toEqual([
       `Status ${mark}`,
       `Status ${mark}`,
     ]);
+  });
+
+  it('shows the estimate with its source, its day and what it leaves out', async () => {
+    show(jest.fn(async () => reply(true, answer)));
+    expect(
+      await screen.findByText('About $14.38 idle to $34.09 busy a month'),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText('price read 2026-12-24').closest('a'),
+    ).toHaveAttribute('href', 'https://prices.example');
+    expect(screen.getByText('Service web: logs')).toBeInTheDocument();
+    expect(screen.getByText('This is not a bill.')).toBeInTheDocument();
+  });
+
+  it('shows no amount as the total when a part has no price', async () => {
+    const cost = { ...answer.cost, idle: null, busy: null };
+    show(jest.fn(async () => reply(true, { ...answer, cost })));
+    expect(await screen.findByText(/^Unknown, a part/)).toBeInTheDocument();
+    expect(screen.queryByText(/^About/)).not.toBeInTheDocument();
   });
 
   it('drops the old answer when a refresh fails', async () => {

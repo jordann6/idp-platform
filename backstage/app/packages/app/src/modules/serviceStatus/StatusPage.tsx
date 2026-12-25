@@ -48,6 +48,22 @@ export type Answer = {
     signals: Record<string, Signal | undefined>;
   };
   scorecard: { fact: string; result: string; detail: string }[];
+  cost: {
+    idle: number | null;
+    busy: number | null;
+    lines: {
+      part: string;
+      label: string;
+      usd: number;
+      onlyWhenBusy: boolean;
+      source: string;
+      read: string;
+    }[];
+    unpriced: string[];
+    notes: string[];
+    pricesRead: string | null;
+    calculatedAt: string;
+  };
 };
 
 // A state this page does not know gets the grey mark and never the green one.
@@ -92,8 +108,52 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
+const usd = (value: number) => `$${value.toFixed(2)}`;
+
+function total({ idle, busy }: Answer['cost']) {
+  if (idle === null || busy === null) return 'Unknown, a part has no price';
+  return idle === busy
+    ? `About ${usd(busy)} a month`
+    : `About ${usd(idle)} idle to ${usd(busy)} busy a month`;
+}
+
+function CostCard({ cost }: { cost: Answer['cost'] }) {
+  return (
+    <InfoCard
+      title="Estimated cost"
+      subheader={`Prices read ${cost.pricesRead ?? 'never'}, calculated ${time(
+        cost.calculatedAt,
+      )}`}
+    >
+      <Typography variant="h6">{total(cost)}</Typography>
+      <Table size="small">
+        <TableBody>
+          {cost.lines.map(line => (
+            <Row key={`${line.part} ${line.label}`} label={line.part}>
+              {`${line.label}, ${usd(line.usd)}${
+                line.onlyWhenBusy ? ' when busy' : ''
+              }, `}
+              <Link to={line.source}>{`price read ${line.read}`}</Link>
+            </Row>
+          ))}
+          {cost.unpriced.map(text => (
+            <Row key={text} label="Not priced">
+              {text}
+            </Row>
+          ))}
+        </TableBody>
+      </Table>
+      {cost.notes.map(note => (
+        <Typography key={note} variant="body2">
+          {note}
+        </Typography>
+      ))}
+    </InfoCard>
+  );
+}
+
 export function StatusView({ answer }: { answer: Answer }) {
-  const { status, scorecard } = answer;
+  const { status, scorecard, cost } = answer;
   const { release } = status;
   return (
     <Grid container spacing={3}>
@@ -174,6 +234,9 @@ export function StatusView({ answer }: { answer: Answer }) {
             </TableBody>
           </Table>
         </InfoCard>
+      </Grid>
+      <Grid item xs={12}>
+        <CostCard cost={cost} />
       </Grid>
     </Grid>
   );

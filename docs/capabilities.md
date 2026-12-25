@@ -51,7 +51,7 @@ The repository was deleted and recreated on 2026-10-07 to remove pull request re
 | Orphan check across GitHub, ECR Public and the catalog | scripts/check-scaffolded-repos.sh | Newly verified | ADR-0024, zero in all three after build step 5. B10 on 2026-12-21 (ADR-0029) reported github 0, ecr-public 0 and catalog 0 after the team-demo.orders-api and team-data.orders-api repositories were deleted. The same day an expired SSO session made it report every service as missing its ECR half without failing. PR #35 makes it stop on a failed gh or aws call, not yet run live |
 | One claim validator, scripts/validate-claim, shared by Backstage, the copilot and CI | none | Not built | B6 asks for it. It did not exist when B6 ran on 2026-12-21, so only the admission half of B6 was run |
 | The cloud comes from the team, never from a form field | groups.yaml annotation, templates | Previously shown | ADR-0012 as built |
-| Status tab with separate signals and a scorecard | backstage/app, status-api | Implemented | ADR-0031. Tests cover team lookup, refusals and unusable answers. Not opened against a cluster yet, and it has no cost estimate |
+| Status tab with separate signals, a scorecard and a cost estimate | backstage/app, status-api | Implemented | ADR-0031. Tests cover team lookup, refusals, unusable answers and the price table. Not opened against a cluster yet |
 | GitHub sign-in limited to catalog Users | backstage/app, users.yaml | Previously shown | ADR-0019 (refusal and acceptance) |
 | Backstage in Safari | backstage/app | Broken | Blank page. Open since 2026-10-02 (ADR-0019) |
 
