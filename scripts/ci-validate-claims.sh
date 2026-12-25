@@ -14,6 +14,12 @@
 #   3. When the validator, a policy, an XRD or the team list changes, every
 #      claim in the repository is judged by this commit's validator.
 #
+# Only a pull request into main can pass. A result belongs to a commit, not to
+# a pull request, so one earned against another branch would still be there
+# after the target was switched to main. The job is required, so this covers
+# every other check too. A switch starts no run by itself, closing and opening
+# the pull request again does.
+#
 # The base validator always gets the base's own locked npm packages, never
 # the ones in this checkout, which a pull request can commit. The workflow
 # runs this straight after the checkout for the same reason.
@@ -23,6 +29,16 @@
 # script this job runs needs a reviewer (contracts/README.md).
 set -euo pipefail
 cd "$(dirname "$0")/.."
+
+if [ "${GITHUB_EVENT_NAME:-}" = pull_request ] && [ "${GITHUB_BASE_REF:-}" != main ]; then
+  echo "this pull request targets '${GITHUB_BASE_REF:-}', and only one into main can pass. After switching the target, close and open it again to run the checks" >&2
+  exit 1
+fi
+# A manual run on another branch would leave a pass on its commit as well.
+if [ -n "${GITHUB_EVENT_NAME:-}" ] && [ "$GITHUB_EVENT_NAME" != pull_request ] && [ "${GITHUB_REF:-}" != refs/heads/main ]; then
+  echo "a $GITHUB_EVENT_NAME run on '${GITHUB_REF:-}' judges no claim, and only main can pass that way" >&2
+  exit 1
+fi
 
 if [ -z "${PR_BASE:-}" ]; then
   if [ "${GITHUB_EVENT_NAME:-}" = pull_request ]; then
@@ -46,6 +62,7 @@ git diff -z --name-only --no-renames --diff-filter=d "$PR_BASE" HEAD -- backstag
 git diff -z --name-only --no-renames "$PR_BASE" HEAD -- policies crossplane/xrds scripts/validate-claim \
   scripts/ci-validate-claims.sh scripts/check-claim-entities.sh scripts/check-team-clouds.sh tests/validate-claim \
   tests/package.json tests/package-lock.json backstage/catalog bootstrap/k3s/Makefile \
+  ':(glob)**/.gitattributes' \
   ':!backstage/catalog/resources' > "$work/rules"
 git ls-files -z -- claims > "$work/all"
 
@@ -83,7 +100,8 @@ elif [ -x "$base/scripts/validate-claim" ]; then
   install "$base/tests"
   judge "$base/scripts/validate-claim" "${changed[@]}"
 else
-  echo "== the base commit has no validator, so only this commit's judges the changed claims"
+  echo "== the base commit has no validator, so the changed claims cannot be judged" >&2
+  exit 2
 fi
 if [ "$status" -ne 0 ]; then
   echo "== refused by the base commit's rules, so nothing from this commit was run"
