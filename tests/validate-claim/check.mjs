@@ -19,7 +19,7 @@
 // refusal of internal on AWS (tests/render/cases covers that one offline).
 import { execFile, execFileSync } from "node:child_process";
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import Ajv2020 from "ajv/dist/2020.js";
@@ -120,6 +120,12 @@ function pathWithout(missing, fake) {
   if (fake) { writeFileSync(join(dir, missing), `#!/bin/sh\n${fake}\n`); chmodSync(join(dir, missing), 0o755); }
   return dir;
 }
+// A home folder whose Sigstore cache is a file, so nothing can be kept there.
+const noSigstore = { HOME: mkdtempSync(join(tmpdir(), "no-sigstore-")),
+  DOCKER_CONFIG: process.env.DOCKER_CONFIG ?? join(homedir(), ".docker"),
+  CROSSPLANE_SCHEMA_CACHE: process.env.CROSSPLANE_SCHEMA_CACHE ?? join(homedir(), ".cache/idp-platform/crossplane-schemas") };
+writeFileSync(join(noSigstore.HOME, ".sigstore"), "");
+process.on("exit", () => rmSync(noSigstore.HOME, { recursive: true, force: true }));
 const noNetwork = { HTTPS_PROXY: "http://127.0.0.1:9", HTTP_PROXY: "http://127.0.0.1:9" };
 
 const S = "web-a.webservice.yaml", D = "orders.yaml";
@@ -248,6 +254,9 @@ const cases = [
 
   // Could not check. Never 0, and never an ordinary refusal.
   ["no network for the signature", svc(), 2, ["image-signature/verify-image-signatures"], { full: true, env: noNetwork }],
+  // Kyverno runs share the Sigstore cache in the home folder unless each gets
+  // its own home. Here only a run that has its own can pass.
+  ["a home folder without a usable Sigstore cache", svc(), 0, [], { online: true, env: noSigstore }],
   ["registry reachable but not the trust root", svc(), 2, ["image-signature/could-not-check"], { online: true, env: { ...noNetwork, NO_PROXY: "public.ecr.aws,.cloudfront.net" }, text: "TUF" }],
   ["a registry that keeps limiting", svc(), 2, ["image-signature/verify-image-signatures"], { full: true, text: "Rate exceeded", env: { PATH: pathWithout("kyverno", signatureStub('{"results":[{"policy":"verify-image-signatures","result":"error","message":"TOOMANYREQUESTS: Rate exceeded"}]}', 1)) } }],
   ["no network and no cached schema", db(), 2, ["schema/could-not-check"], { env: { ...noNetwork, CROSSPLANE_SCHEMA_CACHE: join(work, "empty-cache") } }],
