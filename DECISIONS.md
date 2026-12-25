@@ -802,7 +802,7 @@ A visibility change on AWS. Each visibility has its own rule, listener-rule and 
 
 The condition on Azure. The Release tag is sent with the template and covers everything in its hash. Only the owner, cost center and environment were outside it. Released now also needs the app's seven other tags to be what the claim asks for, and the app not to be deleted. Late initialization is left on. The provider fills only top-level fields that are empty, template and identity are always set, and the provider lists secret as ignored, so a removed databaseRef does not come back as vpcAccess did on GCP.
 
-What does not change. Every AWS and Azure case was rendered with the old and the new Composition. On Azure the composed resources are the same. On AWS only the target group's port differs, and in the port case the Service's port.
+What does not change. Every AWS and Azure case was rendered with the old and the new Composition. On Azure the composed resources are the same. On AWS only the target group's port differs, and in the port case the Service's port. With the internal load balancer on, an internal service's rule also has its new name.
 
 Limits.
 - A target group composed before this has the claim's port and would be stuck at Synced=False. None existed when this was written.
