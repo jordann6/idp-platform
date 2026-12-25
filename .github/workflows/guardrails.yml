@@ -230,6 +230,30 @@ jobs:
       - name: Check the status API
         run: status-api/scripts/check.sh
 
+  # The platform's own Backstage: types, the backend's team lookup and the
+  # Status tab. The image itself is built on the laptop (make backstage-build).
+  backstage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: backstage/app
+    env:
+      COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - run: corepack yarn install --immutable
+      - run: corepack yarn tsc
+      - run: corepack yarn workspace backend test --watchAll=false
+      - run: corepack yarn workspace app test --watchAll=false
+
   # The acceptance scenario runner. Replays recorded runs and walks its live
   # path against stand-ins for every CLI, so it needs no credential and reaches
   # no cloud.

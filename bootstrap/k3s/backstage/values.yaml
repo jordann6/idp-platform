@@ -99,6 +99,11 @@ backstage:
               privateKey: ${GITHUB_APP_SCAFFOLDER_PRIVATE_KEY}
               allowedInstallationOwners:
                 - idp-platform-apps
+    # The Status tab (ADR-0031). Only people and services from this catalog file
+    # are believed, because anyone signed in can register more files.
+    serviceStatus:
+      url: http://status-api.status-api.svc.cluster.local
+      catalogOrigin: url:https://github.com/jordann6/idp-platform/blob/main/backstage/catalog/all.yaml
     catalog:
       # A Database's entity file is deleted in the same pull request as its
       # claim, so an entity whose file is gone describes nothing and is
@@ -109,6 +114,12 @@ backstage:
       locations:
         - type: url
           target: https://github.com/jordann6/idp-platform/blob/main/backstage/catalog/all.yaml
+
+# Its own account, because this name may ask for tokens of the teams'
+# status-caller accounts (status-api/manifests/backstage-caller.yaml).
+serviceAccount:
+  create: true
+  name: backstage
 
 service:
   ports:

@@ -7,6 +7,7 @@
  */
 
 import { createBackend } from '@backstage/backend-defaults';
+import { serviceStatusPlugin } from './serviceStatus';
 
 const backend = createBackend();
 
@@ -70,5 +71,8 @@ backend.add(import('@backstage/plugin-signals-backend'));
 
 // mcp actions plugin
 backend.add(import('@backstage/plugin-mcp-actions-backend'));
+
+// status and scorecard of a service, read from the status API (ADR-0031)
+backend.add(serviceStatusPlugin);
 
 backend.start();
