@@ -34,6 +34,11 @@ if [ "${GITHUB_EVENT_NAME:-}" = pull_request ] && [ "${GITHUB_BASE_REF:-}" != ma
   echo "this pull request targets '${GITHUB_BASE_REF:-}', and only one into main can pass. After switching the target, close and open it again to run the checks" >&2
   exit 1
 fi
+# A manual run on another branch would leave a pass on its commit as well.
+if [ -n "${GITHUB_EVENT_NAME:-}" ] && [ "$GITHUB_EVENT_NAME" != pull_request ] && [ "${GITHUB_REF:-}" != refs/heads/main ]; then
+  echo "a $GITHUB_EVENT_NAME run on '${GITHUB_REF:-}' judges no claim, and only main can pass that way" >&2
+  exit 1
+fi
 
 if [ -z "${PR_BASE:-}" ]; then
   if [ "${GITHUB_EVENT_NAME:-}" = pull_request ]; then
