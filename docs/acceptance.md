@@ -40,7 +40,7 @@ Commands assume KUBECONFIG points at the control plane and that NS and NAME name
 | The cloud comes from the team, never from a form field | B6 |
 | GitHub sign-in limited to catalog Users | P3 |
 | Backstage in Safari | R4 |
-| Twelve ValidatingPolicies, each with a control annotation | O1 |
+| Thirteen ValidatingPolicies, each with a control annotation | O1 |
 | Admission denials on claims | B6 |
 | Admission denials on RoleBindings | B5 |
 | Admission and PolicyReports on composed resources | B1 |

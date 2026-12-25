@@ -2,8 +2,8 @@
 # Argo CD syncing a reviewed commit. Crossplane may update the XRs it manages.
 # Server dry runs are allowed, because they persist nothing and are how a
 # claim is checked before merge. Anything else, including a person with
-# kubectl, is refused; break-glass is a PolicyException, which is itself a
-# reviewed change.
+# kubectl, is refused. PolicyExceptions are off in Kyverno's chart values, so
+# break-glass is a reviewed change to this policy.
 apiVersion: policies.kyverno.io/v1beta1
 kind: ValidatingPolicy
 metadata:

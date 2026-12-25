@@ -17,6 +17,24 @@ spec:
 apiVersion: platform.jordandesigns.io/v1alpha1
 kind: WebService
 metadata:
+  name: dry-run
+  namespace: team-demo
+  annotations:
+    kubectl.kubernetes.io/last-applied-configuration: "{}"
+spec:
+  crossplane:
+    compositionSelector:
+      matchLabels:
+        platform.jordandesigns.io/cloud: aws
+  size: small
+  region: us-east
+  owner: jordann6
+  costCenter: cc-1001
+  environment: dev
+---
+apiVersion: platform.jordandesigns.io/v1alpha1
+kind: WebService
+metadata:
   name: tracked
   namespace: team-demo
   annotations:
@@ -225,6 +243,23 @@ spec:
   crossplane:
     compositionSelector:
       matchControllerRef: true
+      matchLabels:
+        platform.jordandesigns.io/cloud: aws
+  size: small
+  region: us-east
+  owner: jordann6
+  costCenter: cc-1001
+  environment: dev
+---
+apiVersion: platform.jordandesigns.io/v1alpha1
+kind: WebService
+metadata:
+  name: generated
+  generateName: gen-
+  namespace: team-demo
+spec:
+  crossplane:
+    compositionSelector:
       matchLabels:
         platform.jordandesigns.io/cloud: aws
   size: small

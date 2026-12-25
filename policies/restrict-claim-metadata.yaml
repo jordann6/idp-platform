@@ -68,10 +68,12 @@ spec:
     # Judged by restrict-sizes.
     - name: elsewhere
       expression: "['compositionSelector', 'compositionRef', 'compositionRevisionRef']"
-    # Argo CD writes its tracking annotation on everything it applies.
+    # Argo CD writes its tracking annotation on everything it applies. kubectl
+    # apply adds a copy of the claim, also on the server dry run a person may
+    # use to check one.
     - name: newAnnotations
       expression: >-
-        variables.annotations.filter(k, k != 'argocd.argoproj.io/tracking-id'
+        variables.annotations.filter(k, !(k in ['argocd.argoproj.io/tracking-id', 'kubectl.kubernetes.io/last-applied-configuration'])
         && !(k in variables.oldAnnotations && variables.oldAnnotations[k] == variables.annotations[k]))
     - name: newLabels
       expression: >-
@@ -90,6 +92,10 @@ spec:
       messageExpression: "'a claim may not set the annotation ' + variables.newAnnotations.join(', ')"
     - expression: "variables.newLabels.size() == 0"
       messageExpression: "'a claim may not set the label ' + variables.newLabels.join(', ')"
+    - expression: >-
+        !has(object.metadata.generateName) || (variables.updating && has(oldObject.metadata.generateName)
+        && object.metadata.generateName == oldObject.metadata.generateName)
+      message: "a claim has a name of its own, not a generateName."
     - expression: "variables.finalizers == variables.oldFinalizers"
       message: "only Crossplane sets or removes the finalizers of a claim."
     - expression: "variables.owners == variables.oldOwners"
