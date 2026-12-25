@@ -15,7 +15,7 @@
     "state": "failed",
     "confirmation": "none",
     "reason": "RolloutFailed",
-    "message": "The container failed its startup probe. Deploy another digest to recover.",
+    "message": "The new release did not become ready. Deploy another digest to recover.",
     "deployPullRequest": "https://github.com/jordann6/idp-platform/pull/61",
     "mergedAt": "2026-12-24T01:06:43Z"
   },
@@ -30,23 +30,23 @@
     "infrastructure": {
       "state": "progressing",
       "reason": "Creating",
-      "message": "",
+      "message": "Some of this service's resources are not ready yet.",
       "source": "crossplane",
-      "observedAt": "2026-12-24T01:12:00Z"
+      "observedAt": null
     },
     "health": {
       "state": "ok",
       "reason": "PreviousRevisionServing",
-      "message": "",
+      "message": "The last revision confirmed ready is not the requested release.",
       "source": "runtime",
-      "observedAt": "2026-12-24T01:12:00Z"
+      "observedAt": null
     },
     "database": {
       "state": "ok",
       "reason": "Bound",
       "message": "",
       "source": "crossplane",
-      "observedAt": "2026-12-24T01:12:00Z"
+      "observedAt": null
     }
   },
   "links": {

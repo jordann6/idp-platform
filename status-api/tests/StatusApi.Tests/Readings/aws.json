@@ -1,0 +1,334 @@
+{
+  "ready-1": {
+    "observedAt": "2026-12-24T11:59:00Z",
+    "expiresAt": "2026-12-24T12:04:00Z",
+    "services": {
+      "idp-team-demo-web-a": {
+        "taskDefinition": "idp-team-demo-web-a:1",
+        "rolloutState": "COMPLETED",
+        "reason": "",
+        "desired": 1,
+        "running": 1,
+        "pending": 0,
+        "failedTasks": 0,
+        "state": "ready"
+      },
+      "idp-team-other-web-a": {
+        "taskDefinition": "idp-team-demo-web-a:9",
+        "rolloutState": "COMPLETED",
+        "reason": "",
+        "desired": 1,
+        "running": 1,
+        "pending": 0,
+        "failedTasks": 0,
+        "state": "ready"
+      }
+    }
+  },
+  "ready-2": {
+    "observedAt": "2026-12-24T11:59:00Z",
+    "expiresAt": "2026-12-24T12:04:00Z",
+    "services": {
+      "idp-team-demo-web-a": {
+        "taskDefinition": "idp-team-demo-web-a:2",
+        "rolloutState": "COMPLETED",
+        "reason": "",
+        "desired": 1,
+        "running": 1,
+        "pending": 0,
+        "failedTasks": 0,
+        "state": "ready"
+      },
+      "idp-team-other-web-a": {
+        "taskDefinition": "idp-team-demo-web-a:9",
+        "rolloutState": "COMPLETED",
+        "reason": "",
+        "desired": 1,
+        "running": 1,
+        "pending": 0,
+        "failedTasks": 0,
+        "state": "ready"
+      }
+    }
+  },
+  "pending-2": {
+    "observedAt": "2026-12-24T11:59:00Z",
+    "expiresAt": "2026-12-24T12:04:00Z",
+    "services": {
+      "idp-team-demo-web-a": {
+        "taskDefinition": "idp-team-demo-web-a:2",
+        "rolloutState": "IN_PROGRESS",
+        "reason": "",
+        "desired": 1,
+        "running": 0,
+        "pending": 0,
+        "failedTasks": 0,
+        "state": "pending"
+      },
+      "idp-team-other-web-a": {
+        "taskDefinition": "idp-team-demo-web-a:9",
+        "rolloutState": "COMPLETED",
+        "reason": "",
+        "desired": 1,
+        "running": 1,
+        "pending": 0,
+        "failedTasks": 0,
+        "state": "ready"
+      }
+    }
+  },
+  "failed-2": {
+    "observedAt": "2026-12-24T11:59:00Z",
+    "expiresAt": "2026-12-24T12:04:00Z",
+    "services": {
+      "idp-team-demo-web-a": {
+        "taskDefinition": "idp-team-demo-web-a:2",
+        "rolloutState": "FAILED",
+        "reason": "ECS deployment circuit breaker: tasks failed to start.",
+        "desired": 1,
+        "running": 0,
+        "pending": 0,
+        "failedTasks": 3,
+        "state": "failed"
+      },
+      "idp-team-other-web-a": {
+        "taskDefinition": "idp-team-demo-web-a:9",
+        "rolloutState": "COMPLETED",
+        "reason": "",
+        "desired": 1,
+        "running": 1,
+        "pending": 0,
+        "failedTasks": 0,
+        "state": "ready"
+      }
+    }
+  },
+  "not-ready-2": {
+    "observedAt": "2026-12-24T11:59:00Z",
+    "expiresAt": "2026-12-24T12:04:00Z",
+    "services": {
+      "idp-team-demo-web-a": {
+        "taskDefinition": "idp-team-demo-web-a:2",
+        "rolloutState": "IN_PROGRESS",
+        "reason": "",
+        "desired": 1,
+        "running": 1,
+        "pending": 0,
+        "failedTasks": 0,
+        "state": "not-ready"
+      },
+      "idp-team-other-web-a": {
+        "taskDefinition": "idp-team-demo-web-a:9",
+        "rolloutState": "COMPLETED",
+        "reason": "",
+        "desired": 1,
+        "running": 1,
+        "pending": 0,
+        "failedTasks": 0,
+        "state": "ready"
+      }
+    }
+  },
+  "rolling-back-to-1": {
+    "observedAt": "2026-12-24T11:59:00Z",
+    "expiresAt": "2026-12-24T12:04:00Z",
+    "services": {
+      "idp-team-demo-web-a": {
+        "taskDefinition": "idp-team-demo-web-a:1",
+        "rolloutState": "IN_PROGRESS",
+        "reason": "",
+        "desired": 1,
+        "running": 1,
+        "pending": 0,
+        "failedTasks": 0,
+        "lastFailure": {
+          "taskDefinition": "idp-team-demo-web-a:2",
+          "reason": "ECS deployment circuit breaker: tasks failed to start."
+        },
+        "state": "pending"
+      },
+      "idp-team-other-web-a": {
+        "taskDefinition": "idp-team-demo-web-a:9",
+        "rolloutState": "COMPLETED",
+        "reason": "",
+        "desired": 1,
+        "running": 1,
+        "pending": 0,
+        "failedTasks": 0,
+        "state": "ready"
+      }
+    }
+  },
+  "rolled-back-to-1": {
+    "observedAt": "2026-12-24T11:59:00Z",
+    "expiresAt": "2026-12-24T12:04:00Z",
+    "services": {
+      "idp-team-demo-web-a": {
+        "taskDefinition": "idp-team-demo-web-a:1",
+        "rolloutState": "COMPLETED",
+        "reason": "",
+        "desired": 1,
+        "running": 1,
+        "pending": 0,
+        "failedTasks": 0,
+        "lastFailure": {
+          "taskDefinition": "idp-team-demo-web-a:2",
+          "reason": "ECS deployment circuit breaker: tasks failed to start."
+        },
+        "state": "ready"
+      },
+      "idp-team-other-web-a": {
+        "taskDefinition": "idp-team-demo-web-a:9",
+        "rolloutState": "COMPLETED",
+        "reason": "",
+        "desired": 1,
+        "running": 1,
+        "pending": 0,
+        "failedTasks": 0,
+        "state": "ready"
+      }
+    }
+  },
+  "ready-2-after-1-failed": {
+    "observedAt": "2026-12-24T11:59:00Z",
+    "expiresAt": "2026-12-24T12:04:00Z",
+    "services": {
+      "idp-team-demo-web-a": {
+        "taskDefinition": "idp-team-demo-web-a:2",
+        "rolloutState": "COMPLETED",
+        "reason": "",
+        "desired": 1,
+        "running": 1,
+        "pending": 0,
+        "failedTasks": 0,
+        "lastFailure": {
+          "taskDefinition": "idp-team-demo-web-a:1",
+          "reason": "ECS deployment circuit breaker: tasks failed to start."
+        },
+        "state": "ready"
+      },
+      "idp-team-other-web-a": {
+        "taskDefinition": "idp-team-demo-web-a:9",
+        "rolloutState": "COMPLETED",
+        "reason": "",
+        "desired": 1,
+        "running": 1,
+        "pending": 0,
+        "failedTasks": 0,
+        "state": "ready"
+      }
+    }
+  },
+  "pending-2-after-1-failed": {
+    "observedAt": "2026-12-24T11:59:00Z",
+    "expiresAt": "2026-12-24T12:04:00Z",
+    "services": {
+      "idp-team-demo-web-a": {
+        "taskDefinition": "idp-team-demo-web-a:2",
+        "rolloutState": "IN_PROGRESS",
+        "reason": "",
+        "desired": 1,
+        "running": 1,
+        "pending": 0,
+        "failedTasks": 0,
+        "lastFailure": {
+          "taskDefinition": "idp-team-demo-web-a:1",
+          "reason": "ECS deployment circuit breaker: tasks failed to start."
+        },
+        "state": "pending"
+      },
+      "idp-team-other-web-a": {
+        "taskDefinition": "idp-team-demo-web-a:9",
+        "rolloutState": "COMPLETED",
+        "reason": "",
+        "desired": 1,
+        "running": 1,
+        "pending": 0,
+        "failedTasks": 0,
+        "state": "ready"
+      }
+    }
+  },
+  "ready-1-after-3-failed": {
+    "observedAt": "2026-12-24T11:59:00Z",
+    "expiresAt": "2026-12-24T12:04:00Z",
+    "services": {
+      "idp-team-demo-web-a": {
+        "taskDefinition": "idp-team-demo-web-a:1",
+        "rolloutState": "COMPLETED",
+        "reason": "",
+        "desired": 1,
+        "running": 1,
+        "pending": 0,
+        "failedTasks": 0,
+        "lastFailure": {
+          "taskDefinition": "idp-team-demo-web-a:3",
+          "reason": "ECS deployment circuit breaker: tasks failed to start."
+        },
+        "state": "ready"
+      },
+      "idp-team-other-web-a": {
+        "taskDefinition": "idp-team-demo-web-a:9",
+        "rolloutState": "COMPLETED",
+        "reason": "",
+        "desired": 1,
+        "running": 1,
+        "pending": 0,
+        "failedTasks": 0,
+        "state": "ready"
+      }
+    }
+  },
+  "deleting-2": {
+    "observedAt": "2026-12-24T11:59:00Z",
+    "expiresAt": "2026-12-24T12:04:00Z",
+    "services": {
+      "idp-team-demo-web-a": {
+        "taskDefinition": "idp-team-demo-web-a:2",
+        "rolloutState": "COMPLETED",
+        "reason": "",
+        "desired": 1,
+        "running": 1,
+        "pending": 0,
+        "failedTasks": 0,
+        "state": "pending"
+      },
+      "idp-team-other-web-a": {
+        "taskDefinition": "idp-team-demo-web-a:9",
+        "rolloutState": "COMPLETED",
+        "reason": "",
+        "desired": 1,
+        "running": 1,
+        "pending": 0,
+        "failedTasks": 0,
+        "state": "ready"
+      }
+    }
+  },
+  "not-listed": {
+    "observedAt": "2026-12-24T11:59:00Z",
+    "expiresAt": "2026-12-24T12:04:00Z",
+    "services": {
+      "idp-team-demo-web-b": {
+        "taskDefinition": "idp-team-demo-web-a:2",
+        "rolloutState": "COMPLETED",
+        "reason": "",
+        "desired": 1,
+        "running": 1,
+        "pending": 0,
+        "failedTasks": 0,
+        "state": "ready"
+      },
+      "idp-team-other-web-a": {
+        "taskDefinition": "idp-team-demo-web-a:9",
+        "rolloutState": "COMPLETED",
+        "reason": "",
+        "desired": 1,
+        "running": 1,
+        "pending": 0,
+        "failedTasks": 0,
+        "state": "ready"
+      }
+    }
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Status API v1, the services of one team",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "items",
+    "truncated"
+  ],
+  "properties": {
+    "items": {
+      "type": "array",
+      "maxItems": 50,
+      "items": {
+        "$ref": "status-service.schema.json"
+      }
+    },
+    "truncated": {
+      "type": "boolean",
+      "description": "True when the team has more services than this answer holds."
+    }
+  }
+}
