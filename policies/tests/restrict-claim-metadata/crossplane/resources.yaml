@@ -1,0 +1,27 @@
+apiVersion: platform.jordandesigns.io/v1alpha1
+kind: WebService
+metadata:
+  name: settled
+  namespace: team-demo
+  annotations:
+    argocd.argoproj.io/tracking-id: team-demo:platform.jordandesigns.io/WebService:team-demo/x
+  labels:
+    crossplane.io/composite: settled
+  finalizers:
+    - composite.apiextensions.crossplane.io
+spec:
+  crossplane:
+    compositionSelector:
+      matchLabels:
+        platform.jordandesigns.io/cloud: aws
+    compositionRef:
+      name: xwebservice-aws
+    resourceRefs:
+      - apiVersion: ecs.aws.m.upbound.io/v1beta1
+        kind: Service
+        name: a
+  size: small
+  region: us-east
+  owner: jordann6
+  costCenter: cc-1001
+  environment: dev

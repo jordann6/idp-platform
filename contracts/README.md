@@ -53,7 +53,6 @@ Read only. It answers from the cluster and never holds a cloud credential.
 
 Known gaps
 
-- Admission does not refuse claim annotations, labels, finalizers, ownerReferences or the other spec.crossplane fields. Only this script does, so someone who writes to the cluster directly can still pause a claim or pick a Composition revision. An admission policy for them is planned as its own change.
 - A pull request that edits any script the templates job runs needs a reviewer. The workflow (the pinned CLI versions included) and scripts/ci-validate-claims.sh come from the pull request itself, so an edit there can switch the base commit's judgement off. An edit to any other script, test or npm package in that job runs only after that judgement, but it can weaken this commit's own checks, and those are the base's rules once merged.
 - Rules that compare with the live object (region and engineVersion never change, credentialGeneration only rises) are judged by the cluster only.
 

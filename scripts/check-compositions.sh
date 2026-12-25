@@ -214,7 +214,8 @@ for dir in tests/render/cases/*/; do
 
   # Exit status is ignored here: a case may expect a policy to fail, and
   # assert.mjs decides from the report.
-  kyverno apply "${policies[@]}" --resource "$out/rendered.yaml" -u "$userinfo" \
+  node tests/render/as-applied.mjs "$xr" "$out/rendered.yaml" > "$out/applied.yaml" || case_ok=0
+  kyverno apply "${policies[@]}" --resource "$out/applied.yaml" -u "$userinfo" \
     --policy-report --output-format json > "$out/report.json" 2> "$out/kyverno.err" || true
 
   node tests/render/assert.mjs "$out/rendered.yaml" "$dir/expect" "$out/report.json" || case_ok=0

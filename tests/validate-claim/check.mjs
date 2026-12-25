@@ -223,8 +223,8 @@ const cases = [
   ["an owner", meta("ownerReferences: [{apiVersion: v1, kind: Namespace, name: x, uid: abc}]"), 1, ["schema/claim-owner-references"]],
   ["a deletion timestamp", meta('deletionTimestamp: "2026-12-24T00:00:00Z"'), 1, ["schema/claim-metadata"]],
   ["a status", over(loose, `${loose.claim}status: {url: "https://evil"}\n`), 1, ["schema/claim-status"]],
-  ["a Composition revision selector", crossplane("compositionRevisionSelector: {matchLabels: {channel: canary}}"), 1, ["schema/claim-crossplane"]],
-  ["another resource adopted", crossplane("resourceRefs: [{apiVersion: rds.aws.m.upbound.io/v1beta1, kind: Instance, name: victim}]"), 1, ["schema/claim-crossplane"]],
+  ["a Composition revision selector", crossplane("compositionRevisionSelector: {matchLabels: {channel: canary}}"), 1, ["schema/claim-crossplane", "policy/restrict-claim-metadata"]],
+  ["another resource adopted", crossplane("resourceRefs: [{apiVersion: rds.aws.m.upbound.io/v1beta1, kind: Instance, name: victim}]"), 1, ["schema/claim-crossplane", "policy/restrict-claim-metadata"]],
   ["a Composition named directly", crossplane("compositionRef: {name: other}"), 1, ["schema/claim-crossplane", "policy/restrict-sizes"]],
 
   // The file itself.

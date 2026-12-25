@@ -127,6 +127,7 @@ Control mapping. Annotate each Kyverno policy with `platform.jordandesigns.io/co
 | require-review-source | CC8.1 | CIS 4.x (change control) | Claims are written only by Argo CD (or Crossplane); server dry runs allowed |
 | least-privilege-connsecret | CC6.1, CC6.3 | CIS 1.x (access management) | RoleBindings in team namespaces bind only that namespace's service accounts, never cluster-admin |
 | deny-internal-webservice-aws | CC6.6 | CIS 5.2 (limit network exposure) | visibility internal on AWS refused while the internal ALB is off (ADR-0022) |
+| restrict-claim-metadata | CC8.1 | CIS 4.x (change control) | Annotations, labels, finalizers, owners and spec.crossplane fields the templates do not write are refused, for everyone but Crossplane (ADR-0023) |
 | restrict-team-clouds | CC6.1 | Data residency by team | A team namespace claims only on its Group's cloud; unknown namespaces and claims with no cloud label refused (ADR-0012, B6) |
 | restrict-image-registry | CC8.1, CC7.1 | CIS 2.5 (allowlist authorized software) | WebService images only from public.ecr.aws, the registry every runtime caches (ADR-0022, ADR-0023) |
 | verify-image-signatures | CC8.1, CC7.1 | CIS 2.5 (allowlist authorized software) | WebService images signed by an idp-platform-apps repository's ci.yml on main, with a CycloneDX SBOM attested by the same identity; no image is exempt, new services start on the signed reference app (ADR-0025, ADR-0029) |

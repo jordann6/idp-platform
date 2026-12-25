@@ -1,0 +1,103 @@
+# A claim may carry only what the Backstage templates write (ADR-0023). The
+# rest of its metadata and of spec.crossplane changes what the cluster does
+# with it. An annotation pauses it or turns Argo CD's pruning off, an owner or
+# a finalizer decides when it goes, and a resource reference makes Crossplane
+# take over something else. scripts/validate-claim refuses all of this before
+# a merge, this refuses it for whoever gets past that. Naming a Composition or
+# selecting it by another label is restrict-sizes.
+#
+# Crossplane writes its own references, labels and finalizers on every claim,
+# so it is left out by name. Argo CD sends those back unchanged on an update,
+# so everyone else is judged on what they add or change, not on what is there.
+# A label or an annotation may be removed, which is how a paused claim is
+# resumed.
+apiVersion: policies.kyverno.io/v1beta1
+kind: ValidatingPolicy
+metadata:
+  name: restrict-claim-metadata
+  annotations:
+    policies.kyverno.io/title: Claims carry only what the templates write
+    platform.jordandesigns.io/control: "SOC2 CC8.1; CIS 4.x (change control)"
+spec:
+  validationActions: [Deny]
+  # A background scan has no request, so it cannot tell who wrote a field.
+  evaluation:
+    background:
+      enabled: false
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["platform.jordandesigns.io"]
+        apiVersions: ["v1alpha1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["databases", "webservices"]
+  # An update to an object that is already being deleted only removes
+  # finalizers (Crossplane, or the garbage collector finishing a foreground
+  # deletion that Argo started). Enforcing on it would make a deleted resource
+  # undeletable; this was found live when the evidence claim stuck in
+  # foregroundDeletion (ADR-0023).
+  matchConditions:
+    - name: not-being-deleted
+      expression: "!has(object.metadata.deletionTimestamp)"
+    - name: not-crossplane
+      expression: "request.userInfo.username != 'system:serviceaccount:crossplane-system:crossplane'"
+  variables:
+    - name: updating
+      expression: "request.operation == 'UPDATE'"
+    - name: annotations
+      expression: "has(object.metadata.annotations) ? object.metadata.annotations : {}"
+    - name: oldAnnotations
+      expression: "variables.updating && has(oldObject.metadata.annotations) ? oldObject.metadata.annotations : {}"
+    - name: labels
+      expression: "has(object.metadata.labels) ? object.metadata.labels : {}"
+    - name: oldLabels
+      expression: "variables.updating && has(oldObject.metadata.labels) ? oldObject.metadata.labels : {}"
+    - name: finalizers
+      expression: "has(object.metadata.finalizers) ? object.metadata.finalizers : []"
+    - name: oldFinalizers
+      expression: "variables.updating && has(oldObject.metadata.finalizers) ? oldObject.metadata.finalizers : []"
+    - name: owners
+      expression: "has(object.metadata.ownerReferences) ? object.metadata.ownerReferences : []"
+    - name: oldOwners
+      expression: "variables.updating && has(oldObject.metadata.ownerReferences) ? oldObject.metadata.ownerReferences : []"
+    - name: crossplane
+      expression: "has(object.spec.crossplane) ? object.spec.crossplane : {}"
+    - name: oldCrossplane
+      expression: "variables.updating && has(oldObject.spec.crossplane) ? oldObject.spec.crossplane : {}"
+    - name: selector
+      expression: "'compositionSelector' in variables.crossplane ? variables.crossplane['compositionSelector'] : {}"
+    # Judged by restrict-sizes.
+    - name: elsewhere
+      expression: "['compositionSelector', 'compositionRef', 'compositionRevisionRef']"
+    # Argo CD writes its tracking annotation on everything it applies.
+    - name: newAnnotations
+      expression: >-
+        variables.annotations.filter(k, k != 'argocd.argoproj.io/tracking-id'
+        && !(k in variables.oldAnnotations && variables.oldAnnotations[k] == variables.annotations[k]))
+    - name: newLabels
+      expression: >-
+        variables.labels.filter(k, !(k in variables.oldLabels && variables.oldLabels[k] == variables.labels[k]))
+    # The API server fills compositionUpdatePolicy in as Automatic, before
+    # admission sees the claim.
+    - name: newCrossplane
+      expression: >-
+        variables.crossplane.filter(k, !(k in variables.elsewhere)
+        && !(k == 'compositionUpdatePolicy' && variables.crossplane[k] == 'Automatic')
+        && !(k in variables.oldCrossplane && variables.oldCrossplane[k] == variables.crossplane[k]))
+    - name: goneCrossplane
+      expression: "variables.oldCrossplane.filter(k, !(k in variables.elsewhere) && !(k in variables.crossplane))"
+  validations:
+    - expression: "variables.newAnnotations.size() == 0"
+      messageExpression: "'a claim may not set the annotation ' + variables.newAnnotations.join(', ')"
+    - expression: "variables.newLabels.size() == 0"
+      messageExpression: "'a claim may not set the label ' + variables.newLabels.join(', ')"
+    - expression: "variables.finalizers == variables.oldFinalizers"
+      message: "only Crossplane sets or removes the finalizers of a claim."
+    - expression: "variables.owners == variables.oldOwners"
+      message: "a claim may not set or change ownerReferences."
+    - expression: "variables.newCrossplane.size() == 0"
+      messageExpression: "'a claim may set only compositionSelector under spec.crossplane, not ' + variables.newCrossplane.join(', ')"
+    - expression: "variables.goneCrossplane.size() == 0"
+      messageExpression: "'only Crossplane may remove what it wrote under spec.crossplane, here ' + variables.goneCrossplane.join(', ')"
+    - expression: >-
+        variables.selector.all(k, k == 'matchLabels')
+      message: "spec.crossplane.compositionSelector may hold only matchLabels."

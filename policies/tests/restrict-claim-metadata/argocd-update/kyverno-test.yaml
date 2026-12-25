@@ -1,0 +1,17 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: restrict-claim-metadata-argocd-update
+policies:
+- ../../../restrict-claim-metadata.yaml
+resources:
+- resources.yaml
+userinfo: userinfo.yaml
+results:
+- isValidatingPolicy: true
+  policy: restrict-claim-metadata
+  kind: WebService
+  operation: UPDATE
+  resources:
+  - settled
+  result: pass
