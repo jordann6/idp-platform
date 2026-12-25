@@ -1,0 +1,3 @@
+# Everything matches, but Google is still working on the service.
+xr condition ReleaseReady False RollingOut
+xr ready False

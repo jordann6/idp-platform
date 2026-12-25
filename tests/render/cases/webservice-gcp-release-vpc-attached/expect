@@ -1,0 +1,4 @@
+# databaseRef was removed and everything else is applied, but Cloud Run still
+# has the service on the platform network.
+xr condition ReleaseReady False RollingOut
+xr ready False

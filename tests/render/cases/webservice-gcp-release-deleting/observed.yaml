@@ -1,0 +1,76 @@
+apiVersion: cloudrun.gcp.m.upbound.io/v1beta1
+kind: V2Service
+metadata:
+  annotations:
+    crossplane.io/composition-resource-name: service
+    crossplane.io/external-name: idp-team-data-web-a
+  name: web-a-1a2b3c4d5e6f
+  namespace: team-data
+  deletionTimestamp: "2024-01-01T00:00:00Z"
+  generation: 5
+spec:
+  forProvider:
+    location: us-east1
+status:
+  atProvider:
+    uri: https://idp-team-data-web-a-abcdefghij-ue.a.run.app
+    latestCreatedRevision: projects/idp-platform-test/locations/us-east1/services/idp-team-data-web-a/revisions/idp-team-data-web-a-00002-abc
+    latestReadyRevision: projects/idp-platform-test/locations/us-east1/services/idp-team-data-web-a/revisions/idp-team-data-web-a-00002-abc
+    terminalCondition:
+    - type: Ready
+      state: CONDITION_SUCCEEDED
+      message: ""
+    ingress: INGRESS_TRAFFIC_ALL
+    invokerIamDisabled: true
+    labels:
+      project: idp-platform
+      managed-by: crossplane
+      owner: jordann6
+      cost-center: cc-1001
+      environment: dev
+      team: team-data
+      webservice: web-a
+    generation: "4"
+    observedGeneration: "4"
+    template:
+      containers:
+      - name: app
+        image: us-east1-docker.pkg.dev/idp-platform-test/ecr-public/nginx/nginx-unprivileged@sha256:59678856b05324b7f6371f26eb1520be7fcd8bdc8ab380fc4913db8503e5a842
+        ports:
+          containerPort: 8080
+          name: http1
+        resources:
+          cpuIdle: true
+          limits:
+            cpu: "1"
+            memory: 512Mi
+        startupProbe:
+          failureThreshold: 12
+          httpGet:
+            path: /
+            port: 8080
+          periodSeconds: 5
+          timeoutSeconds: 1
+        env:
+        - name: GREETING
+          value: hello
+        - name: EMPTY
+          value: ""
+      maxInstanceRequestConcurrency: 80
+      scaling:
+        maxInstanceCount: 1
+        minInstanceCount: 0
+      serviceAccount: idp-webservice-runtime@idp-platform-test.iam.gserviceaccount.com
+  conditions:
+  - type: Ready
+    status: "True"
+    reason: Available
+    lastTransitionTime: "2024-01-01T00:00:00Z"
+  - type: Synced
+    status: "True"
+    reason: ReconcileSuccess
+    lastTransitionTime: "2024-01-01T00:00:00Z"
+  - type: LastAsyncOperation
+    status: "True"
+    reason: Success
+    lastTransitionTime: "2024-01-01T00:00:00Z"

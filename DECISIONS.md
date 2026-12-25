@@ -757,10 +757,11 @@ The condition. ReleaseReady is True only when all of these hold.
 - On the observed service: ingress, invokerIamDisabled and the seven platform labels are what this claim asks for.
 - Google's own state: reconciling is not true, terminalCondition is CONDITION_SUCCEEDED, observedGeneration is set and equals generation, and the latest created revision is the latest ready one.
 - The provider's own conditions on the V2Service: Synced is True and not about an older generation, and LastAsyncOperation is not False.
+- The V2Service is not being deleted.
 
 A field the provider does not report counts as not applied, except reconciling, which Google leaves out when it is false.
 
-Why it can become true. The provider calls a service up to date only when its own comparison of forProvider with what it read is empty, and none of the compared fields has a rule that hides a difference. In B3 on 2026-12-24 it sent one UpdateService in 17 minutes, so on a settled service these fields were equal. The names and shapes come from the CRD of provider-gcp-cloudrun v3.0.0. That the two generations match after success is in Google's field documentation, repeated in that CRD, and has not been read from a service of ours.
+Why it can become true. The provider calls a service up to date only when its own comparison of forProvider with what it read is empty, and none of the compared fields has a rule that hides a difference. That helps only while forProvider says what the claim says. Late initialization broke that for one field. After databaseRef is removed, the provider copies the old vpcAccess from Cloud Run back into its spec, so the service stays on the platform network and would never match the claim again. The V2Service is therefore composed without LateInitialize, as the AWS listener rule is. An independent review found this by running the provider's own late initialization code. It has not been seen on a real service. In B3 on 2026-12-24 it sent one UpdateService in 17 minutes, so on a settled service these fields were equal. The names and shapes come from the CRD of provider-gcp-cloudrun v3.0.0. That the two generations match after success is in Google's field documentation, repeated in that CRD, and has not been read from a service of ours.
 
 One trap was found in the source. Synced's observedGeneration cannot be required. After an error clears, upjet sets Synced without one, and crossplane-runtime then treats the two as equal and never adds it, so requiring it would hold a healthy service at not ready for good. It is compared only when it is there.
 
@@ -772,13 +773,15 @@ What a claim reads.
 
 The WebService is not Ready in any of these, and a binding reads Bound only with Released.
 
-What does not change. Only the ready mark and the claim's status follow this condition. The composed resources of every GCP case were compared between the old and the new Composition and are the same, so syncing this starts no release.
+What does not change. Only the ready mark and the claim's status follow this condition. The composed resources of every GCP case were compared between the old and the new Composition and are the same, apart from managementPolicies on the V2Service. That field is for the provider and is not sent to Google, so syncing this should start no release. A service composed before this keeps what late initialization already wrote into its spec. None was running when this was written.
 
 Limits.
 - A provider that cannot reach Google now makes a serving service read Unknown and not Ready until its next good read. The service itself is not touched.
 - A claim changed and changed back while the first change is still being applied can read Released until that operation ends. The provider skips its read while its own operation runs and reports Synced=True, and nothing on the V2Service says so. It then reads RollingOut until the claim is applied.
 - AWS and Azure were checked the same way and not changed. On AWS a change of healthPath, which is on the target group, or of owner, which is only a tag, renders Released at once, because the condition follows the task definition. A size change does not, maxInstances changes nothing there, and visibility internal is refused while the internal load balancer is off. On Azure healthPath, size, visibility and maxInstances are part of the release tag and read RollingOut, and only owner renders Released at once.
-- Unproven until a live run: each changed field on a real service, how long the provider shows a refusal, that the two generations match, and removing a databaseRef.
+- Traffic is not compared. If someone moves traffic to an older revision outside the platform, the service still reads Released.
+- A claim the pipeline refuses, such as an image from another registry, keeps its last ReleaseReady. The claim's own Synced says False.
+- Unproven until a live run: that a settled service reads Released at all, each changed field on a real service, how long the provider shows a refusal, that the two generations match, and that a removed databaseRef takes the service off the network for good.
 
 ---
 

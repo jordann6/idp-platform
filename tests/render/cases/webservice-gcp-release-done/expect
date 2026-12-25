@@ -4,3 +4,5 @@
 xr condition ReleaseReady True Released
 xr message ReleaseReady Cloud Run serves revision idp-team-data-web-a-00002-abc
 xr ready True
+# Late initialization would put a removed vpcAccess back.
+field service spec.managementPolicies ["Observe","Create","Update","Delete"]

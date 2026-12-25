@@ -62,8 +62,8 @@ status:
     reason: Available
     lastTransitionTime: "2024-01-01T00:00:00Z"
   - type: Synced
-    status: "True"
-    reason: ReconcileSuccess
+    status: "False"
+    reason: ReconcileError
     lastTransitionTime: "2024-01-01T00:00:00Z"
     observedGeneration: 5
   - type: LastAsyncOperation

@@ -282,7 +282,8 @@ spec:
             {{- $quiet := not (dig "reconciling" false $at) }}
             {{- $failed := and $matches $quiet (eq (dig "state" "" $terminal) "CONDITION_FAILED") }}
             {{- $serving := and $applied $quiet (eq (dig "state" "" $terminal) "CONDITION_SUCCEEDED") $runGen (eq (dig "observedGeneration" "" $at | toString) $runGen) $createdRev (eq $createdRev $readyRev) }}
-            {{- $released := and $serving $current (not $opFailed) }}
+            {{- $deleting := not (not (dig "metadata" "deletionTimestamp" "" $svc)) }}
+            {{- $released := and $serving $current (not $opFailed) (not $deleting) }}
             {{- $unknown := and (not $released) (not $failed) (not $opFailed) $synced (ne $synced "True") }}
             {{- /* A service that asks for a Database is never started without it, and a bound one waits for its read grant (ADR-0029). The resolve step holds a running one as it is. */}}
             {{- if and (not (and $wantsDb (not $bound))) (or (not $bound) $grantReady) }}
@@ -300,6 +301,11 @@ spec:
               labels:
                 platform.jordandesigns.io/component: service
             spec:
+              # Not late-initialized. When databaseRef is removed, the provider
+              # would copy the old vpcAccess from Cloud Run back into the spec,
+              # so the service would stay attached to the network and never
+              # match the claim again.
+              managementPolicies: [Observe, Create, Update, Delete]
               providerConfigRef:
                 kind: ClusterProviderConfig
                 name: gcp
@@ -436,7 +442,7 @@ spec:
               - type: ReleaseReady
                 status: "False"
                 reason: RollingOut
-                message: {{ ternary "Cloud Run has not accepted this release; the provider's last update failed and is retried" "Cloud Run is rolling out this release" $opFailed | quote }}
+                message: {{ ternary "the Cloud Run service is being deleted" (ternary "Cloud Run has not accepted this release; the provider's last update failed and is retried" "Cloud Run is rolling out this release" $opFailed) $deleting | quote }}
                 target: CompositeAndClaim
               {{- end }}
             {{- end }}
