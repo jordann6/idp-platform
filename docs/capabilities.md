@@ -58,7 +58,7 @@ The repository was deleted and recreated on 2026-10-07 to remove pull request re
 
 | Capability | Where | Status | Evidence |
 |---|---|---|---|
-| Eleven ValidatingPolicies, each with a control annotation | policies/ | Newly verified | `kyverno test policies/tests` with CLI 1.19.1 gives 42 passed and 0 failed, with restrict-image-registry added on 2026-12-09 (ADR-0023). The other ten were proven live in October |
+| Thirteen ValidatingPolicies, each with a control annotation | policies/ | Newly verified | `kyverno test policies/tests` with CLI 1.19.1 gives 82 passed and 0 failed, with restrict-image-registry added on 2026-12-09, restrict-team-clouds in ADR-0029 and restrict-claim-metadata on 2026-12-25 (ADR-0023). The last one was tried only on a local cluster. The other ten were proven live in October |
 | Admission denials on claims and RoleBindings | Kyverno on K3s | Previously shown | ADR-0023 live proof |
 | Admission and PolicyReports on composed resources | four policies on composed kinds | Previously shown on GCP, and on RDS by CRD-only dry run | ADR-0023. On 2026-12-21 deny-public-database refused a server dry run of a public RDS managed resource (B6, ADR-0029). Azure composed kinds have never been admitted live |
 | Namespace bound to the team's cloud at admission | policies/restrict-team-clouds.yaml | Newly verified on AWS | Built in ADR-0029 (B6). Ready on the live cluster on 2026-12-15. On 2026-12-21 a server dry run of a cross-cloud claim from team-demo was refused by restrict-team-clouds |

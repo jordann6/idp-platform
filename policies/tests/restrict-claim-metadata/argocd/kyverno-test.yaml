@@ -1,0 +1,45 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: restrict-claim-metadata-argocd
+policies:
+- ../../../restrict-claim-metadata.yaml
+resources:
+- resources.yaml
+userinfo: userinfo.yaml
+results:
+- isValidatingPolicy: true
+  policy: restrict-claim-metadata
+  kind: WebService
+  resources:
+  - plain
+  - dry-run
+  - tracked
+  - defaulted
+  result: pass
+- isValidatingPolicy: true
+  policy: restrict-claim-metadata
+  kind: Database
+  resources:
+  - db
+  result: pass
+- isValidatingPolicy: true
+  policy: restrict-claim-metadata
+  kind: Database
+  resources:
+  - db-paused
+  result: fail
+- isValidatingPolicy: true
+  policy: restrict-claim-metadata
+  kind: WebService
+  resources:
+  - paused
+  - generated
+  - unpruned
+  - labelled
+  - finalized
+  - owned
+  - manual
+  - adopts
+  - controller-ref
+  result: fail
