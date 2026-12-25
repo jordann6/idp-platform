@@ -47,9 +47,11 @@ export const prInfo = async (n) => must(await readPr(n), `PR ${n} cannot be read
 
 const wait = (ctx, seconds) => new Promise((r) => { setTimeout(r, seconds * 1000 * ctx.limits.pace); });
 
-// A refusal in GitHub's own words. Anything else, such as a 502 or a dropped
-// connection, can come back for a merge that still lands.
-export const refusedMerge = (detail = '') => /\bHTTP 4(?!08)\d\d\b|GraphQL: (?!Something went wrong)|not mergeable/.test(detail) && !/\bHTTP 5\d\d\b/.test(detail);
+// The refusals GitHub and gh are known to give. Anything else, such as a 502, a
+// dropped connection or a merge already in progress, can come back for a merge
+// that still lands, and so can one of these next to such a message.
+export const refusedMerge = (detail = '') => /(?:Base|Head) branch was modified|is not mergeable|rate limit|\bHTTP 4(?:01|03|04|09|22|29)\b/i.test(detail)
+  && !/in progress|time[d -]?out|went wrong|server error|\bHTTP 5\d\d\b/i.test(detail);
 
 // What became of a merge that was sent. Not ctx.pause, which ends at a stop,
 // because this is followed up after a stop too. A failed read is tried again
@@ -98,7 +100,9 @@ export async function merge(ctx, n, expect, as) {
   let pinned = null;
   for (let round = 0; round < 5; round += 1) {
     let info = await prInfo(n);
-    if (sent && info.state === 'MERGED' && info.headRefOid === sent) return { mergedAt: info.mergedAt, commit: info.mergeCommit.oid };
+    // Refused before, and merged since, at any point of this round.
+    const landed = (i) => sent && i.state === 'MERGED' && i.headRefOid === sent && { mergedAt: i.mergedAt, commit: i.mergeCommit.oid };
+    if (landed(info)) return landed(info);
     const check = (i) => {
       if (i.state !== 'OPEN') throw new Stop(`PR ${n} is ${i.state}, expected OPEN`);
       if (i.baseRefName !== 'main') throw new Stop(`PR ${n} does not target main`);
@@ -127,6 +131,7 @@ export async function merge(ctx, n, expect, as) {
     }
     if (verdict !== 'pass') throw new Stop(`PR ${n} not merged, its checks ended as ${verdict}`);
     info = await prInfo(n);
+    if (landed(info)) return landed(info);
     check(info);
     if (info.mergeStateStatus === 'BEHIND') continue;
     gate(ctx, 'merge');

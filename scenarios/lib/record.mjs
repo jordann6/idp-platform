@@ -41,7 +41,9 @@ export class Recording {
         r.logs[f.replace(/\.json$/, '')] = JSON.parse(readFileSync(join(dir, 'logs', f), 'utf8'));
       }
     }
-    // A run that was killed has no end. Its last entry is the end.
+    // A run that was killed has no end. Its last entry is the end, and it did
+    // not get through its steps.
+    if (!r.run.finishedAt) r.run.stopped ??= 'the run was killed before it ended';
     r.run.finishedAt ??= [r.run.startedAt, r.obs.at(-1)?.at, r.polls.at(-1)?.at].filter(Boolean).sort().at(-1);
     return r;
   }

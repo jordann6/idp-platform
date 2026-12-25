@@ -143,10 +143,12 @@ export async function main(argv, { limits: changed } = {}) {
     const { run } = rec;
     const through = run.databaseMergedAt && (!run.stopped || run.finishStopped);
     if (run.scenario !== 'B10' || !(run.databaseMergedAt || run.merging)) fail('finish is for a B10 run that merged both retirements, or that lost track of a merge');
-    // Stopped somewhere after the database merge, so the prune may be missing.
+    // Stopped or killed somewhere after the database merge, so the prune may be missing.
     if (run.databaseMergedAt && !through) run.needsPrune = true;
     const who = await cluster.githubLogin();
-    if (!who.ok || who.data !== run.githubLogin) fail(who.ok ? 'not started, gh is not logged in as it was before the removal, or its token has other scopes' : 'not started, the GitHub login cannot be read');
+    if (!who.ok) fail(`not started, ${who.error}`);
+    if (!run.githubLogin) fail('not started, this recording does not say which GitHub login saw the repository, so it cannot be judged');
+    if (who.data !== run.githubLogin) fail('not started, gh is not logged in as it was before the removal');
     try { run.known = { ...run.known, ...await identifiers(run.cloud, 'B10') }; } catch (e) { fail(`not started, ${e.message}`); }
     const target = { ...await cluster.target(rec.run.cloud), database: rec.run.database };
     await resolveMerge(rec, target);

@@ -436,7 +436,7 @@ export const STEPS = {
         seen(ctx, 'the managed resources cannot be read, so nothing was removed', await cluster.names(t.team, 'managed'));
         run.deletionPolicy = field(await github.mainFile(cluster.databasePaths(t)[0]), 'deletionPolicy');
         if (!['Delete', 'Retain'].includes(run.deletionPolicy)) throw new Stop('the claim on main names no deletionPolicy');
-        run.githubLogin = seen(ctx, 'the GitHub login cannot be read, so nothing was removed', await cluster.githubLogin());
+        run.githubLogin = seen(ctx, 'the GitHub login cannot be used, so nothing was removed', await cluster.githubLogin());
         const halves = seen(ctx, 'GitHub or ECR Public cannot be read, so nothing was removed', await cluster.halves(t, run.githubLogin));
         if (halves.length < 2) throw new Stop(`the repository was not found in ${['GitHub', 'ECR Public'].filter((h) => !halves.includes(h)).join(' and ')}, so its removal could not be shown and nothing was removed`);
         const names = await before(t);

@@ -175,13 +175,13 @@ describe('live path', { concurrency: PARALLEL }, () => {
     assert.equal(r.code, 2);
     assert.match(r.stderr, /finish is for a B10 run that merged both retirements/);
   });
-  for (const [name, config] of [['another login', { login: 'somebody' }], ['a token with fewer scopes', { scopes: 'read:org' }]]) {
+  for (const [name, config] of [['another login', { login: 'somebody' }], ['a token without the repo scope', { scopes: 'read:org, public_repo' }], ['a token that names no scopes', { scopes: '' }], ['a fine-grained token', { scopes: null }]]) {
     test(`finish does not take ${name} for a repository that is gone`, async () => {
       const r = await run(args.B10('gcp'), { repos: ['team-data.orders-api'] });
       const files = r.files.length;
       await r.again(['finish', r.recording], { repos: [], ...config });
       assert.equal(r.code, 2, r.stdout);
-      assert.match(r.stderr, /not logged in as it was/);
+      assert.match(r.stderr, /not logged in as it was|does not name the repo scope/);
       assert.equal(r.files.length, files, 'no new report');
     });
     test(`B10 is no pass when gh changes to ${name} during the run`, async () => {
@@ -190,6 +190,27 @@ describe('live path', { concurrency: PARALLEL }, () => {
       assert.equal(r.check('orphan check'), 'not-observed', r.why);
     });
   }
+  test('B10 removes nothing with a token that names no scopes', async () => {
+    const r = await run(args.B10('gcp'), { scopes: null });
+    nothing(r);
+    assert.match(r.stdout, /the GitHub login cannot be used, so nothing was removed/);
+  });
+  test('finish takes a token with one more scope, which deleting the repository needs', async () => {
+    const r = await run(args.B10('gcp'), { repos: ['team-data.orders-api'] });
+    await r.again(['finish', r.recording], { repos: [], scopes: 'delete_repo, repo, read:org' });
+    assert.equal(r.report.result, 'pass', r.stdout + r.stderr);
+  });
+  test('finish on a B10 that was killed after the database merge asks for the prune first', async () => {
+    const r = await run(args.B10('gcp'), { outOfSyncAfter: 1e6 });
+    // What a kill leaves is the last save before it, without an end.
+    const path = join(r.out, 'recordings', r.recording, 'run.json');
+    const { finishedAt, stopped, ...killed } = r.run;
+    assert.ok(finishedAt && stopped);
+    writeFileSync(path, JSON.stringify(killed));
+    await r.again(['finish', r.recording]);
+    assert.equal(r.code, 2);
+    assert.match(r.stderr, /Argo has not pruned the claims/);
+  });
   test('a repository list without the one that always stays is no list', async () => {
     const r = await run(args.B10('gcp'), { repos: ['team-data.orders-api'] });
     await r.again(['finish', r.recording], { repos: [], shortList: true });
@@ -326,13 +347,21 @@ describe('live path', { concurrency: PARALLEL }, () => {
     const b10 = await run(args.B10('gcp'), { viewFails: 3 });
     assert.equal(b10.report?.result, 'pass', b10.why);
   });
-  for (const mergeSays of ['HTTP 502: Bad Gateway (https://api.github.com/graphql)', 'Post "https://api.github.com/graphql": EOF', 'GraphQL: Something went wrong while executing your query.']) {
+  for (const mergeSays of ['GraphQL: Merge already in progress (mergePullRequest)', 'HTTP 502: Bad Gateway (https://api.github.com/graphql)', 'Post "https://api.github.com/graphql": EOF', 'GraphQL: Something went wrong while executing your query.']) {
     test(`a merge answered with ${mergeSays.slice(0, 24)} may still land, so its state is unknown`, async () => {
       const r = await run(args.B8('gcp'), { mergeSays, landsAfter: 6e5 });
       assert.equal(merged(r).length, 1, r.why);
       assert.equal(r.run.merging?.pr, 7, r.why);
       assert.match(r.report.checks[0].observed, /merge state unknown for PR 7/);
       assert.equal(r.report.cleanup.result, 'leftovers', 'the throwaway stays');
+    });
+  }
+  // The answer to the first reading after the refusal is still open.
+  for (const at of [11, 12]) {
+    test(`a refused merge that landed after all is taken, seen on reading ${at}`, async () => {
+      const r = await run(args.B10('gcp'), { mergeSays: 'GraphQL: Base branch was modified. Review and try the merge again. (mergePullRequest)', mergeSaysTimes: 1, landsOnView: at });
+      assert.ok(r.run.mergedAt && r.run.databaseMergedAt, r.why);
+      assert.equal(r.report?.result, 'pass', r.why);
     });
   }
   test('a merge that GitHub refuses in so many words is tried again', async () => {

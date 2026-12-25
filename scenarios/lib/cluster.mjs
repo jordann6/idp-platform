@@ -152,14 +152,17 @@ export async function repository(t, digest) {
   return ci.ok ? { ok: true, data: { exists: true, pushProtection: repo.data, published: image.data && ci.data } } : ci;
 }
 
-// Who gh speaks for, and with which rights. A token without the repo scope sees
-// no private repository, and GitHub calls that an empty list, not an error.
+// Who gh speaks for. A token that cannot see a private repository gets an empty
+// list, not an error, so only a classic token with the whole repo scope will
+// do. A fine-grained token names no scopes at all, and nothing says which
+// repositories it leaves out.
 export async function githubLogin() {
   const r = await read('gh', ['api', '-i', 'user']);
   if (!r.ok) return { ok: false, error: r.error };
   const login = r.out.match(/"login":\s*"([A-Za-z0-9-]+)"/)?.[1];
-  const scopes = (r.out.match(/^x-oauth-scopes:(.*)$/im)?.[1] ?? '').split(',').map((s) => s.trim()).filter(Boolean).sort().join(' ');
-  return login ? { ok: true, data: `${login} ${scopes}`.trim() } : { ok: false, error: 'gh does not say who is logged in' };
+  if (!login) return { ok: false, error: 'gh does not say who is logged in' };
+  const scopes = (r.out.match(/^x-oauth-scopes:(.*)$/im)?.[1] ?? '').split(',').map((s) => s.trim());
+  return scopes.includes('repo') ? { ok: true, data: login } : { ok: false, error: 'the GitHub token does not name the repo scope, so a private repository could look gone' };
 }
 
 // This one is never retired, so a list without it is not the whole list.
@@ -173,7 +176,7 @@ export async function halves(t, login) {
   const name = `${t.team}.${t.app}`;
   const who = await githubLogin();
   if (!who.ok) return who;
-  if (who.data !== login) return { ok: false, error: 'gh is not logged in as it was before the removal, or its token has other scopes' };
+  if (who.data !== login) return { ok: false, error: 'gh is not logged in as it was before the removal' };
   const github = await readJson('gh', ['repo', 'list', ORG, '--limit', '1000', '--json', 'name'], (d) => {
     if (!d.some((x) => x.name === ALWAYS)) throw new Error(`the list lacks ${ALWAYS}`);
     return d.some((x) => x.name === name);
