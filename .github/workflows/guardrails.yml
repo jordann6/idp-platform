@@ -200,9 +200,9 @@ jobs:
 
   # ADR-0031: the read-only status API's offline check. Unit tests, every
   # answer against the contract, the team RBAC against the admission policy,
-  # and the recorded AWS readings against the real checker. Nothing deploys the
-  # API yet, so this is not a required check. The kind suite
-  # (status-api/scripts/check-cluster.sh) is run by hand.
+  # and the recorded AWS readings against the real checker. The API is
+  # installed by hand (make status-api-install), so this is not a required
+  # check. The kind suite (status-api/scripts/check-cluster.sh) is run by hand.
   status-api:
     runs-on: ubuntu-latest
     timeout-minutes: 10

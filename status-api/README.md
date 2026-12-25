@@ -2,7 +2,14 @@
 
 Read-only answers to one question, what is the state of my team's services. The contract is contracts/README.md and contracts/status-service.schema.json, and the design is in ADR-0031.md.
 
-Nothing deploys this yet, and the image in manifests/status-api.yaml is a placeholder.
+It is installed with make from bootstrap/k3s, not by Argo CD, and has not run on the platform cluster yet.
+
+```
+make status-api-build     # on the laptop, tagged with this folder's git tree hash
+make status-api-image     # copies it to the control plane, no registry
+make status-api-install   # applies the manifests and asks the API as each team
+make status-api-remove    # deletes all of it again
+```
 
 ```
 npm ci --prefix tests

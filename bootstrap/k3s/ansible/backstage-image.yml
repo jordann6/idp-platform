@@ -1,8 +1,9 @@
-# ADR-0027: import the laptop-built Backstage image into the EC2 control
+# ADR-0027: import a laptop-built image into the EC2 control
 # plane's containerd. The aws_ssm connection carries the tar through the
 # transfer bucket, whose objects expire after a day, so no registry or pull
-# credential is involved (the same pullPolicy Never model as ADR-0019).
-- name: Import the Backstage image into K3s
+# credential is involved (the same pullPolicy Never model as ADR-0019). Used by
+# make backstage-image and make status-api-image.
+- name: Import an image into K3s
   hosts: idp-control-plane
   become: true
   gather_facts: false
@@ -13,20 +14,20 @@
         that:
           - image_tar is defined
           - lookup('ansible.builtin.fileglob', image_tar) | length > 0
-        fail_msg: "Pass -e image_tar=<path>; make backstage-image does."
+        fail_msg: "Pass -e image_tar=<path>; the make targets do."
 
   tasks:
     - name: Copy the image tar to the instance
       ansible.builtin.copy:
         src: "{{ image_tar }}"
-        dest: /tmp/idp-backstage.tar
+        dest: "/tmp/{{ image_tar | basename }}"
         mode: "0600"
 
     - name: Import it into K3s's containerd
-      ansible.builtin.command: /usr/local/bin/k3s ctr images import /tmp/idp-backstage.tar
+      ansible.builtin.command: "/usr/local/bin/k3s ctr images import /tmp/{{ image_tar | basename }}"
       changed_when: true
 
     - name: Remove the tar
       ansible.builtin.file:
-        path: /tmp/idp-backstage.tar
+        path: "/tmp/{{ image_tar | basename }}"
         state: absent

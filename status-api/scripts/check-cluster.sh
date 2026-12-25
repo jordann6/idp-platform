@@ -85,15 +85,15 @@ for d in crossplane provider-aws-ecs-0a1b2c3d4e5f provider-gcp-cloudrun-0a1b2c3d
 done
 
 node scripts/cluster-objects.mjs aws-released gcp-failed azure-released | kubectl apply -f - > /dev/null
-kubectl apply -f manifests/teams > /dev/null
+kubectl -n crossplane-system wait --for condition=Available deployment --all --timeout 90s > /dev/null
 # The addresses of this cluster in place of the platform's.
 service_ip=$(kubectl -n default get service kubernetes -o jsonpath='{.spec.clusterIP}')
 node_ip=$(kubectl get node -o jsonpath='{.items[0].status.addresses[?(@.type=="InternalIP")].address}')
-sed -e "s#image: public.ecr.aws/.*#image: $image#" -e "s#10.43.0.1/32#$service_ip/32#" -e "s#10.60.32.0/20#$node_ip/32#" \
-  manifests/status-api.yaml | kubectl apply -f - > /dev/null
-kubectl -n crossplane-system wait --for condition=Available deployment --all --timeout 90s > /dev/null
-kubectl -n status-api rollout status deployment/status-api --timeout 90s > /dev/null \
-  || { kubectl -n status-api describe pod | tail -n 20; kubectl -n status-api logs deployment/status-api; exit 1; }
+echo "--- install, twice"
+install() { KUBECTL=kubectl IMAGE=$image SERVICE_CIDR=$service_ip/32 NODE_CIDR=$node_ip/32 scripts/install.sh; }
+if KUBECTL=kubectl IMAGE=$image scripts/install.sh > /dev/null 2>&1; then echo "FAIL installed with another cluster's address"; status=1; else echo "ok   another cluster's address is refused"; fi
+install > /dev/null
+install | grep -E '^(ok|FAIL)'
 
 echo "--- RBAC"
 for team in team-demo team-data team-ops; do
@@ -121,6 +121,15 @@ is "the API may act as status-reader" yes "$(can impersonate serviceaccounts/sta
 is "the API may not act as another account" no "$(can impersonate serviceaccounts/default -n team-demo --as $own)"
 is "the API may not act as a user" no "$(can impersonate users --as $own)"
 is "the API may not act as a group" no "$(can impersonate groups --as $own)"
+
+backstage=system:serviceaccount:backstage:backstage
+is "Backstage may ask for a token of a status-caller" yes "$(can create serviceaccounts/status-caller --subresource=token -n team-demo --as $backstage)"
+for account in status-reader default; do
+  is "Backstage may not ask for a token of $account" no "$(can create serviceaccounts/$account --subresource=token -n team-demo --as $backstage)"
+done
+is "Backstage may not ask for the API's own token" no "$(can create serviceaccounts/status-api --subresource=token -n status-api --as $backstage)"
+is "Backstage cannot read Secrets" no "$(can get secrets -A --as $backstage)"
+is "the default account of the backstage namespace gets no token" no "$(can create serviceaccounts/status-caller --subresource=token -n team-demo --as system:serviceaccount:backstage:default)"
 
 echo "--- routes"
 kubectl -n status-api port-forward deployment/status-api 0:8080 > "$work/forward" 2>&1 &
@@ -272,6 +281,11 @@ is "OOM kills" 0 "$kills"
 echo "     most held at once during the load: $((held / 1048576)) MiB. Peak with file cache $((peak / 1048576)) MiB, limit $((limit / 1048576)) MiB"
 is "at least a quarter of the limit stays free" yes "$([ "$held" -lt $((limit * 3 / 4)) ] && echo yes || echo no)"
 is "server errors in the log" 0 "$(kubectl -n status-api logs deployment/status-api | grep -c 'fail:' || true)"
+
+echo "--- remove"
+KUBECTL=kubectl scripts/remove.sh > /dev/null
+is "nothing of the API is left" "" "$( { kubectl get namespace,clusterrole,clusterrolebinding -o name; kubectl get serviceaccount,role,rolebinding -A -o name; } | grep -E '/status-(api|reader|caller)' || true)"
+is "the team namespaces stay" 3 "$(kubectl get namespace -o name | grep -c '/team-')"
 
 [ $status = 0 ] && echo "status API cluster check passed"
 exit $status
