@@ -203,6 +203,24 @@ describe('lookup', () => {
         ),
       },
     ],
+    [
+      'another name than its claim',
+      {
+        [`component:default/${COMPONENT}`]: component(
+          path,
+          `group:default/${team}`,
+          `${team}-another`,
+        ),
+      },
+    ],
+    [
+      'a Group in the place of the person',
+      {
+        'user:default/ana': entity('Group', 'ana', {
+          spec: { memberOf: [team] },
+        }),
+      },
+    ],
   ])('believes no entity with %s', async (_, catalog) => {
     const { deps, tokens } = setup({ catalog });
     await expect(lookup(deps, 'user:default/ana', COMPONENT)).rejects.toThrow();
@@ -328,6 +346,51 @@ describe('lookup', () => {
   });
 });
 
+describe('scorecard', () => {
+  const score = async (health: string, change: any = {}, group?: any) => {
+    const doc = example();
+    doc.signals.health.state = health;
+    const base = setup().deps;
+    const service = await base.entity(`component:default/${COMPONENT}`);
+    const { deps } = setup({
+      body: JSON.stringify(doc),
+      catalog: {
+        [`component:default/${COMPONENT}`]: {
+          ...service,
+          metadata: { ...service!.metadata, ...change },
+        },
+        ...(group ? { [`group:default/${team}`]: group } : {}),
+      },
+    });
+    const answer = await lookup(deps, 'user:default/ana', COMPONENT);
+    return Object.fromEntries(answer.scorecard.map(i => [i.fact, i.result]));
+  };
+
+  it.each([
+    ['ok', 'pass'],
+    ['failed', 'fail'],
+    ['progressing', 'unknown'],
+    ['stale', 'unknown'],
+    ['unknown', 'unknown'],
+  ])('scores health %s as %s', async (state, result) => {
+    expect((await score(state))['Health checks pass']).toBe(result);
+  });
+
+  it.each([
+    ['Runbook', 'https://example.com/r', 'pass'],
+    ['Repository', 'https://example.com/r', 'fail'],
+    ['Runbook', 'http://example.com/r', 'fail'],
+  ])('scores a link %s to %s as %s', async (title, url, result) => {
+    const card = await score('ok', { links: [{ title, url }] });
+    expect(card['Runbook exists']).toBe(result);
+  });
+
+  it('believes no owner from a registered file', async () => {
+    const group = entity('Group', team, {}, 'url:https://evil');
+    expect((await score('ok', {}, group))['Owner exists']).toBe('fail');
+  });
+});
+
 describe('teamToken', () => {
   const read = async (path: string) =>
     path.endsWith('token') ? 'own-token\n' : 'CA';
@@ -357,6 +420,13 @@ describe('teamToken', () => {
     const request = async () => ({ code: 403, body: 'canary' });
     await expect(teamToken('team-demo', request, read)).rejects.toThrow(
       /^Kubernetes gave no token, code 403$/,
+    );
+  });
+
+  it('does not repeat an answer that is no JSON', async () => {
+    const request = async () => ({ code: 201, body: 'canary' });
+    await expect(teamToken('team-demo', request, read)).rejects.toThrow(
+      /^Kubernetes gave no token, code 201$/,
     );
   });
 });

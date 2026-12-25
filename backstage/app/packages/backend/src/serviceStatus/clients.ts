@@ -88,8 +88,12 @@ export async function teamToken(
       }),
     },
   );
-  const token =
-    reply.code === 201 ? JSON.parse(reply.body)?.status?.token : undefined;
+  let token: unknown;
+  try {
+    token = reply.code === 201 && JSON.parse(reply.body)?.status?.token;
+  } catch {
+    // The parser's own message would repeat part of the body.
+  }
   if (typeof token !== 'string' || !token) {
     throw new Error(`Kubernetes gave no token, code ${reply.code}`);
   }

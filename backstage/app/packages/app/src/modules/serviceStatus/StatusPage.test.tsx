@@ -85,12 +85,28 @@ describe('StatusPage', () => {
     }
     expect(screen.queryByText('Database')).not.toBeInTheDocument();
     expect(screen.getAllByText('not confirmed')).toHaveLength(2);
-    // A state the page does not know is not shown as fine.
-    expect(
-      screen
-        .getByText('brand-new')
-        .closest('[aria-label="Status aborted"], span')?.className,
-    ).not.toMatch(/ok/i);
+  });
+
+  it.each([
+    ['ok', 'ok'],
+    ['progressing', 'pending'],
+    ['stale', 'warning'],
+    ['failed', 'error'],
+    ['unknown', 'aborted'],
+    ['a-new-state', 'aborted'],
+  ])('marks a signal that is %s as %s', async (state, mark) => {
+    const status = {
+      ...answer.status,
+      release: { ...answer.status.release, state },
+      signals: { health: signal(state, 'About health.') },
+    };
+    show(jest.fn(async () => reply(true, { status, scorecard: [] })));
+    await screen.findByText('About health.');
+    const marks = screen.getAllByLabelText(/^Status /);
+    expect(marks.map(m => m.getAttribute('aria-label'))).toEqual([
+      `Status ${mark}`,
+      `Status ${mark}`,
+    ]);
   });
 
   it('drops the old answer when a refresh fails', async () => {
