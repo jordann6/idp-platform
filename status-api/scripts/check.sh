@@ -21,7 +21,7 @@ grep -E '^ +(total|failed|succeeded):' "$work/log"
 node status-api/scripts/validate-responses.mjs "$work"
 
 resources=()
-for f in status-api/manifests/teams/*.yaml; do resources+=(--resource "$f"); done
+for f in status-api/manifests/teams/*.yaml status-api/manifests/backstage-caller.yaml; do resources+=(--resource "$f"); done
 kyverno apply policies/least-privilege-connsecret.yaml "${resources[@]}" > "$work/kyverno" 2>&1 \
   || { cat "$work/kyverno"; echo "FAIL admission policy"; exit 1; }
 tail -n 1 "$work/kyverno"
