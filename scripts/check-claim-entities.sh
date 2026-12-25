@@ -64,6 +64,18 @@ claim_value() {
   sed -n "s/^  $2: *//p" "$1" | head -n 1
 }
 
+# claim_size <file>: the size without quotes or a comment, small when unset as
+# in the XRD.
+claim_size() {
+  size=$(claim_value "$1" size | sed "s/ *#.*//; s/[\"']//g")
+  echo "${size:-small}"
+}
+
+# entity_databases <file>: resources under dependsOn, one per line.
+entity_databases() {
+  sed -n 's/^    - resource:default\///p' "$1"
+}
+
 # claim_database <file>: name under spec.databaseRef (ADR-0029).
 claim_database() {
   sed -n '/^  databaseRef:$/{n;s/^    name: *//p;}' "$1" | head -n 1
@@ -89,11 +101,25 @@ compare() {
 check_values() {
   claim=$1
   entity=$2
+  # The cost estimate reads the size and the database from the entity, so an
+  # entity that states a size must match its claim in both. One without a size
+  # gets no total, and is refused only when the deploy template would render
+  # the claim from it.
+  grep -qE '^    platform\.jordandesigns\.io/(size|repository):' "$entity" || return 0
+  compare "$entity" size "$(annotation "$entity" size)" "$(claim_size "$claim")"
+  case "$claim" in *.webservice.yaml)
+    database=$(claim_database "$claim")
+    wanted=${database:+"$(claim_value "$claim" namespace)-$database"}
+    named=$(entity_databases "$entity")
+    if [ "$named" != "$wanted" ]; then
+      echo "$entity: dependsOn names '$named' but the claim's database is '$wanted'"
+      status=1
+    fi ;;
+  esac
   grep -q '^    platform\.jordandesigns\.io/repository:' "$entity" || return 0
   compare "$entity" image "$(annotation "$entity" image)" "$(claim_value "$claim" image)"
   compare "$entity" port "$(annotation "$entity" port)" "$(claim_value "$claim" port)"
   compare "$entity" healthPath "$(annotation "$entity" health-path)" "$(claim_value "$claim" healthPath)"
-  compare "$entity" size "$(annotation "$entity" size)" "$(claim_value "$claim" size)"
   compare "$entity" visibility "$(annotation "$entity" visibility)" "$(claim_value "$claim" visibility)"
   compare "$entity" maxInstances "$(annotation "$entity" max-instances)" "$(claim_value "$claim" maxInstances)"
   compare "$entity" environment "$(annotation "$entity" environment)" "$(claim_value "$claim" environment)"

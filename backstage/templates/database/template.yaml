@@ -90,6 +90,7 @@ spec:
           name: ${{ parameters.name }}
           namespace: ${{ steps.team.output.entity.metadata.name }}
           cloud: ${{ steps.team.output.entity.metadata.annotations['platform.jordandesigns.io/default-cloud'] }}
+          size: ${{ parameters.size }}
           owner: ${{ user.ref | parseEntityRef | pick('name') }}
 
     - id: pr

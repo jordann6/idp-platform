@@ -391,6 +391,110 @@ describe('scorecard', () => {
   });
 });
 
+describe('cost', () => {
+  const SIZE = 'platform.jordandesigns.io/size';
+  const store = (change: any = {}) =>
+    entity(
+      'Resource',
+      `${team}-store`,
+      {
+        annotations: {
+          [SIZE]: 'small',
+          'platform.jordandesigns.io/claim': `claims/${team}/store.yaml`,
+          'platform.jordandesigns.io/cloud': example().cloud,
+          ...change.annotations,
+        },
+        spec: { owner: change.owner ?? `group:default/${team}` },
+      },
+      change.origin,
+    );
+  const own = `resource:default/${team}-store`;
+  const cost = async (dependsOn: any, database: any, bound = true) => {
+    const doc = example();
+    doc.signals.database = bound ? doc.signals.health : undefined;
+    const base = await setup().deps.entity(`component:default/${COMPONENT}`);
+    const { deps } = setup({
+      body: JSON.stringify(doc),
+      catalog: {
+        [`component:default/${COMPONENT}`]: {
+          ...base,
+          metadata: {
+            ...base!.metadata,
+            annotations: { ...base!.metadata.annotations, [SIZE]: 'small' },
+          },
+          spec: { ...base!.spec, dependsOn },
+        },
+        [own]: database,
+        'resource:default/team-other-secret-name': store(),
+      },
+    });
+    return (await lookup(deps, 'user:default/ana', COMPONENT)).cost;
+  };
+
+  it.each([
+    ['written in full', [own]],
+    ['written short', [`resource:${team}-store`]],
+    ['written with a capital', [`Resource:default/${team}-store`]],
+    ['written twice', [own, `resource:${team}-store`]],
+  ])('counts its own database once, %s', async (_, dependsOn) => {
+    const answer = await cost(dependsOn, store());
+    const alone = await cost([], undefined, false);
+    expect(new Set(answer.lines.map(l => l.part))).toEqual(
+      new Set([`Service ${name}`, 'Database store']),
+    );
+    expect(answer.lines.filter(l => /in one zone/.test(l.label))).toHaveLength(
+      1,
+    );
+    expect(answer.busy).toBeGreaterThan(alone.busy!);
+  });
+
+  it.each([
+    ['is missing', undefined],
+    ['comes from a registered file', store({ origin: 'url:https://evil' })],
+    ['belongs to another team', store({ owner: 'group:default/team-other' })],
+    [
+      'names another claim',
+      store({
+        annotations: {
+          'platform.jordandesigns.io/claim': 'claims/team-other/store.yaml',
+        },
+      }),
+    ],
+    [
+      'is on another cloud',
+      store({ annotations: { 'platform.jordandesigns.io/cloud': 'other' } }),
+    ],
+  ])('gives no total when the database %s', async (_, database) => {
+    const answer = await cost([own], database);
+    expect(answer.busy).toBeNull();
+    expect(answer.unknown.join()).toContain('Database store, whose');
+  });
+
+  it.each([
+    ['nothing', undefined],
+    ['only a component', ['component:default/x']],
+    ['a resource of another team', ['resource:default/team-other-secret-name']],
+    ['no reference at all', [{ a: 1 }]],
+  ])('gives no total when a bound service names %s', async (_, dependsOn) => {
+    const answer = await cost(dependsOn, undefined);
+    expect([answer.idle, answer.busy]).toEqual([null, null]);
+    expect(answer.unknown).toHaveLength(1);
+    expect(JSON.stringify(answer)).not.toContain('secret-name');
+  });
+
+  it.each([
+    ['another team', 'resource:default/team-other-secret-name'],
+    ['nobody can read', { a: 1 }],
+  ])(
+    'gives no total next to a good database when one is of %s',
+    async (_, extra) => {
+      const answer = await cost([own, extra], store());
+      expect(answer.busy).toBeNull();
+      expect(answer.unknown).toHaveLength(1);
+    },
+  );
+});
+
 describe('teamToken', () => {
   const read = async (path: string) =>
     path.endsWith('token') ? 'own-token\n' : 'CA';

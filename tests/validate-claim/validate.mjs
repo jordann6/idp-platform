@@ -343,7 +343,8 @@ async function main() {
       if (read.failed) return broken(file, "pairing", "could-not-check", read.failed);
       if (read.refused) return refuse(file, "pairing", read.refused.rule, "the catalog entity is not one valid YAML document");
       mkdirSync(dirname(entity), { recursive: true });
-      writeFileSync(entity, ["metadata:", "  annotations:", ...Object.entries(read.claim).map(([k, v]) => `    ${one(k)}: "${one(v)}"`)].join("\n") + "\n");
+      writeFileSync(entity, ["metadata:", "  annotations:", ...Object.entries(read.claim.annotations).map(([k, v]) => `    ${one(k)}: "${one(v)}"`),
+        "spec:", "  dependsOn:", ...read.claim.dependsOn.map((v) => `    - ${one(v ?? "")}`)].join("\n") + "\n");
     }
     const r = await run("sh", ["scripts/check-claim-entities.sh", join(dir, "tree")]);
     const out = r.stdout.split("\n").filter(Boolean);

@@ -1,0 +1,443 @@
+{
+  "prices": {
+    "aws-db-micro": {
+      "usd": 0.016,
+      "unit": "hour",
+      "confidence": "confirmed",
+      "source": "https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonRDS/current/us-east-1/index.csv",
+      "read": "2026-12-24"
+    },
+    "aws-db-small": {
+      "usd": 0.032,
+      "unit": "hour",
+      "confidence": "confirmed",
+      "source": "https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonRDS/current/us-east-1/index.csv",
+      "read": "2026-12-24"
+    },
+    "aws-db-medium": {
+      "usd": 0.065,
+      "unit": "hour",
+      "confidence": "confirmed",
+      "source": "https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonRDS/current/us-east-1/index.csv",
+      "read": "2026-12-24"
+    },
+    "aws-db-storage": {
+      "usd": 0.115,
+      "unit": "GB-month",
+      "confidence": "confirmed",
+      "source": "https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonRDS/current/us-east-1/index.csv",
+      "read": "2026-12-24"
+    },
+    "aws-secret": {
+      "usd": 0.4,
+      "unit": "secret-month",
+      "confidence": "confirmed",
+      "source": "https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AWSSecretsManager/current/us-east-1/index.csv",
+      "read": "2026-12-24"
+    },
+    "aws-fargate-cpu": {
+      "usd": 0.03238,
+      "unit": "Arm vCPU-hour",
+      "confidence": "confirmed",
+      "source": "https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonECS/current/us-east-1/index.csv",
+      "read": "2026-12-24"
+    },
+    "aws-fargate-memory": {
+      "usd": 0.00356,
+      "unit": "Arm GB-hour",
+      "confidence": "confirmed",
+      "source": "https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonECS/current/us-east-1/index.csv",
+      "read": "2026-12-24"
+    },
+    "azure-db-b1ms": {
+      "usd": 0.017,
+      "unit": "hour",
+      "confidence": "confirmed",
+      "source": "https://prices.azure.com/api/retail/prices",
+      "read": "2026-12-24"
+    },
+    "azure-db-b2s": {
+      "usd": 0.068,
+      "unit": "hour",
+      "confidence": "confirmed",
+      "source": "https://prices.azure.com/api/retail/prices",
+      "read": "2026-12-24"
+    },
+    "azure-db-d2ds-v5": {
+      "usd": 0.178,
+      "unit": "hour",
+      "confidence": "confirmed",
+      "source": "https://prices.azure.com/api/retail/prices",
+      "read": "2026-12-24"
+    },
+    "azure-db-storage": {
+      "usd": 0.115,
+      "unit": "GB-month",
+      "confidence": "confirmed",
+      "source": "https://prices.azure.com/api/retail/prices",
+      "read": "2026-12-24"
+    },
+    "azure-app-cpu": {
+      "usd": 2.4e-5,
+      "unit": "active vCPU-second",
+      "confidence": "confirmed",
+      "source": "https://prices.azure.com/api/retail/prices",
+      "read": "2026-12-24"
+    },
+    "azure-app-memory": {
+      "usd": 3e-6,
+      "unit": "active GiB-second",
+      "confidence": "confirmed",
+      "source": "https://prices.azure.com/api/retail/prices",
+      "read": "2026-12-24"
+    },
+    "gcp-db-f1-micro": {
+      "usd": 0.0105,
+      "unit": "hour",
+      "confidence": "estimate",
+      "source": "https://cloud.google.com/sql/pricing",
+      "read": "2026-12-24"
+    },
+    "gcp-db-g1-small": {
+      "usd": 0.035,
+      "unit": "hour",
+      "confidence": "estimate",
+      "source": "https://cloud.google.com/sql/pricing",
+      "read": "2026-12-24"
+    },
+    "gcp-db-cpu": {
+      "usd": 0.0413,
+      "unit": "vCPU-hour",
+      "confidence": "estimate",
+      "source": "https://cloud.google.com/sql/pricing",
+      "read": "2026-12-24"
+    },
+    "gcp-db-memory": {
+      "usd": 0.007,
+      "unit": "GiB-hour",
+      "confidence": "estimate",
+      "source": "https://cloud.google.com/sql/pricing",
+      "read": "2026-12-24"
+    },
+    "gcp-db-storage": {
+      "usd": 0.000232877,
+      "unit": "GiB-hour of SSD",
+      "confidence": "estimate",
+      "source": "https://cloud.google.com/sql/pricing",
+      "read": "2026-12-24"
+    },
+    "gcp-secret": {
+      "usd": 8.2192e-5,
+      "unit": "secret version-hour",
+      "confidence": "confirmed",
+      "source": "https://cloud.google.com/secret-manager/pricing",
+      "read": "2026-12-24"
+    },
+    "gcp-run-cpu": {
+      "usd": 2.4e-5,
+      "unit": "active vCPU-second",
+      "confidence": "confirmed",
+      "source": "https://cloud.google.com/run/pricing",
+      "read": "2026-12-24"
+    },
+    "gcp-run-memory": {
+      "usd": 2.5e-6,
+      "unit": "active GiB-second",
+      "confidence": "confirmed",
+      "source": "https://cloud.google.com/run/pricing",
+      "read": "2026-12-24"
+    }
+  },
+  "workloads": {
+    "aws": {
+      "database": {
+        "common": [
+          {
+            "label": "Password in Secrets Manager",
+            "price": "aws-secret",
+            "quantity": [1]
+          }
+        ],
+        "small": [
+          {
+            "label": "db.t4g.micro in one zone",
+            "price": "aws-db-micro",
+            "quantity": [730]
+          },
+          {
+            "label": "20 GB gp3 storage",
+            "price": "aws-db-storage",
+            "quantity": [20]
+          }
+        ],
+        "medium": [
+          {
+            "label": "db.t4g.small in one zone",
+            "price": "aws-db-small",
+            "quantity": [730]
+          },
+          {
+            "label": "50 GB gp3 storage",
+            "price": "aws-db-storage",
+            "quantity": [50]
+          }
+        ],
+        "large": [
+          {
+            "label": "db.t4g.medium in one zone",
+            "price": "aws-db-medium",
+            "quantity": [730]
+          },
+          {
+            "label": "100 GB gp3 storage",
+            "price": "aws-db-storage",
+            "quantity": [100]
+          }
+        ],
+        "unpriced": [
+          "burst CPU credits, API requests and data transfer, which depend on use"
+        ]
+      },
+      "webservice": {
+        "common": [],
+        "small": [
+          {
+            "label": "0.25 vCPU for one task that always runs",
+            "price": "aws-fargate-cpu",
+            "quantity": [0.25, 730]
+          },
+          {
+            "label": "0.5 GB memory",
+            "price": "aws-fargate-memory",
+            "quantity": [0.5, 730]
+          }
+        ],
+        "medium": [
+          {
+            "label": "0.5 vCPU for one task that always runs",
+            "price": "aws-fargate-cpu",
+            "quantity": [0.5, 730]
+          },
+          {
+            "label": "1 GB memory",
+            "price": "aws-fargate-memory",
+            "quantity": [1, 730]
+          }
+        ],
+        "large": [
+          {
+            "label": "1 vCPU for one task that always runs",
+            "price": "aws-fargate-cpu",
+            "quantity": [1, 730]
+          },
+          {
+            "label": "2 GB memory",
+            "price": "aws-fargate-memory",
+            "quantity": [2, 730]
+          }
+        ],
+        "unpriced": [
+          "logs, load balancer capacity and data transfer, which depend on use",
+          "the shared load balancer and network endpoints, which the platform pays for",
+          "storage of the image copy in the cloud's own registry"
+        ]
+      }
+    },
+    "azure": {
+      "database": {
+        "common": [],
+        "small": [
+          {
+            "label": "Burstable B1ms",
+            "price": "azure-db-b1ms",
+            "quantity": [730]
+          },
+          {
+            "label": "32 GiB storage",
+            "price": "azure-db-storage",
+            "quantity": [32]
+          }
+        ],
+        "medium": [
+          {
+            "label": "Burstable B2s",
+            "price": "azure-db-b2s",
+            "quantity": [730]
+          },
+          {
+            "label": "64 GiB storage",
+            "price": "azure-db-storage",
+            "quantity": [64]
+          }
+        ],
+        "large": [
+          {
+            "label": "General Purpose D2ds v5",
+            "price": "azure-db-d2ds-v5",
+            "quantity": [730]
+          },
+          {
+            "label": "128 GiB storage",
+            "price": "azure-db-storage",
+            "quantity": [128]
+          }
+        ],
+        "unpriced": [
+          "backup storage beyond the included amount, Key Vault operations and data transfer, which depend on use"
+        ]
+      },
+      "webservice": {
+        "common": [],
+        "small": [
+          {
+            "label": "0.25 vCPU",
+            "price": "azure-app-cpu",
+            "quantity": [0.25, 2628000],
+            "only_when_busy": true
+          },
+          {
+            "label": "0.5 GiB memory",
+            "price": "azure-app-memory",
+            "quantity": [0.5, 2628000],
+            "only_when_busy": true
+          }
+        ],
+        "medium": [
+          {
+            "label": "0.5 vCPU",
+            "price": "azure-app-cpu",
+            "quantity": [0.5, 2628000],
+            "only_when_busy": true
+          },
+          {
+            "label": "1 GiB memory",
+            "price": "azure-app-memory",
+            "quantity": [1, 2628000],
+            "only_when_busy": true
+          }
+        ],
+        "large": [
+          {
+            "label": "1 vCPU",
+            "price": "azure-app-cpu",
+            "quantity": [1, 2628000],
+            "only_when_busy": true
+          },
+          {
+            "label": "2 GiB memory",
+            "price": "azure-app-memory",
+            "quantity": [2, 2628000],
+            "only_when_busy": true
+          }
+        ],
+        "unpriced": [
+          "requests, logs and data transfer, which depend on use",
+          "the shared Container Apps environment, which the platform pays for",
+          "storage of the image copy in the cloud's own registry"
+        ]
+      }
+    },
+    "gcp": {
+      "database": {
+        "common": [
+          {
+            "label": "Password in Secret Manager",
+            "price": "gcp-secret",
+            "quantity": [730]
+          }
+        ],
+        "small": [
+          {
+            "label": "db-f1-micro in one zone",
+            "price": "gcp-db-f1-micro",
+            "quantity": [730]
+          },
+          {
+            "label": "20 GB SSD storage",
+            "price": "gcp-db-storage",
+            "quantity": [20, 730]
+          }
+        ],
+        "medium": [
+          {
+            "label": "db-g1-small in one zone",
+            "price": "gcp-db-g1-small",
+            "quantity": [730]
+          },
+          {
+            "label": "50 GB SSD storage",
+            "price": "gcp-db-storage",
+            "quantity": [50, 730]
+          }
+        ],
+        "large": [
+          {
+            "label": "2 vCPU in one zone",
+            "price": "gcp-db-cpu",
+            "quantity": [2, 730]
+          },
+          {
+            "label": "7.5 GiB memory",
+            "price": "gcp-db-memory",
+            "quantity": [7.5, 730]
+          },
+          {
+            "label": "100 GB SSD storage",
+            "price": "gcp-db-storage",
+            "quantity": [100, 730]
+          }
+        ],
+        "unpriced": ["data transfer, which depends on use"]
+      },
+      "webservice": {
+        "common": [],
+        "small": [
+          {
+            "label": "1 vCPU",
+            "price": "gcp-run-cpu",
+            "quantity": [1, 2628000],
+            "only_when_busy": true
+          },
+          {
+            "label": "0.5 GiB memory",
+            "price": "gcp-run-memory",
+            "quantity": [0.5, 2628000],
+            "only_when_busy": true
+          }
+        ],
+        "medium": [
+          {
+            "label": "1 vCPU",
+            "price": "gcp-run-cpu",
+            "quantity": [1, 2628000],
+            "only_when_busy": true
+          },
+          {
+            "label": "1 GiB memory",
+            "price": "gcp-run-memory",
+            "quantity": [1, 2628000],
+            "only_when_busy": true
+          }
+        ],
+        "large": [
+          {
+            "label": "2 vCPU",
+            "price": "gcp-run-cpu",
+            "quantity": [2, 2628000],
+            "only_when_busy": true
+          },
+          {
+            "label": "2 GiB memory",
+            "price": "gcp-run-memory",
+            "quantity": [2, 2628000],
+            "only_when_busy": true
+          }
+        ],
+        "unpriced": [
+          "requests, logs and data transfer, which depend on use",
+          "storage of the image copy in the cloud's own registry"
+        ]
+      }
+    }
+  }
+}

@@ -29,6 +29,8 @@ metadata:
   links:
     - url: https://github.com/${{ values.org }}/${{ values.repoName }}
       title: Repository
+    - url: https://github.com/jordann6/idp-platform/blob/main/docs/runbooks/webservice.md
+      title: Runbook
   tags:
     - webservice
     - ${{ values.cloud }}

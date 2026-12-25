@@ -84,11 +84,13 @@ export function readClaim(bytes) {
 }
 
 // The catalog entity is only compared, never applied, and Backstage reads it
-// with this same library, so it needs no subset. Only its annotations count.
+// with this same library, so it needs no subset. Only its annotations and what it
+// depends on count.
 export function readEntity(bytes) {
   const docs = parseAllDocuments(bytes.toString("utf8"));
   if (docs.length !== 1 || docs[0].errors.length) return refusal("entity-yaml", "the catalog entity is not one valid YAML document");
-  return { claim: docs[0].toJS()?.metadata?.annotations ?? {} };
+  const entity = docs[0].toJS(), dependsOn = entity?.spec?.dependsOn;
+  return { claim: { annotations: entity?.metadata?.annotations ?? {}, dependsOn: Array.isArray(dependsOn) ? dependsOn : [] } };
 }
 
 export const readInWorker = (kind, bytes, timeout) => new Promise((done) => {

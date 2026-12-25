@@ -1,15 +1,23 @@
-import { ANNOTATION_ORIGIN_LOCATION, Entity } from '@backstage/catalog-model';
+import {
+  ANNOTATION_ORIGIN_LOCATION,
+  Entity,
+  parseEntityRef,
+  stringifyEntityRef,
+} from '@backstage/catalog-model';
 import {
   NotAllowedError,
   NotFoundError,
   ServiceUnavailableError,
 } from '@backstage/errors';
 import { Reply } from './clients';
+import { CostEstimate, estimate, Priced } from './cost';
 import { scorecard } from './scorecard';
 import { readStatus } from './status';
 import { ScorecardItem, ServiceStatus } from './types';
 
 const CLAIM = 'platform.jordandesigns.io/claim';
+const SIZE = 'platform.jordandesigns.io/size';
+const CLOUD = 'platform.jordandesigns.io/cloud';
 const LABEL = '[a-z](?:[a-z0-9-]{0,28}[a-z0-9])?';
 const CLAIM_PATH = new RegExp(
   `^claims/(${LABEL})/(${LABEL})\\.webservice\\.yaml$`,
@@ -24,7 +32,11 @@ export type Deps = {
   log: (message: string) => void;
 };
 
-export type Answer = { status: ServiceStatus; scorecard: ScorecardItem[] };
+export type Answer = {
+  status: ServiceStatus;
+  scorecard: ScorecardItem[];
+  cost: CostEstimate;
+};
 
 /**
  * Answers for one catalog service. The request names the service and nothing
@@ -105,8 +117,56 @@ export async function lookup(
     throw unavailable;
   }
   const owner = await trusted(`group:default/${team}`);
+  // Sizes come from the catalog, which holds what git asks for.
+  const parts: Priced[] = [
+    { kind: 'webservice', name, size: service.metadata.annotations?.[SIZE] },
+  ];
+  const prefix = `resource:default/${team}-`;
+  for (const ref of resources(service)) {
+    if (!ref?.startsWith(prefix)) {
+      parts.push({ kind: 'other' });
+      continue;
+    }
+    const database = ref.slice(prefix.length);
+    const found = await trusted(ref);
+    const facts = found?.metadata.annotations;
+    const usable =
+      found?.spec?.owner === `group:default/${team}` &&
+      facts?.[CLAIM] === `claims/${team}/${database}.yaml` &&
+      facts[CLOUD] === status.cloud;
+    parts.push({
+      kind: 'database',
+      name: database,
+      size: usable ? facts?.[SIZE] : undefined,
+    });
+  }
+  // The claim in the cluster has a database. One that the catalog entry leaves
+  // out must not make the total look complete.
+  if (status.signals.database && !parts.some(p => p.kind === 'database')) {
+    parts.push({ kind: 'other' });
+  }
   return {
     status,
     scorecard: scorecard(service, status, owner?.kind === 'Group'),
+    cost: estimate(status.cloud, parts),
   };
+}
+
+/** Each resource the service depends on, once. Undefined for one nobody can read. */
+function resources(service: Entity): Set<string | undefined> {
+  const dependsOn = service.spec?.dependsOn;
+  const refs = new Set<string | undefined>();
+  for (const raw of Array.isArray(dependsOn) ? dependsOn : []) {
+    try {
+      const ref = parseEntityRef(raw as string, {
+        defaultNamespace: 'default',
+      });
+      if (ref.kind.toLowerCase() === 'resource') {
+        refs.add(stringifyEntityRef(ref));
+      }
+    } catch {
+      refs.add(undefined);
+    }
+  }
+  return refs;
 }

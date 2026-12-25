@@ -11,6 +11,7 @@ metadata:
     backstage.io/source-location: url:https://github.com/jordann6/idp-platform/tree/main/claims/${{ values.namespace }}/
     platform.jordandesigns.io/claim: claims/${{ values.namespace }}/${{ values.name }}.yaml
     platform.jordandesigns.io/cloud: ${{ values.cloud }}
+    platform.jordandesigns.io/size: ${{ values.size }}
     platform.jordandesigns.io/requested-by: ${{ values.owner }}
   tags:
     - postgres
