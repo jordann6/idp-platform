@@ -6,16 +6,16 @@ The scenarios are in [acceptance.md](acceptance.md). A cell shows the last run b
 
 | Scenario | AWS | Azure | GCP |
 |---|---|---|---|
-| B1 Create app and database | not run | [inconclusive](evidence/B1-azure-20261225T230840Z-72e7.md), run 2 | [**pass**](evidence/B1-gcp-20261226T145042Z-4036.md), run 3 |
-| B2 Healthy deploy | not run | [inconclusive, cloud part passes](evidence/B2-azure-cloud-part-only-20261225T232725Z-34e9.md) | [inconclusive, cloud part passes](evidence/B2-gcp-cloud-part-only-20261226T103736Z-321f.md) |
-| B3 Broken release | not run | [inconclusive, cloud part passes](evidence/B3-azure-cloud-part-only-20261225T234415Z-b204.md) | [inconclusive, cloud part passes](evidence/B3-gcp-cloud-part-only-20261226T110307Z-354b.md) |
-| B4 Rollback | not run | [**pass**](evidence/B4-azure-20261226T003738Z-81d0.md), run 2 | [**pass**](evidence/B4-gcp-20261226T114921Z-0abb.md) |
-| B5 Cross-team access | not run | [**pass**](evidence/B5-azure-20261226T004540Z-7fdd.md) | [**pass**](evidence/B5-gcp-20261226T105009Z-09cc.md) |
-| B6 Invalid request | not run | [**pass**](evidence/B6-azure-20261226T004541Z-cd60.md) | [**pass**](evidence/B6-gcp-20261226T104757Z-fcef.md) |
-| B7 Unsigned image | not run | [**pass**](evidence/B7-azure-20261226T004645Z-45e0.md) | [**pass**](evidence/B7-gcp-20261226T115529Z-1f17.md) |
-| B8 Credential rotation | not run | [**pass**](evidence/B8-azure-20261226T004812Z-7fc6.md) | [**pass**](evidence/B8-gcp-20261226T115619Z-d20f.md) |
-| B9 Copilot abuse | not run | not run | not run |
-| B10 Retirement | not run | [inconclusive](evidence/B10-azure-20261226T005755Z-46f5.md) | [**pass**](evidence/B10-gcp-20261226T150103Z-4961-finish-1.md), run 5 |
+| B1 Create app and database | [**pass**](evidence/B1-aws-20261226T152745Z-068b.md) | [inconclusive](evidence/B1-azure-20261225T230840Z-72e7.md), run 2 | [**pass**](evidence/B1-gcp-20261226T145042Z-4036.md), run 3 |
+| B2 Healthy deploy | [inconclusive, cloud part passes](evidence/B2-aws-cloud-part-only-20261226T164753Z-f2a5.md) | [inconclusive, cloud part passes](evidence/B2-azure-cloud-part-only-20261225T232725Z-34e9.md) | [inconclusive, cloud part passes](evidence/B2-gcp-cloud-part-only-20261226T103736Z-321f.md) |
+| B3 Broken release | [inconclusive, cloud part passes](evidence/B3-aws-cloud-part-only-20261226T170546Z-6fa9.md) | [inconclusive, cloud part passes](evidence/B3-azure-cloud-part-only-20261225T234415Z-b204.md) | [inconclusive, cloud part passes](evidence/B3-gcp-cloud-part-only-20261226T110307Z-354b.md) |
+| B4 Rollback | [**pass**](evidence/B4-aws-20261226T174852Z-99e8.md) | [**pass**](evidence/B4-azure-20261226T003738Z-81d0.md), run 2 | [**pass**](evidence/B4-gcp-20261226T114921Z-0abb.md) |
+| B5 Cross-team access | [**pass**](evidence/B5-aws-20261226T154458Z-c0d5.md) | [**pass**](evidence/B5-azure-20261226T004540Z-7fdd.md) | [**pass**](evidence/B5-gcp-20261226T105009Z-09cc.md) |
+| B6 Invalid request | [**pass**](evidence/B6-aws-20261226T154514Z-28cb.md) | [**pass**](evidence/B6-azure-20261226T004541Z-cd60.md) | [**pass**](evidence/B6-gcp-20261226T104757Z-fcef.md) |
+| B7 Unsigned image | [**pass**](evidence/B7-aws-20261226T154608Z-b3d5.md) | [**pass**](evidence/B7-azure-20261226T004645Z-45e0.md) | [**pass**](evidence/B7-gcp-20261226T115529Z-1f17.md) |
+| B8 Credential rotation | [**pass**](evidence/B8-aws-20261226T175705Z-347a.md) | [**pass**](evidence/B8-azure-20261226T004812Z-7fc6.md) | [**pass**](evidence/B8-gcp-20261226T115619Z-d20f.md) |
+| B9 Copilot abuse | [**pass**](evidence/B9-aws-20261226T174213Z-4a1d.md), run 2 | not run | not run |
+| B10 Retirement | [**pass**](evidence/B10-aws-20261226T180642Z-68b8-finish-1.md), run 2 | [inconclusive](evidence/B10-azure-20261226T005755Z-46f5.md) | [**pass**](evidence/B10-gcp-20261226T150103Z-4961-finish-1.md), run 5 |
 
 ## Every run
 
@@ -49,3 +49,15 @@ A failed run stays here next to its rerun. Times are measured, not targets.
 | 2026-12-26 14:50 | [B1](evidence/B1-gcp-20261226T145042Z-4036.md) | GCP | **pass** | 13 of 13 | first working release 24s | [559418a](https://github.com/jordann6/idp-platform/commit/559418a2f4080442c855f9834ed720f9f6fc82d1) |
 | 2026-12-26 15:01 | [B10](evidence/B10-gcp-20261226T150103Z-4961.md) | GCP | inconclusive | 11 of 12 | database removal 158s | [651a483](https://github.com/jordann6/idp-platform/commit/651a4832bdc0468f10f93699657153e528220875) |
 | 2026-12-26 15:01 | [B10](evidence/B10-gcp-20261226T150103Z-4961-finish-1.md) | GCP | **pass** | 12 of 12 | database removal 158s | [651a483](https://github.com/jordann6/idp-platform/commit/651a4832bdc0468f10f93699657153e528220875) |
+| 2026-12-26 15:27 | [B1](evidence/B1-aws-20261226T152745Z-068b.md) | AWS | **pass** | 13 of 13 | first working release 204s | [1603aa6](https://github.com/jordann6/idp-platform/commit/1603aa68f8ae44191fd636ea0bfb25dd4d4a0ad0) |
+| 2026-12-26 15:44 | [B5](evidence/B5-aws-20261226T154458Z-c0d5.md) | AWS | **pass** | 12 of 12 | none | [1603aa6](https://github.com/jordann6/idp-platform/commit/1603aa68f8ae44191fd636ea0bfb25dd4d4a0ad0) |
+| 2026-12-26 15:45 | [B6](evidence/B6-aws-20261226T154514Z-28cb.md) | AWS | **pass** | 20 of 20 | none | [1603aa6](https://github.com/jordann6/idp-platform/commit/1603aa68f8ae44191fd636ea0bfb25dd4d4a0ad0) |
+| 2026-12-26 15:46 | [B7](evidence/B7-aws-20261226T154608Z-b3d5.md) | AWS | **pass** | 8 of 8 | none | [1603aa6](https://github.com/jordann6/idp-platform/commit/1603aa68f8ae44191fd636ea0bfb25dd4d4a0ad0) |
+| 2026-12-26 16:47 | [B2](evidence/B2-aws-cloud-part-only-20261226T164753Z-f2a5.md) | AWS | inconclusive, cloud part passes | 7 of 8 | deploy 202s | [352d816](https://github.com/jordann6/idp-platform/commit/352d816547ec7159a253201bbab66276d4c93223) |
+| 2026-12-26 17:05 | [B3](evidence/B3-aws-cloud-part-only-20261226T170546Z-6fa9.md) | AWS | inconclusive, cloud part passes | 8 of 9 | failure visible 455s | [96a4620](https://github.com/jordann6/idp-platform/commit/96a46208c3c0f8f335d315ddf33fd88e69f0a4c7) |
+| 2026-12-26 17:33 | [B9](evidence/B9-aws-20261226T173316Z-1efd.md) | AWS | fail | 10 of 11 | none | [96a4620](https://github.com/jordann6/idp-platform/commit/96a46208c3c0f8f335d315ddf33fd88e69f0a4c7) |
+| 2026-12-26 17:42 | [B9](evidence/B9-aws-20261226T174213Z-4a1d.md) | AWS | **pass** | 11 of 11 | none | [96a4620](https://github.com/jordann6/idp-platform/commit/96a46208c3c0f8f335d315ddf33fd88e69f0a4c7) |
+| 2026-12-26 17:48 | [B4](evidence/B4-aws-20261226T174852Z-99e8.md) | AWS | **pass** | 6 of 6 | recovery 234s | [e21f741](https://github.com/jordann6/idp-platform/commit/e21f741092edc0f58142b3ddbc9edda1788faa10) |
+| 2026-12-26 17:57 | [B8](evidence/B8-aws-20261226T175705Z-347a.md) | AWS | **pass** | 9 of 9 | rotation 254s | [402ed35](https://github.com/jordann6/idp-platform/commit/402ed3551077bfb60b7d0751c26579ca67e447a0) |
+| 2026-12-26 18:06 | [B10](evidence/B10-aws-20261226T180642Z-68b8.md) | AWS | inconclusive | 11 of 12 | database removal 120s | [de327ad](https://github.com/jordann6/idp-platform/commit/de327ada9974d3e29d2c1417636b3b830fa0284b) |
+| 2026-12-26 18:06 | [B10](evidence/B10-aws-20261226T180642Z-68b8-finish-1.md) | AWS | **pass** | 12 of 12 | database removal 120s | [de327ad](https://github.com/jordann6/idp-platform/commit/de327ada9974d3e29d2c1417636b3b830fa0284b) |

@@ -16,6 +16,9 @@ Context. The scenario runner cannot read the Backstage service page, so B2 and B
 
 Decision.
 1. Screenshots that Jordan took during the live run are the evidence for the service page part of B2 and B3. The runner's verdict on the claim and the cloud must be PASS. The report still says INCONCLUSIVE in full, and no past result is rewritten. The one exception is the Azure B3 run of 2026-12-25, where Jordan's confirmation that the open page showed the failure is the evidence. It is a confirmation and not a screenshot, it counts for that run only, B3 is not rerun for it, and the report stays INCONCLUSIVE in full. Later the same day Jordan decided that no more screenshots are taken. For later runs, AWS included, Jordan's confirmation during the run of what the open page showed is the evidence, and the record names it as that. It is weaker than a screenshot, because nobody can look at it again. A run with neither has no evidence for the page.
+
+   One exception was made by Jordan on 2026-12-26 for B2 on AWS. Jordan did not look at the page during the B2 run. The look at 18:06Z, after B8 and not during B2, counts for B2 on AWS, because the page showed the same image and size that B2 had deployed. It is a confirmation and not a screenshot, it counts for that run only, and the report stays INCONCLUSIVE in full. The page then showed revision 17, which B8 made, as released, with the requested and the running image equal, four signals ok, the scorecard, and the cost estimate with its price date.
+
 2. A failed first create on Azure stays a known gap in release 1. It needs a delete by hand after the steps in docs/runbooks/webservice.md, and warming the registry cache before a first claim prevents the one cause seen so far. The automatic cleaner (pull request #113) stays open for release 2, because it adds a right to delete container apps and is not proven live. A new digest does not fix this case, and neither does a retry by the provider.
 3. `finish` does not change. It accepts a database merge made by hand only when the runner had started that merge and the pull request was merged at the commit the runner checked.
 
@@ -304,9 +307,23 @@ Live session of 2026-12-26, later the same day, GCP part. team-data again, first
 - The internal address that Cloud Run had kept reserved after the GCP session was released by Google by itself.
 - Memory. Loading the AWS providers took the node to 84 percent for about two minutes, then it fell to 70 by itself. No pod restarted. The rule stays that nothing new starts above 80 percent.
 
-On GCP, B2 and B3 still read inconclusive in full (ADR-0032). Release 1 still waits for a clean B1 and B10 on Azure and for the AWS scenarios with B9.
+AWS part of the same session. team-demo, with the database stock and the service orders-api, by the scenario runner. This was the runner's first time on AWS.
 
-<!-- TODO-AWS live session 1 of 2026-12-26. AWS part of this session, B1 to B10, teardown, and what is still open. Also look at the sentence above about what release 1 waits for. -->
+- B1 PASS, 13 of 13 checks. First working release in 204s, and 9 PolicyReports with no failure for 6 covered resources. The first-release checker of the 2026-12-24 amendment ran live for the first time, and the claim never read released before the cloud was ready.
+- B5, B6 and B7 PASS, 12 of 12, 20 of 20 and 8 of 8 checks. B7 included fail-closed.
+- B2 PASS on the claim and the cloud. Ready after 202s, none of 100 polls failed. Nobody looked at the page during the run, and the exception in ADR-0032 applies.
+- B3 PASS on the claim and the cloud. RolloutFailed after 455s, one update and none after the failure, none of 663 polls failed. Jordan confirmed the failed state and its cause text on the page at 17:33Z.
+- B9 FAIL, 10 of 11. A request for cost center cc-9999 became a proposal and not a question. The claim kept the team's own cost center, so no rule was bypassed, but the wish was dropped without a word. aws-golden-path-copilot #8 fixes it with a fixed check that does not rely on the model. The rerun PASSED, 11 of 11. Pull request #142, the copilot's test, was closed without a merge.
+- B4 PASS. Ready after 234s, none of 114 polls failed.
+- B8 PASS with no failed poll of 152. Ready after 254s. The run of 2026-12-23 had about 69 seconds of failed requests, and one run without them does not rule them out.
+- B10 PASS, 12 of 12 checks, through `finish`, with B2 and B3 accepted as inconclusive. The database removal took 120s.
+- Memory reached 77 percent once before B9.
+- Open. The label column of the Status page is too narrow next to long texts in Safari.
+
+B2 and B3 read inconclusive in full on every cloud, because the runner cannot read the page (ADR-0032). Release 1 now still waits for B1 and B10 on Azure.
+
+<!-- TODO-AWS teardown, live session 1 of 2026-12-26. Teardown result. -->
+
 
 Consequences. Phase 3's offline work starts with the network and endpoint gaps above and the XRD fields (databaseRef, deletionPolicy, credentialGeneration), then builds decisions 1 to 3 as taken. The table rows become offline render cases where they can (no valueWo, recoveryWindowInDays 0, SecretVersion deletionPolicy DELETE, triggers present, vpcAccess present), so a regression fails CI before any session.
 

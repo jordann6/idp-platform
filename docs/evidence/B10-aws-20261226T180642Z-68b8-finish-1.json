@@ -1,0 +1,167 @@
+{
+  "apiVersion": "scenario.platform.jordandesigns.io/v1",
+  "kind": "ScenarioReport",
+  "runId": "20261226T180642Z-68b8-finish-1",
+  "commit": "de327ada9974d3e29d2c1417636b3b830fa0284b",
+  "environment": "dev",
+  "cloud": "aws",
+  "scenario": "B10",
+  "deployment": "dd9abaf18a6f",
+  "startedAt": "2026-12-26T18:06:42.153Z",
+  "finishedAt": "2026-12-26T18:21:25.757Z",
+  "result": "pass",
+  "checks": [
+    {
+      "name": "both retirements merged",
+      "expected": "the service and the database pull request were merged",
+      "observed": "both merged",
+      "result": "pass",
+      "evidence": [
+        "run.json"
+      ]
+    },
+    {
+      "name": "inventory before",
+      "expected": "the service, database, secret and identity were each found in the cloud by name",
+      "observed": "service idp-team-demo-orders-api, database idp-team-demo-stock, secret idp/team-demo/stock, identity idp-team-demo-orders-api-92ae38a4",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#inventory-before"
+      ]
+    },
+    {
+      "name": "claims pruned",
+      "expected": "Argo removed both claims",
+      "observed": "none left at 18:21:08Z",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#claims"
+      ]
+    },
+    {
+      "name": "managed resources",
+      "expected": "none left in the namespace",
+      "observed": "none left at 18:21:09Z",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#managed"
+      ]
+    },
+    {
+      "name": "service gone",
+      "expected": "gone from the cloud, by the name it had before",
+      "observed": "idp-team-demo-orders-api is gone at 18:21:17Z",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#inventory"
+      ]
+    },
+    {
+      "name": "database gone",
+      "expected": "gone from the cloud, by the name it had before",
+      "observed": "idp-team-demo-stock is gone at 18:21:17Z",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#inventory"
+      ]
+    },
+    {
+      "name": "secret gone",
+      "expected": "gone from the cloud, by the name it had before",
+      "observed": "idp/team-demo/stock is gone at 18:21:17Z",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#inventory"
+      ]
+    },
+    {
+      "name": "identity gone",
+      "expected": "gone from the cloud, by the name it had before",
+      "observed": "idp-team-demo-orders-api-92ae38a4 is gone at 18:21:17Z",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#inventory"
+      ]
+    },
+    {
+      "name": "nothing else left",
+      "expected": "no other resource of the team or orphaned app identity",
+      "observed": "none left at 18:21:17Z",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#inventory"
+      ]
+    },
+    {
+      "name": "sync policy",
+      "expected": "unchanged by the manual prune",
+      "observed": "unchanged at 18:21:17Z",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#sync-policy"
+      ]
+    },
+    {
+      "name": "orphan check",
+      "expected": "zero across GitHub, ECR Public and the catalog on main, and this service in none of them",
+      "observed": "this service is in none of them, 0 other orphan(s)",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#orphans"
+      ]
+    },
+    {
+      "name": "clocks",
+      "expected": "this computer is within 30s of GitHub, corrected, and does not drift",
+      "observed": "-0.102s apart at the start, -0.141s at the end",
+      "result": "pass",
+      "evidence": [
+        "run.json"
+      ]
+    }
+  ],
+  "timings": [
+    {
+      "name": "database removal",
+      "startEvent": "database pull request merged",
+      "endEvent": "no managed resource left",
+      "seconds": 120
+    }
+  ],
+  "findings": [
+    "the operator accepted that B2 has no usable evidence, its last report, run 20261226T164753Z-f2a5, is inconclusive",
+    "the operator accepted that B3 has no usable evidence, its last report, run 20261226T170546Z-6fa9, is inconclusive"
+  ],
+  "accepted": [
+    {
+      "scenario": "B2",
+      "reason": "its last report, run 20261226T164753Z-f2a5, is inconclusive"
+    },
+    {
+      "scenario": "B3",
+      "reason": "its last report, run 20261226T170546Z-6fa9, is inconclusive"
+    }
+  ],
+  "basedOn": [
+    {
+      "scenario": "B1",
+      "runId": "20261226T152745Z-068b",
+      "result": "pass"
+    },
+    {
+      "scenario": "B4",
+      "runId": "20261226T174852Z-99e8",
+      "result": "pass"
+    },
+    {
+      "scenario": "B8",
+      "runId": "20261226T175705Z-347a",
+      "result": "pass"
+    }
+  ],
+  "cleanup": {
+    "result": "clean",
+    "leftovers": []
+  },
+  "sanitized": true
+}

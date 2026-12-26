@@ -131,7 +131,7 @@ Run live. The restore on 2026-12-09, on a platform with one verify resource per 
 
 | What | How | Effect |
 |---|---|---|
-| A database password | A pull request that raises `credentialGeneration` by one in the Database claim | The services restart on the new password. AWS had about 69 seconds of failed requests in the live run, and Azure 63 seconds in one of two |
+| A database password | A pull request that raises `credentialGeneration` by one in the Database claim | The services restart on the new password. AWS had about 69 seconds of failed requests in the run of 2026-12-23 and no failed poll on 2026-12-26, and Azure 63 seconds in one of two. Expect that there can be failed requests |
 | A GitHub App key, for Backstage or the copilot | Make a second key in the App's settings, replace the file in `~/.config/idp-platform`, mode 600, then load it and delete the old key. For Backstage, `make backstage-github-apps`, then restart it | None if the old key is deleted last |
 | The GitHub sign-in secret | A second client secret in the OAuth app, replace the file, `make backstage-oauth`, then restart Backstage | None if the old secret is deleted last |
 | Status API tokens | Nothing. They live 10 minutes and are asked for each time | |
@@ -229,4 +229,4 @@ To remove the platform for good, destroy the standing roots in the reverse order
 
 Run live. Steps 1 to 8 on 2026-12-15, 12-21, 12-23, 12-24 and 12-26, with the clouds each session used. The Azure environment can take 25 minutes to go. Removing the platform for good was never run.
 
-<!-- TODO-AWS live session 1 of 2026-12-26. Teardown of this session, and whether a Cloud Run address was still reserved at the end. -->
+<!-- TODO-AWS teardown, live session 1 of 2026-12-26. Teardown of this session, and whether a Cloud Run address was still reserved at the end. -->

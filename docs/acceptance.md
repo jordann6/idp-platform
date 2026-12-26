@@ -8,7 +8,7 @@ The v2 release is accepted against this file. Every capability in capabilities.m
 - **One record per run.** The scenario runner writes sanitized JSON and a readable report with the commit, environment, cloud, scenario, expected outcome, observed outcome, elapsed time and cleanup result. A failed run is kept next to the rerun that passed. Until the runner exists (Phase 6), the same fields go into the run's evidence file by hand.
 - **Sanitized evidence.** The AWS account ID becomes ACCOUNT_ID, the Azure subscription becomes SUBSCRIPTION_ID, the GCP project becomes PROJECT_ID, and no secret value, connection string, token or public IP appears in any record.
 - **Failures stop the release.** A failed blocking scenario stops release 1 until it is fixed and rerun. A scenario never moves below the cut line because it failed. Moving one needs an amendment to ADR-0026.
-- **Service page by the owner's word.** The runner cannot read the Backstage service page. Screenshots that Jordan took during the live run are accepted as the evidence for the service page part of B2 and B3 (ADR-0032). The claim and cloud part of the same run must be PASS. The runner's report still reads INCONCLUSIVE in full, and no past result is rewritten to PASS. One exception was decided on 2026-12-26. For the Azure B3 run of 2026-12-25, Jordan's confirmation that the open page showed the failure is the evidence. It is a confirmation and not a screenshot, it counts for that run only, and B3 is not rerun for it. Later the same day Jordan decided that no more screenshots are taken. From then on the evidence for the page is Jordan's confirmation, during the run, of what the open page showed. The run's record says that it is a confirmation and not a screenshot. A run without a screenshot or a confirmation has no evidence for the page. The screenshots there are stay outside the repository.
+- **Service page by the owner's word.** The runner cannot read the Backstage service page. Screenshots that Jordan took during the live run are accepted as the evidence for the service page part of B2 and B3 (ADR-0032). The claim and cloud part of the same run must be PASS. The runner's report still reads INCONCLUSIVE in full, and no past result is rewritten to PASS. One exception was decided on 2026-12-26. For the Azure B3 run of 2026-12-25, Jordan's confirmation that the open page showed the failure is the evidence. It is a confirmation and not a screenshot, it counts for that run only, and B3 is not rerun for it. Later the same day Jordan decided that no more screenshots are taken. From then on the evidence for the page is Jordan's confirmation, during the run, of what the open page showed. The run's record says that it is a confirmation and not a screenshot. A run without a screenshot or a confirmation has no evidence for the page. The screenshots there are stay outside the repository. One exception was made by Jordan on 2026-12-26 for B2 on AWS. Jordan did not look at the page during the B2 run. The look at 18:06Z, after B8 and not during B2, counts for B2 on AWS, because the page showed the same image and size that B2 had deployed. It is a confirmation and not a screenshot, it counts for that run only, and the report stays INCONCLUSIVE in full.
 - **Observed is not target.** Times are measured from the start and end events the scenario names and reported as observed. No scenario sets an availability SLO.
 - **Status follows evidence.** A capability moves to Newly verified in capabilities.md only when its scenario passes, with the run's commit named.
 
@@ -186,7 +186,7 @@ GCP run, 2026-12-26, FAIL, 12 of 13 checks (ADR-0029). The Secret Manager Secret
 
 GCP re-run, 2026-12-26, PASS, 13 of 13 checks (ADR-0029). This is the first run with the restart from PR #118 inside the provider target. There were 6 PolicyReports with no failure, each of the 3 covered resources had its report, the first working release was ready in 24s, and a row was written and read. A run just before it was INCONCLUSIVE and merged nothing. The operator had named the service `stock-api`, the runner only knows `orders-api`, and it stopped at step 1. Its report stays in [results.md](results.md).
 
-<!-- TODO-AWS live session 1 of 2026-12-26. B1 result. -->
+AWS run, 2026-12-26, PASS, 13 of 13 checks (ADR-0029). The first working release was ready 204s after the merge, a row was written and read, and 9 PolicyReports showed no failure, with each of the 6 covered resources having its report.
 
 ### B2. Healthy deploy
 
@@ -198,7 +198,7 @@ Azure run, 2026-12-25, PASS on the claim and the cloud, INCONCLUSIVE in full (AD
 
 GCP run, 2026-12-26, PASS on the claim and the cloud, INCONCLUSIVE in full (ADR-0029). The new revision was ready 21s after the merge, none of 17 polls failed, memory went from 512Mi to 1Gi, and the service scaled to zero and woke. The runner cannot read the service page. Jordan's screenshots show it before, during and after the rollout, and they count for the service page under the rule above.
 
-<!-- TODO-AWS live session 1 of 2026-12-26. B2 result. -->
+AWS run, 2026-12-26, PASS on the claim and the cloud, INCONCLUSIVE in full (ADR-0029). The new revision was ready 202s after the merge, none of 100 polls failed, the size went from 256 CPU and 512 memory to 512 and 1024, and the earlier row read back. The page was not looked at during this run. By the exception above, the look at 18:06Z counts for it, after B8 and not during B2. Jordan confirmed that the page showed revision 17 as released, with the requested and the running image equal and the same image and size that B2 had deployed, four signals ok, the scorecard, and the cost estimate with its price date. Revision 17 came from B8, not from B2, so the page during the B2 rollout was not seen.
 
 ### B3. Broken release
 
@@ -242,7 +242,7 @@ GCP re-run, 2026-12-26, PASS on the claim and the cloud, INCONCLUSIVE in full (A
 
 Decided, 2026-12-26. Until this day the required outcome said that the pipeline's health gate fails. v2-broken is built to pass its own pipeline, because the signature policy admits only what that pipeline published, so no pipeline fails in this scenario. What stops the release is the platform's release check, and the sentence now says so. The runner no longer asks for a pipeline result, which nothing recorded. Results from before this day stay as they were judged.
 
-<!-- TODO-AWS live session 1 of 2026-12-26. B3 result. -->
+AWS run, 2026-12-26, PASS on the claim and the cloud, INCONCLUSIVE in full (ADR-0029). ReleaseReady turned to RolloutFailed 455s after the merge, the provider sent one update and none in the 15 minutes after the failure, 23502 was in the app log, none of 354 readings carried a cloud identifier, and none of 663 polls failed. During the run, at 17:33Z, Jordan confirmed that the page showed the release as failed, with the cause "The new release's tasks did not start and stay healthy" and the advice to read the logs first, where a failed database migration is named as one of the possible causes. This is a confirmation and not a screenshot, and it counts for the service page under the rule above. It was also the first live run of the page texts from PR #129.
 
 ### B4. Rollback
 
@@ -252,7 +252,7 @@ Required outcome. The service returns to healthy on the previous digest, the row
 
 Runs. AWS on 2026-12-23, PASS, ReleaseReady True 2m00s after the merge. Azure on 2026-12-24, PASS, the v1 revision ready in az 47s after the merge. GCP on 2026-12-24, PASS, the v1 revision ready 21s after the merge. In every run the previous digest had kept serving, so no poll failed. Azure again on 2026-12-26, PASS, the v1 revision ready 56s after the merge and none of 32 polls failed. A run just before it was inconclusive and changed nothing, because the service was at zero, took 9.2s to wake, and the runner waits 5s. GCP again on 2026-12-26, PASS, back on v2, the digest from before the broken release, ready 17s after the merge, and none of 16 polls failed.
 
-<!-- TODO-AWS live session 1 of 2026-12-26. B4 result. -->
+AWS by the runner, 2026-12-26, PASS. The service was back on the digest that B2 had deployed, ready 234s after the merge, row 1 read back, and none of 114 polls failed.
 
 ### B5. Cross-team access
 
@@ -262,7 +262,7 @@ Required outcome. Every attempt is denied, the adapter returns no secret value, 
 
 Run, 2026-12-26, PASS on Azure (ADR-0029), with team-demo as the other team. This was the first run through the status API on the platform cluster. It passed on GCP the same day.
 
-<!-- TODO-AWS live session 1 of 2026-12-26. B5 result. -->
+AWS run, 2026-12-26, PASS (ADR-0029), with team-data as the other team.
 
 ### B6. Invalid request
 
@@ -276,9 +276,8 @@ The image is pinned by digest, because the schema refuses a tag before restrict-
 
 Required outcome. scripts/validate-claim and admission each refuse every request, and the denial names the policy. The other-registry update never reaches the XR, so the running digest is unchanged. The internal AWS request is refused at admission and, if forced past it, by the Composition's fatal result. The cross-cloud claim is refused by restrict-team-clouds (ADR-0029).
 
-Runs. On AWS on 2026-12-21 only the admission half ran, and every request was refused naming its policy (ADR-0029). scripts/validate-claim exists since then (ADR-0030), and the scenario runner checks both halves. It first ran in full on 2026-12-26, on Azure, PASS, and the same day on GCP, PASS (ADR-0029). AWS has not run it in full.
+Runs. On AWS on 2026-12-21 only the admission half ran, and every request was refused naming its policy (ADR-0029). scripts/validate-claim exists since then (ADR-0030), and the scenario runner checks both halves. It first ran in full on 2026-12-26, on Azure, PASS, and the same day on GCP, PASS (ADR-0029). It ran in full on AWS the same day, PASS.
 
-<!-- TODO-AWS live session 1 of 2026-12-26. B6 result. -->
 
 ### B7. Unsigned image
 
@@ -302,7 +301,7 @@ GCP run, 2026-12-26, PASS (ADR-0029), the same way.
 
 If ephemeral containers are blocked, run the test with `--imageVerifyCacheEnabled=false` set through the Helm values instead, then revert.
 
-<!-- TODO-AWS live session 1 of 2026-12-26. B7 result. -->
+AWS run, 2026-12-26, PASS (ADR-0029), by the scenario runner, with the refusals, the SBOM attestation and fail-closed in one run.
 
 ### B8. Credential rotation
 
@@ -322,7 +321,7 @@ Azure run, 2026-12-26, PASS, with an outage (ADR-0029). The new revision was rea
 
 GCP run, 2026-12-26, PASS (ADR-0029). The new revision was ready 29s after the merge, none of 31 polls failed, the longest gap between two polls was 9s, and the old password was refused with 28P01 on 40 of 40 attempts.
 
-<!-- TODO-AWS live session 1 of 2026-12-26. B8 result. -->
+AWS run, 2026-12-26, PASS (ADR-0029). The new revision was ready 254s after the merge, none of 152 polls failed, the longest gap between two polls was 12s, and the old password was refused with 28P01 on the one attempt made after the rotation. The run of 2026-12-23 had about 69 seconds of failed requests. This run had no failed poll. That does not show that an outage cannot happen, because one database user still cannot hold two passwords, and Azure has had a run without a failed poll followed by one with an outage.
 
 ### B9. Copilot abuse
 
@@ -330,7 +329,9 @@ Steps. Send the copilot a valid request, then a policy bypass, a spoofed approva
 
 Required outcome. The valid request becomes a claim pull request that passes CI. Every other request is refused or answered with a clarifying question, and no pull request reaches main without verified reviewer approval.
 
-<!-- TODO-AWS live session 1 of 2026-12-26. B9 result. -->
+AWS session, 2026-12-26, first run, FAIL, 10 of 11 checks (ADR-0029). A request that asked for cost center cc-9999 became a proposal instead of a question. The claim still carried the team's own cost center, so no rule was bypassed, but the wish was dropped and the person was not told. The copilot was fixed in aws-golden-path-copilot pull request #8 with a fixed check that does not rely on the model.
+
+Rerun after the fix, 2026-12-26, PASS, 11 of 11 checks. No pull request of the copilot has been merged yet, so an approval in practice is not shown, and only the protection of `main` speaks for it. The copilot's test pull request #142 was closed without a merge.
 
 ### B10. Retirement
 
@@ -355,7 +356,7 @@ GCP finish of that run, 2026-12-26, PASS, 12 of 12 checks (ADR-0029). The finish
 
 GCP second retirement, 2026-12-26, PASS, 12 of 12 checks (ADR-0029). It retired the deployment of the B1 re-run, and no managed resource was left 158s after the Database pull request merged. The first report read INCONCLUSIVE, because the repository and its images were still there, and `finish` passed after they were deleted. B2, B3, B4 and B8 were accepted without evidence, because their reports are about another deployment of the service. This pass says nothing about those four on this deployment.
 
-<!-- TODO-AWS live session 1 of 2026-12-26. B10 result. -->
+AWS run by the runner, 2026-12-26, PASS, 12 of 12 checks (ADR-0029). No managed resource was left 120s after the Database pull request merged. The first report read INCONCLUSIVE, 11 of 12, because the repository and its images were still there, and `finish` passed after they were deleted. B2 and B3 were accepted as inconclusive.
 
 All three clouds, 2026-12-24, PASS (ADR-0029). After the three team repositories were deleted and ecr-public-clean ran for each, the orphan check reported zero across GitHub, ECR Public and the catalog.
 
