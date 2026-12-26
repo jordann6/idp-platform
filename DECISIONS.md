@@ -414,7 +414,7 @@ Context. The v2 plan estimates 21 to 32 sessions and a $100 ceiling, alongside a
 
 Decision.
 
-- Release 1 is every offline scenario (O1 to O7), every platform scenario (P1 to P5), and every blocking scenario (B1 to B10) passing on AWS, GCP and Azure.
+- Release 1 is every offline scenario (O1 to O7), every platform scenario (P1 to P5), and every blocking scenario (B1 to B10) passing on AWS, GCP and Azure. Amended by Jordan on 2026-12-26. B9 counts once, from AWS, and is not run for the other two teams. It tests the copilot and the protection of `main`, which are the same for every team, and leaving out the other two runs saves time. What it leaves unproven is the copilot with the live model for a team on GCP or Azure. Its claims for those clouds are tested offline.
 - Release 2 is R1 (controller outage), R2 (full restore and rebuild with live apps and databases), R3 (Composition upgrade through a canary), and R4 (Backstage in Safari). R4 is added here because a browser bug touches no control and no cloud.
 - Restore is split. P5 restores an empty platform, with one verify resource per cloud, and proves the issuer and JWKS survive. It stays in release 1 as the Phase 2 exit, because every federated identity depends on it and it costs almost nothing. R2 repeats the restore with live apps and databases and adds the rebuild from git with no snapshot, the only live proof of re-adoption by name on GCP and Azure.
 - The cut is decided once, at the start of Phase 6. If Phases 1 to 5 took more than 19 sessions, or cloud spend has passed $50, release 2 scenarios are deferred. Otherwise they run in Phase 6 after the blocking suite. 19 is the midpoint of the plan's estimate for those phases and $50 the top of its expected spend.

@@ -16,7 +16,7 @@ Release 1 is not done. [docs/results.md](docs/results.md) is built by a script f
 
 - **AWS and GCP.** B1, B4 to B8 and B10 pass. B2 and B3 pass on the claim and the cloud and read inconclusive in full, because the runner cannot read the service page. [docs/acceptance.md](docs/acceptance.md) says what counts as evidence for that page, and names the one exception made for B2 on AWS. On GCP, B1 and B10 passed on a second deployment of the day, and that B10 accepted B2, B3, B4 and B8 without evidence, because those reports are about the first deployment.
 - **Azure.** B4 to B8 pass, and B2 and B3 read as on the other clouds. B1 and B10 are inconclusive, and release 1 still waits for them.
-- **The copilot abuse test, B9,** failed its first run on 2026-12-26 and passed the rerun after a fix in the copilot. Both runs are on the AWS team.
+- **The copilot abuse test, B9,** failed its first run on 2026-12-26 and passed the rerun after a fix in the copilot. Both runs are on the AWS team, and B9 counts once for all three clouds.
 
 ## From a request to a running service
 
