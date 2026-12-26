@@ -10,14 +10,14 @@
   "url": "https://orders-api.example.invalid",
   "release": {
     "requestedDigest": "sha256:bacd967c90c83057eed0b2fa1621af89b2b55b6528d0a63ee7c61009ab236ff6",
-    "runningDigest": "sha256:1a2d829ea2b4ba5feecaac63f89defee9959ac3ca2cb76bf25b44cad235247a9",
+    "runningDigest": null,
     "runningRevision": "idp-team-data-orders-api-00002-j5w",
     "state": "failed",
     "confirmation": "none",
-    "reason": "RolloutFailed",
-    "message": "The new release did not become ready. Deploy another digest to recover.",
-    "deployPullRequest": "https://github.com/jordann6/idp-platform/pull/61",
-    "mergedAt": "2026-12-24T01:06:43Z"
+    "reason": "HealthCheckFailed",
+    "message": "The new release did not pass its startup health check. Read the service's logs first. A failed database migration, a wrong health path and a wrong port all look like this. Then deploy a digest that works, or correct the path or port in the claim.",
+    "deployPullRequest": null,
+    "mergedAt": null
   },
   "signals": {
     "gitops": {
@@ -28,9 +28,9 @@
       "observedAt": "2026-12-24T01:12:00Z"
     },
     "infrastructure": {
-      "state": "progressing",
-      "reason": "Creating",
-      "message": "Some of this service's resources are not ready yet.",
+      "state": "unknown",
+      "reason": "NotReadyAfterFailedRelease",
+      "message": "The release failed, and the platform does not count this service as ready. Whether anything else is wrong is not known from this.",
       "source": "crossplane",
       "observedAt": null
     },
@@ -42,14 +42,14 @@
       "observedAt": null
     },
     "database": {
-      "state": "ok",
-      "reason": "Bound",
-      "message": "",
+      "state": "unknown",
+      "reason": "BindingAfterFailedRelease",
+      "message": "The release failed, so nothing confirms that the running service uses its database's current credentials. This is not a check of the database itself.",
       "source": "crossplane",
       "observedAt": null
     }
   },
   "links": {
-    "source": "https://github.com/idp-platform-apps/team-data.orders-api"
+    "claims": "https://github.com/jordann6/idp-platform/tree/main/claims/team-data"
   }
 }

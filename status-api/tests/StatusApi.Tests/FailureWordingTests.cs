@@ -7,10 +7,13 @@ namespace StatusApi.Tests;
 public sealed class FailureWordingTests
 {
     private const string Generic = "The new release did not become ready. Deploy another digest to recover.";
-    private const string HealthCheck = "The new release did not pass its startup health check. Check the health path, the port and the logs, then deploy another digest to recover.";
-    private const string Tasks = "The new release's tasks did not start and stay healthy. Check the logs, the health path and the port, then deploy another digest to recover.";
-    private const string TooSlow = "The new release was not ready within the time limit. Check the health path, the port and the logs, then deploy another digest to recover.";
-    private const string Secret = "The runtime could not read a secret that the new release needs. Ask the platform team to check that access, then deploy another digest to recover.";
+    private const string Ending = "Read the service's logs first. A failed database migration, a wrong health path and a wrong port all look like this. Then deploy a digest that works, or correct the path or port in the claim.";
+    private const string HealthCheck = "The new release did not pass its startup health check. " + Ending;
+    private const string Tasks = "The new release's tasks did not start and stay healthy. " + Ending;
+    private const string TooSlow = "The new release was not ready within the time limit. " + Ending;
+    private const string Secret = "The runtime could not read a secret that the new release needs. Ask the platform team to check that access. The platform may retry by itself.";
+    private const string Unreadable = "Azure does not let the platform read this service, so nothing is retried and another digest does not arrive. An earlier release may still serve. Do not delete anything, ask the platform team.";
+    private const string UnreadableMarker = "Azure does not let the provider read this service, so nothing is retried and another digest does not arrive. An earlier release may still serve. Do not delete the app, ask the platform team. Azure: ";
     private const string Stuck = "Azure did not provision this service, and it does not recover by itself. Another digest does not help. Ask the platform team, who can follow docs/runbooks/webservice.md.";
     private const string StuckMarker = "Azure did not provision this service, and it does not recover by itself. Another digest does not help, see docs/runbooks/webservice.md. Azure: ";
 
@@ -44,7 +47,7 @@ public sealed class FailureWordingTests
         Bind(cluster, "Pending");
         var s = await cluster.StatusAsync();
         Assert.Equal("failed", At(s, "release", "state"));
-        Assert.Equal(("unknown", "The platform does not count this service as ready because the release failed. Whether anything else is wrong is not known from this."),
+        Assert.Equal(("unknown", "The release failed, and the platform does not count this service as ready. Whether anything else is wrong is not known from this."),
             Signal(s, "infrastructure"));
         Assert.Equal(("unknown", "The release failed, so nothing confirms that the running service uses its database's current credentials. This is not a check of the database itself."),
             Signal(s, "database"));
@@ -60,7 +63,7 @@ public sealed class FailureWordingTests
         Bind(cluster, "Pending");
         var s = await cluster.StatusAsync();
         Assert.Equal("rolling-out", At(s, "release", "state"));
-        Assert.Equal(("progressing", "Not confirmed yet that the running service uses its database's current credentials. A rollout or a credential change may still be in progress. This is not a check of the database itself."),
+        Assert.Equal(("progressing", "Not confirmed yet that the running service uses its database's current credentials. A rollout or a credential change may still be in progress, or the database is not ready yet. This is not a check of the database itself."),
             Signal(s, "database"));
         Assert.Equal("progressing", At(s, "signals", "infrastructure", "state"));
     }
@@ -129,12 +132,12 @@ public sealed class FailureWordingTests
         using var cluster = new FakeCluster("gcp-failed");
         foreach (var id in Identifiers)
         {
-            foreach (var marker in new[] { "", StuckMarker })
+            foreach (var (marker, fixedText) in new[] { ("", expected), (StuckMarker, Stuck), (UnreadableMarker, Unreadable) })
             {
                 cluster.Condition("ReleaseReady")["message"] = $"{marker}{id} {cause} {id}";
                 var (_, list) = await cluster.GetAsync("/v1/teams/team-data/services", Ask.Token("team-data"));
                 var s = await cluster.StatusAsync();
-                Assert.Equal(marker.Length > 0 ? Stuck : expected, At(s, "release", "message"));
+                Assert.Equal(fixedText, At(s, "release", "message"));
                 Assert.All(Identifiers, i => Assert.DoesNotContain(i, list + s.ToJsonString(), StringComparison.OrdinalIgnoreCase));
             }
         }
@@ -151,6 +154,52 @@ public sealed class FailureWordingTests
         // The marker counts only as the composition's own opening words.
         cluster.Condition("ReleaseReady")["message"] = "the update failed. Provider: " + StuckMarker;
         Assert.Equal(Generic, At(await cluster.StatusAsync(), "release", "message"));
+    }
+
+    [Fact]
+    public async Task An_app_azure_will_not_let_the_provider_read_is_not_to_be_deleted()
+    {
+        using var cluster = new FakeCluster("azure-never-ready");
+        cluster.Condition("ReleaseReady")["message"] = UnreadableMarker + "Operation expired";
+        var s = await cluster.StatusAsync();
+        Assert.Equal(("failed", "ProviderCannotRead", Unreadable), (At(s, "release", "state"), At(s, "release", "reason"), At(s, "release", "message")));
+
+        cluster.Condition("ReleaseReady")["message"] = "the update failed. Provider: " + UnreadableMarker;
+        Assert.Equal(Generic, At(await cluster.StatusAsync(), "release", "message"));
+    }
+
+    // One message can name what happened and also that time ran out.
+    [Theory]
+    [InlineData("The image was refused: x. Operation expired.", Generic)]
+    [InlineData("Operation expired. The image was refused: x", Generic)]
+    [InlineData("The image was refused: unable to fetch secret", Generic)]
+    [InlineData("Operation expired. unable to fetch secret db-password", Secret)]
+    [InlineData("circuit breaker: unable to fetch secret db-password", Secret)]
+    [InlineData("failed the configured startup probe checks, unable to fetch secret", Secret)]
+    [InlineData("Operation expired. failed the configured startup probe checks", HealthCheck)]
+    [InlineData("circuit breaker: failed the configured startup probe checks", HealthCheck)]
+    [InlineData("was not ready within 10 minutes, circuit breaker", Tasks)]
+    public async Task The_cause_wins_over_the_symptom(string message, string expected)
+    {
+        using var cluster = new FakeCluster("gcp-failed");
+        cluster.Condition("ReleaseReady")["message"] = message;
+        Assert.Equal(expected, At(await cluster.StatusAsync(), "release", "message"));
+    }
+
+    // The runtime reads failed while the claim still says something else.
+    [Theory]
+    [InlineData("False", "RollingOut")]
+    [InlineData("True", "RolloutFailed")]
+    public async Task Only_a_claim_that_says_RolloutFailed_is_searched(string status, string reason)
+    {
+        using var cluster = new FakeCluster("aws-released");
+        cluster.UseAwsReading("failed-2");
+        var condition = cluster.Condition("ReleaseReady");
+        condition["status"] = status;
+        condition["reason"] = reason;
+        condition["message"] = "ECS deployment circuit breaker: tasks failed to start.";
+        var s = await cluster.StatusAsync();
+        Assert.Equal(("failed", Generic), (At(s, "release", "state"), At(s, "release", "message")));
     }
 
     // Only the claim's own failure explains one.

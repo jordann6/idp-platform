@@ -43,7 +43,7 @@ describe('the health fact', () => {
       fact: 'Health checks pass',
       result: 'pass',
       detail:
-        'The last revision confirmed ready passes. The requested release failed, so this is not about it.',
+        'The last revision confirmed ready was ready when last read. The requested release failed, so this is not about it.',
     });
   });
 
@@ -54,10 +54,17 @@ describe('the health fact', () => {
         fact: 'Health checks pass',
         result: 'pass',
         detail:
-          'The last revision confirmed ready passes. The requested release is not confirmed, so this may not be about it.',
+          'The last revision confirmed ready was ready when last read. The requested release is not confirmed, so this may not be about it.',
       });
     },
   );
+
+  it('does not call a revision ready when health is not ok', () => {
+    expect(health('failed', 'stale', 'PreviousRevisionServing')).toMatchObject({
+      result: 'unknown',
+      detail: 'The status API reports health as stale.',
+    });
+  });
 
   it.each([
     ['failed', 'fail'],

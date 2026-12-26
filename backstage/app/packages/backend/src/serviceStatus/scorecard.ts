@@ -19,7 +19,7 @@ export function scorecard(
     health.state === 'ok' && health.reason === 'PreviousRevisionServing';
   let healthDetail = `The status API reports health as ${health.state}.`;
   if (earlier) {
-    healthDetail = `The last revision confirmed ready passes. ${
+    healthDetail = `The last revision confirmed ready was ready when last read. ${
       status.release.state === 'failed'
         ? 'The requested release failed, so this is not about it.'
         : 'The requested release is not confirmed, so this may not be about it.'
