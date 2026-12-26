@@ -318,7 +318,7 @@ AWS part of the same session. team-demo, with the database stock and the service
 - B8 PASS with no failed poll of 152. Ready after 254s. The run of 2026-12-23 had about 69 seconds of failed requests, and one run without them does not rule them out.
 - B10 PASS, 12 of 12 checks, through `finish`, with B2 and B3 accepted as inconclusive. The database removal took 120s.
 - Memory reached 77 percent once before B9.
-- Open. The label column of the Status page is too narrow next to long texts in Safari.
+- The label column of the Status page was too narrow next to long texts in Safari. The theme lets table cells break inside words. Fixed after the session, tested offline.
 
 B2 and B3 read inconclusive in full on every cloud, because the runner cannot read the page (ADR-0032). Release 1 now still waits for B1 and B10 on Azure.
 

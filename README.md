@@ -109,7 +109,7 @@ Every decision, and every place where the abstraction leaks, is in [DECISIONS.md
 
 - The control plane runs only during a session, and Backstage is reachable only through a port-forward over the SSM tunnel.
 - The Status tab's cause for a failed release was seen on the cluster on 2026-12-26, on AWS. So were its new wording during a rollout and the signals after a failure. The changed scorecard detail after a failure is tested offline and has not been confirmed live. After a failed release the Infrastructure and Database signals read unknown, and the scorecard's health check is about the release that still serves.
-- In Safari the label column of the Status tab is too narrow next to long texts. It is cosmetic and the fix is open.
+- In Safari the label column of the Status tab was too narrow next to long texts on 2026-12-26. The fix is tested offline and has not been seen in Safari yet.
 - Scenario R4, Backstage in Safari, has not been run. The portal did render in Safari in the sessions of 2026-12-25 and 2026-12-26.
 - Connection Secrets are plaintext Kubernetes Secrets. External Secrets is the deferred production path (ADR-0002).
 - Policies for an `xcluster` type wait for that type.
