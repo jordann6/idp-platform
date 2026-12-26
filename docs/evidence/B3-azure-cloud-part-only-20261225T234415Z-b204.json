@@ -1,0 +1,148 @@
+{
+  "apiVersion": "scenario.platform.jordandesigns.io/v1",
+  "kind": "ScenarioReport",
+  "runId": "20261225T234415Z-b204",
+  "commit": "5aef5723268a237c916ea3dccfb23b0269aa6168",
+  "environment": "dev",
+  "cloud": "azure",
+  "scenario": "B3",
+  "deployment": "f8bb3267e0c0",
+  "startedAt": "2026-12-25T23:44:15.175Z",
+  "finishedAt": "2026-12-26T00:35:55.615Z",
+  "result": "inconclusive",
+  "scope": {
+    "name": "cloud",
+    "result": "pass",
+    "leftOut": [
+      "pipeline health gate",
+      "service page"
+    ]
+  },
+  "checks": [
+    {
+      "name": "broken release refused by the cloud",
+      "expected": "the new revision never becomes ready and the previous one stays the ready one",
+      "observed": "latest 0000003, ready 0000002",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#cloud"
+      ]
+    },
+    {
+      "name": "claim agrees with the cloud",
+      "expected": "not Ready and not Released until the cloud is ready on the change",
+      "observed": "the claim never read ready or released before the cloud was ready",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#claim",
+        "obs.jsonl#cloud"
+      ]
+    },
+    {
+      "name": "readiness checker agrees",
+      "expected": "azure-release-state is fresh and shows the same revisions as a direct read",
+      "observed": "checker not-ready, latest 0000003, ready 0000002. Azure latest 0000003, ready 0000002",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#checker",
+        "obs.jsonl#cloud"
+      ]
+    },
+    {
+      "name": "failure reported",
+      "expected": "ReleaseReady reads False RolloutFailed, and still does at the end",
+      "observed": "RolloutFailed from 00:00:15Z, last seen RolloutFailed",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#claim"
+      ]
+    },
+    {
+      "name": "failure reason sanitized",
+      "expected": "no status message of this release carries a cloud identifier, and the failure says why",
+      "observed": "0 of 495 readings carried an identifier, 0 of 385 failed readings gave no reason",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#claim"
+      ]
+    },
+    {
+      "name": "intended failure",
+      "expected": "the app log of the broken revision shows the migration failing with 23502",
+      "observed": "found",
+      "result": "pass",
+      "evidence": [
+        "logs/app.json"
+      ]
+    },
+    {
+      "name": "released once",
+      "expected": "one provider update, and none in the 15 minutes after the failure",
+      "observed": "1 update(s), 0 after the failure, watched 15 minutes after 00:00:15Z",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#writes"
+      ]
+    },
+    {
+      "name": "previous release keeps serving",
+      "expected": "no request fails",
+      "observed": "0 of 726 polls failed, longest gap 3s",
+      "result": "pass",
+      "evidence": [
+        "polls.jsonl"
+      ]
+    },
+    {
+      "name": "pipeline health gate",
+      "expected": "the deploy is not reported successful anywhere",
+      "observed": "the pipeline result was not read",
+      "result": "not-observed",
+      "evidence": [
+        "obs.jsonl#pipeline"
+      ]
+    },
+    {
+      "name": "service page",
+      "expected": "the failure with a sanitized reason",
+      "observed": "the service page was not read",
+      "result": "not-observed",
+      "evidence": [
+        "obs.jsonl#service-page"
+      ]
+    },
+    {
+      "name": "clocks",
+      "expected": "this computer is within 30s of GitHub, corrected, and does not drift",
+      "observed": "0.074s apart at the start, 0.67s at the end",
+      "result": "pass",
+      "evidence": [
+        "run.json"
+      ]
+    }
+  ],
+  "timings": [
+    {
+      "name": "failure visible",
+      "startEvent": "broken release merged",
+      "endEvent": "ReleaseReady reads RolloutFailed",
+      "seconds": 638
+    }
+  ],
+  "availability": {
+    "polls": 726,
+    "failed": 0,
+    "longestGapSeconds": 3,
+    "firstFailure": null,
+    "lastFailure": null
+  },
+  "findings": [
+    "not covered by the runner, a broken release of an app that is at zero replicas"
+  ],
+  "cleanup": {
+    "result": "not-run",
+    "leftovers": [],
+    "reason": "the scenario leaves the service in place and created nothing else"
+  },
+  "sanitized": true
+}

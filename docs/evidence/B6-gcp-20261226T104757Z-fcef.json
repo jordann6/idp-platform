@@ -1,0 +1,184 @@
+{
+  "apiVersion": "scenario.platform.jordandesigns.io/v1",
+  "kind": "ScenarioReport",
+  "runId": "20261226T104757Z-fcef",
+  "commit": "d296a1b9ebab0ea059a69d6140fe5d20ab0a225d",
+  "environment": "dev",
+  "cloud": "gcp",
+  "scenario": "B6",
+  "deployment": "b67b359ac8a4",
+  "startedAt": "2026-12-26T10:47:57.507Z",
+  "finishedAt": "2026-12-26T10:48:18.558Z",
+  "result": "pass",
+  "checks": [
+    {
+      "name": "validate-claim accepts the WebService on main",
+      "expected": "valid",
+      "observed": "valid",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#validate-claim"
+      ]
+    },
+    {
+      "name": "validate-claim accepts the Database on main",
+      "expected": "valid",
+      "observed": "valid",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#validate-claim"
+      ]
+    },
+    {
+      "name": "validate-claim refuses a Database with public access",
+      "expected": "refused, naming publiclyAccessible",
+      "observed": "refused schema/unknownField",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#validate-claim"
+      ]
+    },
+    {
+      "name": "validate-claim refuses a claim for another cloud",
+      "expected": "refused, naming restrict-team-clouds",
+      "observed": "refused pairing/check-claim-entities, policy/restrict-team-clouds",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#validate-claim"
+      ]
+    },
+    {
+      "name": "validate-claim refuses an unknown size",
+      "expected": "refused, naming spec.size",
+      "observed": "refused pairing/check-claim-entities, schema/schema, policy/restrict-sizes",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#validate-claim"
+      ]
+    },
+    {
+      "name": "validate-claim refuses an image from another registry",
+      "expected": "refused, naming restrict-image-registry",
+      "observed": "refused pairing/check-claim-entities, policy/restrict-image-registry",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#validate-claim"
+      ]
+    },
+    {
+      "name": "admission takes a valid WebService",
+      "expected": "admitted, so the refusals are about the one thing that was changed",
+      "observed": "admitted",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#attempt"
+      ]
+    },
+    {
+      "name": "admission takes a valid Database",
+      "expected": "admitted, so the refusals are about the one thing that was changed",
+      "observed": "admitted",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#attempt"
+      ]
+    },
+    {
+      "name": "admission refuses a Database with public access",
+      "expected": "refused by the schema, naming publiclyAccessible",
+      "observed": "refused by the schema",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#attempt"
+      ]
+    },
+    {
+      "name": "admission refuses a claim for another cloud",
+      "expected": "refused by restrict-team-clouds",
+      "observed": "refused by restrict-team-clouds",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#attempt"
+      ]
+    },
+    {
+      "name": "admission refuses an unknown size",
+      "expected": "refused by the schema, naming spec.size",
+      "observed": "refused by the schema",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#attempt"
+      ]
+    },
+    {
+      "name": "admission refuses an image from another registry",
+      "expected": "refused by restrict-image-registry",
+      "observed": "refused by restrict-image-registry",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#attempt"
+      ]
+    },
+    {
+      "name": "admission takes another size as an update",
+      "expected": "admitted, so the refusals are about the one thing that was changed",
+      "observed": "admitted",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#attempt"
+      ]
+    },
+    {
+      "name": "admission takes a private database as an update",
+      "expected": "admitted, so the refusals are about the one thing that was changed",
+      "observed": "admitted",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#attempt"
+      ]
+    },
+    {
+      "name": "admission refuses another registry as an update",
+      "expected": "refused by restrict-image-registry",
+      "observed": "refused by restrict-image-registry",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#attempt"
+      ]
+    },
+    {
+      "name": "admission refuses public access as an update",
+      "expected": "refused by deny-public-database",
+      "observed": "refused by deny-public-database",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#attempt"
+      ]
+    },
+    {
+      "name": "running digest unchanged",
+      "expected": "the claim and the cloud show the same digest before and after",
+      "observed": "claim unchanged, cloud unchanged",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#digest"
+      ]
+    },
+    {
+      "name": "clocks",
+      "expected": "this computer is within 30s of GitHub, corrected, and does not drift",
+      "observed": "0.42s apart at the start, 0.563s at the end",
+      "result": "pass",
+      "evidence": [
+        "run.json"
+      ]
+    }
+  ],
+  "timings": [],
+  "cleanup": {
+    "result": "not-run",
+    "leftovers": [],
+    "reason": "the scenario leaves the service in place and created nothing else"
+  },
+  "sanitized": true
+}

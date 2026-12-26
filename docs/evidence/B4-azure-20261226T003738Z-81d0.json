@@ -1,0 +1,105 @@
+{
+  "apiVersion": "scenario.platform.jordandesigns.io/v1",
+  "kind": "ScenarioReport",
+  "runId": "20261226T003738Z-81d0",
+  "commit": "0f8a6266f411c8ca75334e084c90c36309c58ea4",
+  "environment": "dev",
+  "cloud": "azure",
+  "scenario": "B4",
+  "deployment": "f8bb3267e0c0",
+  "startedAt": "2026-12-26T00:37:38.629Z",
+  "finishedAt": "2026-12-26T00:45:03.938Z",
+  "result": "pass",
+  "checks": [
+    {
+      "name": "requested digest ready",
+      "expected": "the cloud serves a new ready revision on the digest given with --digest",
+      "observed": "revision 0000004 ready 56s after the merge",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#cloud"
+      ]
+    },
+    {
+      "name": "claim agrees with the cloud",
+      "expected": "not Ready and not Released until the cloud is ready on the change",
+      "observed": "the claim never read ready or released before the cloud was ready",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#claim",
+        "obs.jsonl#cloud"
+      ]
+    },
+    {
+      "name": "good at the end",
+      "expected": "the last cloud and claim readings both show the release ready",
+      "observed": "cloud latest 0000004, ready 0000004, claim Ready True, Released",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#cloud",
+        "obs.jsonl#claim"
+      ]
+    },
+    {
+      "name": "readiness checker agrees",
+      "expected": "azure-release-state is fresh and shows the same revisions as a direct read",
+      "observed": "checker ready, latest 0000004, ready 0000004. Azure latest 0000004, ready 0000004",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#checker",
+        "obs.jsonl#cloud"
+      ]
+    },
+    {
+      "name": "earlier row",
+      "expected": "row 1 reads back",
+      "observed": "HTTP 200 at 00:44:55Z",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#row"
+      ]
+    },
+    {
+      "name": "service during the rollback",
+      "expected": "no request fails, because the previous release kept serving",
+      "observed": "0 of 32 polls failed, longest gap 8s",
+      "result": "pass",
+      "evidence": [
+        "polls.jsonl"
+      ]
+    },
+    {
+      "name": "clocks",
+      "expected": "this computer is within 30s of GitHub, corrected, and does not drift",
+      "observed": "0.51s apart at the start, 0.299s at the end",
+      "result": "pass",
+      "evidence": [
+        "run.json"
+      ]
+    }
+  ],
+  "timings": [
+    {
+      "name": "recovery",
+      "startEvent": "rollback pull request merged",
+      "endEvent": "revision ready in the cloud",
+      "seconds": 56
+    }
+  ],
+  "availability": {
+    "polls": 32,
+    "failed": 0,
+    "longestGapSeconds": 8,
+    "firstFailure": null,
+    "lastFailure": null
+  },
+  "findings": [
+    "not covered by the runner, that --digest is the digest the service ran before the broken release"
+  ],
+  "cleanup": {
+    "result": "not-run",
+    "leftovers": [],
+    "reason": "the scenario leaves the service in place and created nothing else"
+  },
+  "sanitized": true
+}

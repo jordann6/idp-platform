@@ -31,11 +31,16 @@ The control plane runs only during a session, because the NAT gateway and the in
 | Azure | `bootstrap/azure/apps`, about 12 minutes | `make azure-provider DATABASE=1`, `make azure-apps` |
 | GCP | none, `bootstrap/gcp/web` stands | `make gcp-provider DATABASE=1` |
 
+Every provider target ends with a restart of Kyverno's reports controller. It looks up the kinds of a policy only when it starts, so a kind that a provider brings later would be enforced and have no PolicyReport. If a report is missing all the same, restart it and look again after a minute.
+
+        kubectl -n kyverno rollout restart deployment/kyverno-reports-controller
+        kubectl -n <team> get policyreports
+
 `make aws-ingress` and `make azure-apps` also start the release checkers and wait for a fresh reading. Without one, every release on that cloud reads Unknown. A new role can take some minutes, so run the target again.
 
 To end a session, go to [Tear down](#tear-down).
 
-Run live. Sessions on 2026-12-09, 12-15, 12-21, 12-23 and 12-24.
+Run live. Sessions on 2026-12-09, 12-15, 12-21, 12-23, 12-24, 12-25 and 12-26. The restart by hand was run on 2026-12-26 on GCP, and the missing report came within a minute. The restart inside the provider targets has not run live yet.
 
 ## Bootstrap from nothing
 
