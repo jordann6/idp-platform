@@ -31,7 +31,7 @@ The control plane runs only during a session, because the NAT gateway and the in
 | Azure | `bootstrap/azure/apps`, about 12 minutes | `make azure-provider DATABASE=1`, `make azure-apps` |
 | GCP | none, `bootstrap/gcp/web` stands | `make gcp-provider DATABASE=1` |
 
-On Azure, warm the registry cache before the first claim, because ECR Public limits anonymous pulls and a first create that fails there does not recover ([webservice.md](webservice.md)). Do it after `make azure-apps`, from the repository root, for the reference app and for every team image after its build. `<image>` is the image without `public.ecr.aws/`, digest included. Repeat the pull until it works.
+On Azure, warm the registry cache before the first claim, because ECR Public limits anonymous pulls and a first create that fails there does not recover ([webservice.md](webservice.md)). Do it after `make azure-apps`, from the repository root, for the reference app and for every team image after its build. `<image>` is the image without `public.ecr.aws/`, digest included. Repeat the pull until it works. A successful pull does not prove that the cache holds the image. Docker fetches nothing for layers it already has, so check afterwards that `az acr repository list -n "${registry%%.*}"` names the repository. If it does not, remove the local copy and pull again.
 
         registry=$(terraform -chdir=bootstrap/azure/apps output -raw cache_registry)
         az acr login -n "${registry%%.*}"

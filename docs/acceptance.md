@@ -182,6 +182,8 @@ Required outcome. The repository, pipeline, catalog entry and claims exist, the 
 
 Azure runs, 2026-12-25, INCONCLUSIVE twice (ADR-0029). In the first the reference image could not be pulled, because ECR Public limited the anonymous pull of the registry cache, and the service never recovered by itself. In the second the first release passed, and then the runner opened its deploy with the wrong repository in the image, which CI refused. The rest was looked at by hand and held, but a run by hand does not pass B1. It has to be repeated.
 
+Azure runs, 2026-12-26 (ADR-0029). The first is INCONCLUSIVE. The first create of the service was refused with TOOMANYREQUESTS, because the warm-up pull had fetched nothing through the cache, and the run was stopped. The second PASSED, 14 of 14 checks, after the failed app was removed and the cache held both images. The claim came back through a pull request that restored the merged one, not through a second run of the Backstage template. The database was size medium.
+
 GCP run, 2026-12-26, FAIL, 12 of 13 checks (ADR-0029). The Secret Manager Secret had no PolicyReport, because its kind was installed after the Kyverno reports controller had started. Everything else passed, the first working release was ready in 24s, and a row was written and read. After a restart of the controller the report came with no failure. PR #118 puts that restart in the provider targets.
 
 GCP re-run, 2026-12-26, PASS, 13 of 13 checks (ADR-0029). This is the first run with the restart from PR #118 inside the provider target. There were 6 PolicyReports with no failure, each of the 3 covered resources had its report, the first working release was ready in 24s, and a row was written and read. A run just before it was INCONCLUSIVE and merged nothing. The operator had named the service `stock-api`, the runner only knows `orders-api`, and it stopped at step 1. Its report stays in [results.md](results.md).
@@ -363,6 +365,8 @@ AWS run by the runner, 2026-12-26, PASS, 12 of 12 checks (ADR-0029). No managed 
 All three clouds, 2026-12-24, PASS (ADR-0029). After the three team repositories were deleted and ecr-public-clean ran for each, the orphan check reported zero across GitHub, ECR Public and the catalog.
 
 Azure run, 2026-12-26, INCONCLUSIVE (ADR-0029). The runner retired the service and then stopped, because a required check of the database pull request timed out in CI. The rest was done by hand. The app, the server and the identity were gone from Azure, no managed resource was left, and the orphan check reported zero in all three places. The vault secret was not read, because the login may not list secrets. The runner never started the database merge, so `finish` cannot judge this run, and B10 has to be run again.
+
+Azure run, 2026-12-26, PASS (ADR-0029), by the scenario runner through `finish`, with B2, B3, B4 and B8 accepted without evidence, because their reports are about another deployment of the service.
 
 `finish` accepts a database merge made by hand only when the runner had started that merge and the pull request was merged at the commit the runner checked (ADR-0032).
 

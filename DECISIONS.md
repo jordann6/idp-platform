@@ -322,6 +322,17 @@ AWS part of the same session. team-demo, with the database stock and the service
 
 B2 and B3 read inconclusive in full on every cloud, because the runner cannot read the page (ADR-0032). Release 1 now still waits for B1 and B10 on Azure.
 
+Azure live session, 2026-12-26, the last of release 1. team-ops, with the database stock and the service orders-api.
+
+- Database. #148 asked for size small. Azure refused B_Standard_B1ms twice with SkuNotAvailable in East US 2, although its SKU list showed it without a restriction. #150 changed the claim to medium, and the server was ready about five minutes after the merge. Why the small size was refused is not known.
+- B1 INCONCLUSIVE, first run. #149 was merged and the first create of the app ended as Failed with TOOMANYREQUESTS. The warm-up pull had reported success, but the registry held no repository afterwards. The likely reason is that Docker on the Mac already had the layers, so nothing was fetched through the cache.
+- Recovery. #151 removed the claim. The removal hung on ResourceNotProvisioned, the app had no revision, and it was deleted by hand. Every layer of both images was then fetched through the registry API, and the cache listed them. #152 brought the claim back.
+- B1 PASS, 14 of 14 checks, second run.
+- The label column of the Status page was readable in Safari. Jordan confirmed it on the open page.
+- B10 PASS through `finish`, with B2, B3, B4 and B8 accepted without evidence.
+
+With this, every blocking scenario of ADR-0026 has its result on AWS, GCP and Azure, under the rules for the service page in ADR-0032.
+
 The teardown ran from 18:21Z to 18:29Z, by script for the first time. The ingress (36 resources), the control plane and the egress (7) went without a manual step. AWS, Azure and GCP were then asked what was left in 22 questions, and each answered with nothing.
 
 

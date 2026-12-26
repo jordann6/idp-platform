@@ -12,10 +12,10 @@ A team needs a web service and a database. On three clouds that means three sets
 
 ## Where release 1 stands
 
-Release 1 is not done. [docs/results.md](docs/results.md) is built by a script from the reports of the scenario runner, failed runs included. [docs/acceptance.md](docs/acceptance.md) says what each scenario requires.
+Every blocking scenario of release 1 has its result on the clouds it names, the last ones on 2026-12-26. [docs/results.md](docs/results.md) is built by a script from the reports of the scenario runner, failed runs included. [docs/acceptance.md](docs/acceptance.md) says what each scenario requires.
 
 - **AWS and GCP.** B1, B4 to B8 and B10 pass. B2 and B3 pass on the claim and the cloud and read inconclusive in full, because the runner cannot read the service page. [docs/acceptance.md](docs/acceptance.md) says what counts as evidence for that page, and names the one exception made for B2 on AWS. On GCP, B1 and B10 passed on a second deployment of the day, and that B10 accepted B2, B3, B4 and B8 without evidence, because those reports are about the first deployment.
-- **Azure.** B4 to B8 pass, and B2 and B3 read as on the other clouds. B1 and B10 are inconclusive, and release 1 still waits for them.
+- **Azure.** B1, B4 to B8 and B10 pass, and B2 and B3 read as on the other clouds. B1 passed on its second try of the day. The first failed because the registry cache had not been warmed, which is the known gap below, and the database had to be made at size medium because Azure refused the small one.
 - **The copilot abuse test, B9,** failed its first run on 2026-12-26 and passed the rerun after a fix in the copilot. Both runs are on the AWS team, and B9 counts once for all three clouds.
 
 ## From a request to a running service
@@ -109,7 +109,7 @@ Every decision, and every place where the abstraction leaks, is in [DECISIONS.md
 
 - The control plane runs only during a session, and Backstage is reachable only through a port-forward over the SSM tunnel.
 - The Status tab's cause for a failed release was seen on the cluster on 2026-12-26, on AWS. So were its new wording during a rollout and the signals after a failure. The changed scorecard detail after a failure is tested offline and has not been confirmed live. After a failed release the Infrastructure and Database signals read unknown, and the scorecard's health check is about the release that still serves.
-- In Safari the label column of the Status tab was too narrow next to long texts on 2026-12-26. The fix is tested offline and has not been seen in Safari yet.
+- In Safari the label column of the Status tab was too narrow next to long texts on 2026-12-26. The fix was seen in Safari later the same day, on the page of an Azure service.
 - Scenario R4, Backstage in Safari, has not been run. The portal did render in Safari in the sessions of 2026-12-25 and 2026-12-26.
 - Connection Secrets are plaintext Kubernetes Secrets. External Secrets is the deferred production path (ADR-0002).
 - Policies for an `xcluster` type wait for that type.
