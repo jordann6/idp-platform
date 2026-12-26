@@ -22,7 +22,30 @@ The GitOps signal reads failed or progressing, or the infrastructure signal says
 
 5. "Some of this service's resources are not ready yet" is normal during a first create.
 
-Do not create or edit the cloud resource by hand. The platform puts back what git says.
+Do not create or edit the cloud resource by hand. The platform puts back what git says. The one exception is below.
+
+### On Azure the first release failed and stays failed
+
+The platform does not get out of this by itself, although the message says that the provider retries it. The Container App is in state Failed, and the provider cannot read it any more. A common cause is that ECR Public limited the anonymous pull of the image.
+
+1. See the state and the cause.
+
+        az containerapp show -n idp-<team>-<name> -g rg-idp-platform-us-east-apps --query properties.provisioningState -o tsv
+        kubectl -n <team> describe containerapp.containerapp.azure.m.upbound.io
+
+2. If the pull was limited, pull the image once through the registry cache, and repeat until it works. `<image>` is the image of the claim without `public.ecr.aws/`, digest included.
+
+        az acr login -n <registry>
+        docker pull --platform linux/amd64 <registry>.azurecr.io/ecr-public/<image>
+
+3. Retire the claim with a reviewed pull request. If it is the team's last claim, the prune below is needed.
+4. If the removal hangs on `ResourceNotProvisioned`, the operator deletes the failed app by hand. Check the name first. Only do this for an app that was never released, because it has served nobody yet.
+
+        az containerapp delete -n idp-<team>-<name> -g rg-idp-platform-us-east-apps
+
+5. When the claim is gone, bring it back with a second pull request.
+
+Run live once, on 2026-12-25 (ADR-0029).
 
 ## The new release does not become ready
 
