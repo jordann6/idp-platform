@@ -20,9 +20,11 @@ const states = new Map();
 let server;
 let url;
 export async function start() {
-  server = createServer((req, res) => {
+  server = createServer(async (req, res) => {
     const [, key, ...path] = req.url.split('/');
     const s = states.get(key);
+    // At zero until the first request, which every request then waits for.
+    if (s.config.wakesIn) { s.awakeAt ??= Date.now() + s.config.wakesIn; await new Promise((r) => { setTimeout(r, s.awakeAt - Date.now()); }); }
     const p = path.join('/');
     const merged = existsSync(join(s.dir, 'merged-7')) ? (Date.now() - Number(readFileSync(join(s.dir, 'merged-7'), 'utf8'))) / 1000 : -1;
     const send = (code, body) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(body)); };

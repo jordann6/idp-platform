@@ -94,6 +94,11 @@ describe('live path', { concurrency: PARALLEL }, () => {
       assert.equal(r.report.result, 'fail');
     });
   }
+  test('a service at zero is woken before the first read and before the first write', async () => {
+    const [b4, b1] = await Promise.all([run(args.B4('azure'), { wakesIn: 6000 }), run(args.B1('gcp'), { wakesIn: 6000 })]);
+    assert.equal(b4.report.result, 'pass', b4.why);
+    assert.deepEqual(open(b1), [], b1.why);
+  });
   test('B2 changes digest and size, scales to zero and wakes', async () => {
     const r = await run(args.B2('azure'));
     assert.deepEqual(open(r), ['service page'], r.why);

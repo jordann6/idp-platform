@@ -17,6 +17,10 @@ import { now } from './record.mjs';
 
 const parse = (text) => github.yaml().parse(text);
 const code = (url, options) => fetch(url, { signal: AbortSignal.timeout(5000), ...options }).then(async (r) => ({ status: r.status, body: await r.text() }), () => ({ status: 0, body: '' }));
+// A service at zero answers only once it runs again, 9.2s on Azure on
+// 2026-12-26. So the first request after a quiet time gets longer. The polls
+// keep their 5s, because a slow answer there is a finding.
+const asleep = () => ({ signal: AbortSignal.timeout(90000) });
 const tries = (ctx, n) => Math.ceil(n * ctx.limits.patience);
 const seen = (ctx, what, r) => { if (!r.ok) throw new Stop(what, r.error); return r.data; };
 
@@ -71,7 +75,7 @@ const baseline = (healthy) => ({
     ctx.rec.run.known.APP_HOST = new URL(c.url).hostname;
     ctx.rec.run.revisionBefore = healthy ? s.ready : s.latest;
     ctx.rec.run.deployment = seen(ctx, 'the claims have no readable UID', await cluster.deployment(ctx.target));
-    const row = await code(`${ctx.url}/items/${ctx.rowId}`);
+    const row = await code(`${ctx.url}/items/${ctx.rowId}`, asleep());
     if (row.status !== 200) throw new Stop(`row ${ctx.rowId} does not read back, HTTP ${row.status}`);
     ctx.rec.save();
   },
@@ -162,6 +166,9 @@ const writeRow = {
   async run(ctx) {
     const name = `${ctx.rec.run.scenario}-${ctx.target.cloud}`.toLowerCase();
     gate(ctx, 'apply');
+    // In B1 nothing has asked the service for minutes. A read wakes it, because
+    // a write that ran out of time may still have been stored.
+    await code(`${ctx.url}/healthz/ready`, asleep());
     const w = await code(`${ctx.url}/items`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name }) });
     if (w.status !== 201) { ctx.rec.observe('row', { ok: w.status > 0, data: { op: 'write', status: w.status, name }, error: 'no answer' }); return; }
     const { id } = JSON.parse(w.body);
@@ -335,7 +342,7 @@ export const STEPS = {
           if (r.ok && r.data.instances === 0) break;
           await ctx.pause(30);
         }
-        const r = await code(`${ctx.url}/healthz/ready`, { signal: AbortSignal.timeout(90000) });
+        const r = await code(`${ctx.url}/healthz/ready`, asleep());
         ctx.rec.observe('wake', { ok: r.status > 0, data: { status: r.status }, error: 'no answer' });
       },
     },
