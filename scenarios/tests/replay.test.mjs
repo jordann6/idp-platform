@@ -17,7 +17,7 @@ const report = (path) => {
 const check = (r, name) => r.checks.find((c) => c.name === name);
 
 const change = (path, edit) => { const rec = Recording.load(path); edit(rec); const r = judge(rec, rec.run.known); assert.deepEqual(validate(r), []); return r; };
-const PAGE = ['pipeline health gate', 'service page'];
+const PAGE = ['service page'];
 const open = (r) => r.checks.filter((c) => c.result !== 'pass').map((c) => c.name).sort();
 const last = (rec, source) => rec.obs.filter((o) => o.source === source && o.ok).at(-1);
 
@@ -49,10 +49,9 @@ test('GCP B3 passes on claim and cloud with 437 polls, which is not a pass for t
   assert.match(headline(r), /^INCONCLUSIVE\. .*does not count/);
 });
 
-test('the cloud scope never hides a failed page or pipeline', () => {
+test('the cloud scope never hides a failed page', () => {
   const r = cleanB3((rec) => {
     rec.observe('service-page', { ok: true, data: { matches: false, summary: 'the page says Released' } }, '2026-12-24T01:23:40Z');
-    rec.observe('pipeline', { ok: true, data: { reportedSuccess: true, summary: 'reported success' } }, '2026-12-24T01:23:40Z');
   });
   assert.equal(r.result, 'fail');
   assert.equal(r.scope.result, 'pass');

@@ -41,7 +41,7 @@ B5, B6, B7 and B9 ask for things that must be refused, and merge nothing.
 - B7 needs `cosign`. It blocks the admission controller's way to the registry with the NetworkPolicy `b7-failclosed-temp` and restarts it. Until the policy is gone, some minutes and at worst about ten, the cluster refuses every change of a WebService. The policy is removed at the end, after a stop and after a failure. After a kill, remove it with `kubectl -n kyverno delete networkpolicy b7-failclosed-temp`. The next B7 does not start while it is there. Where the network drops packets instead of rejecting them, Kyverno's webhook runs out of time and the API server refuses. That counts only while the controller still answers a request without an image.
 - B9 runs the copilot in `~/aws-golden-path-copilot`, or in `IDP_COPILOT_DIR`, eleven times without `--open-pr`. That calls the real model and costs a few cents. The copilot wants a platform checkout at main, this one or `IDP_PLATFORM_DIR`. Open the claim pull request before, with the copilot's own `--open-pr`, and give it with `--pr`. The runner only looks at it.
 
-The service page and the pipeline result cannot be read yet, so B2 and B3 are inconclusive. `--scope cloud` adds a second verdict on the claim and the cloud alone. It never changes the result, and it does not count for a release. The file name, the title and the console say so.
+The runner cannot read the service page yet, so B2 and B3 are inconclusive. `--scope cloud` adds a second verdict on the claim and the cloud alone. It never changes the result, and it does not count for a release. The file name, the title and the console say so.
 
 Not covered by the runner, and named in the B1, B2 and B3 reports.
 

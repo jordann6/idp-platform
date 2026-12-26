@@ -103,5 +103,5 @@ export async function run(args, config = {}, { signal, prepare, then, change, en
   return r;
 }
 
-export const ONLY_PAGE = ['pipeline health gate', 'service page'];
+export const ONLY_PAGE = ['service page'];
 export const open = (r) => r.report.checks.filter((c) => c.result !== 'pass').map((c) => c.name).sort();

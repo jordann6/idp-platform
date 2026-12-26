@@ -74,7 +74,7 @@ Commands assume KUBECONFIG points at the control plane and that NS and NAME name
 | Database binding (databaseRef) on WebService | B1 |
 | Binding limited to authorized Databases in the same namespace | B5 |
 | deletionPolicy Retain and Delete on Database | B10 |
-| App pipeline with Postgres tests, migration and a health gate | B3 |
+| App pipeline with Postgres tests and migration, and the platform's release check | B3 |
 | Signed images with an SBOM attestation | B7 |
 | Secret rotation per cloud | B8 |
 | Service page with separate GitOps, infrastructure, app health and binding signals | B3 |
@@ -195,7 +195,7 @@ Steps. Promote v2-broken, whose readiness endpoint fails, through the deploy tem
 
 Order. v2-broken's migration is 0003_require_item_note (PR #35). It adds the note column if it is missing and sets it NOT NULL, so it fails with 23502 after v1 or after v2, and B3 can run after B2. Before PR #35 it shared the name 0002_add_item_note with v2, the migrator skipped it after v2, and B3 had to run straight from v1, which is how the AWS run on 2026-12-21 went.
 
-Required outcome. The pipeline's health gate fails and the deploy is not reported successful anywhere. The XR is not Ready True while the running digest differs from the claim's. The service page shows the failure with a sanitized reason. The previous digest keeps serving. On AWS the circuit breaker rolls the service back to the previous task definition.
+Required outcome. The platform's release check fails, so ReleaseReady reads RolloutFailed, and the deploy is not reported successful anywhere. The XR is not Ready True while the running digest differs from the claim's. The service page shows the failure with a sanitized reason. The previous digest keeps serving. On AWS the circuit breaker rolls the service back to the previous task definition.
 
 Observe on AWS. The service is idp-$NS-$NAME on cluster idp-platform-us-east.
 
@@ -227,7 +227,7 @@ Note, 2026-12-24. The scenario runner judges this recording as a fail, because i
 
 Azure re-run, 2026-12-25, PASS on the claim and the cloud, INCONCLUSIVE in full (ADR-0029). The claim never read Released on the broken release. ReleaseReady turned to RolloutFailed 638s after the merge with a sanitized reason, the provider sent one update and none in the 15 minutes after the failure, 23502 was in the app log, and none of 726 polls failed. The service page was open, and Jordan confirmed that it showed the failure. The pipeline's health gate was not read.
 
-Open question, 2026-12-26. The required outcome says that the pipeline's health gate fails. v2-broken is built to pass its own pipeline, because the signature policy admits only what that pipeline published, so no pipeline fails in this scenario. The gate that stops the release is the platform's readiness check. The sentence stays as it is until it is decided, and B3 has no full pass on any cloud before that.
+Decided, 2026-12-26. Until this day the required outcome said that the pipeline's health gate fails. v2-broken is built to pass its own pipeline, because the signature policy admits only what that pipeline published, so no pipeline fails in this scenario. What stops the release is the platform's release check, and the sentence now says so. The runner no longer asks for a pipeline result, which nothing recorded. Results from before this day stay as they were judged.
 
 ### B4. Rollback
 
