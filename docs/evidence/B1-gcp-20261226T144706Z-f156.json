@@ -1,0 +1,30 @@
+{
+  "apiVersion": "scenario.platform.jordandesigns.io/v1",
+  "kind": "ScenarioReport",
+  "runId": "20261226T144706Z-f156",
+  "commit": "76ca2a6aefe8b85c6f5692c8f96efa2fb93922b5",
+  "environment": "dev",
+  "cloud": "gcp",
+  "scenario": "B1",
+  "startedAt": "2026-12-26T14:47:06.677Z",
+  "finishedAt": "2026-12-26T14:47:10.165Z",
+  "result": "inconclusive",
+  "checks": [
+    {
+      "name": "started",
+      "expected": "the change was merged",
+      "observed": "stopped at step 1, the pull request also changes backstage/catalog/resources/team-data/stock-api.webservice.yaml",
+      "result": "not-observed",
+      "evidence": [
+        "run.json"
+      ]
+    }
+  ],
+  "timings": [],
+  "cleanup": {
+    "result": "not-run",
+    "leftovers": [],
+    "reason": "the scenario leaves the service in place and created nothing else"
+  },
+  "sanitized": true
+}

@@ -16,6 +16,9 @@ Context. The scenario runner cannot read the Backstage service page, so B2 and B
 
 Decision.
 1. Screenshots that Jordan took during the live run are the evidence for the service page part of B2 and B3. The runner's verdict on the claim and the cloud must be PASS. The report still says INCONCLUSIVE in full, and no past result is rewritten. The one exception is the Azure B3 run of 2026-12-25, where Jordan's confirmation that the open page showed the failure is the evidence. It is a confirmation and not a screenshot, it counts for that run only, B3 is not rerun for it, and the report stays INCONCLUSIVE in full. Later the same day Jordan decided that no more screenshots are taken. For later runs, AWS included, Jordan's confirmation during the run of what the open page showed is the evidence, and the record names it as that. It is weaker than a screenshot, because nobody can look at it again. A run with neither has no evidence for the page.
+
+   One exception was made by Jordan on 2026-12-26 for B2 on AWS. Jordan did not look at the page during the B2 run. The look at 18:06Z, after B8 and not during B2, counts for B2 on AWS, because the page showed the same image and size that B2 had deployed. It is a confirmation and not a screenshot, it counts for that run only, and the report stays INCONCLUSIVE in full. The page then showed revision 17, which B8 made, as released, with the requested and the running image equal, four signals ok, the scorecard, and the cost estimate with its price date.
+
 2. A failed first create on Azure stays a known gap in release 1. It needs a delete by hand after the steps in docs/runbooks/webservice.md, and warming the registry cache before a first claim prevents the one cause seen so far. The automatic cleaner (pull request #113) stays open for release 2, because it adds a right to delete container apps and is not proven live. A new digest does not fix this case, and neither does a retry by the provider.
 3. `finish` does not change. It accepts a database merge made by hand only when the runner had started that merge and the pull request was merged at the commit the runner checked.
 
@@ -281,7 +284,7 @@ What it showed beside the scenarios. For about 3 seconds after Argo CD applied a
 
 GCP live session, 2026-12-26. team-data, with the database orders-c and the service orders-api, by the scenario runner. #115 made the database. Every report is in docs/evidence.
 
-- B1 FAIL, 12 of 13 checks. #116 made the service and #117 moved it to v1. The Secret Manager Secret had no PolicyReport. Kyverno's reports controller had looked up the kinds of its policies at 09:46:05Z, and the provider brought that kind at 09:47:41Z. After the run the controller was restarted by hand, and the report came within a minute with no failure. #118 restarts the controller at the end of every provider target. That has not run live. The Flexible Server report that was missing on Azure may have the same cause, which was not checked.
+- B1 FAIL, 12 of 13 checks. #116 made the service and #117 moved it to v1. The Secret Manager Secret had no PolicyReport. Kyverno's reports controller had looked up the kinds of its policies at 09:46:05Z, and the provider brought that kind at 09:47:41Z. After the run the controller was restarted by hand, and the report came within a minute with no failure. #118 restarts the controller at the end of every provider target. It first ran live later the same day (below). The Flexible Server report that was missing on Azure may have the same cause, which was not checked.
 - B2 PASS on the claim and the cloud. #119 moved the claim to v2 and to size medium. Ready 21s after the merge, none of 17 polls failed, scaled to zero and woke.
 - B3 PASS on the claim and the cloud. #120 moved the claim to v2-broken and merged at 11:10:17Z. RolloutFailed came 304s after the merge. The provider sent one update and none in the 15 minutes after the failure, none of 490 readings carried a cloud identifier, 23502 was in the app log, and none of 584 polls failed.
 - B4 PASS. #121 went back to v2, ready after 17s, and none of 16 polls failed.
@@ -293,6 +296,34 @@ GCP live session, 2026-12-26. team-data, with the database orders-c and the serv
 What it showed about the Status page. On a failed release Infrastructure and Database still read progressing, and the Database text speaks of old credentials. The page leaves out why the release failed. The scorecard says that health checks pass, which is true of the old release that still serves, and the page does not say so. For 2 seconds before RolloutFailed the claim said that the update is retried. The Service template refuses a database that the catalog has not read yet with a message that does not say so.
 
 Still open on 2026-12-26, after the GCP session. Release 1 waits for a clean B1 and B10 on GCP and on Azure, a fix of the failed first create on Azure, and the AWS session with B9. Later the same day Jordan decided to keep the failed first create as a known gap, so it no longer holds release 1 (ADR-0032).
+
+Live session of 2026-12-26, later the same day, GCP part. team-data again, first to close what the GCP session had left open, then on a second deployment with the database stock and the service orders-api.
+
+- The first retirement was closed. `finish` ran with the cluster up and B10 passed, 12 of 12 checks, at 14:29Z. It accepted the inconclusive B2 and B3, and the B1 it relied on is the failed one.
+- The restart from #118 ran live for the first time, inside `make gcp-provider` and `make aws-provider`.
+- B1 INCONCLUSIVE, an operator mistake. The service was named stock-api and the runner only knows orders-api. It stopped at step 1 and merged nothing. The report is kept.
+- B1 PASS, 13 of 13 checks. There were 6 PolicyReports with no failure, each of the 3 covered resources had its report, and the first working release was ready in 24s. It replaces the FAIL above.
+- B10 PASS, 12 of 12 checks, through `finish`. The database removal took 158s. B2, B3, B4 and B8 were accepted without evidence, because their reports are about another deployment of the service.
+- The internal address that Cloud Run had kept reserved after the GCP session was released by Google by itself.
+- Memory. Loading the AWS providers took the node to 84 percent for about two minutes, then it fell to 70 by itself. No pod restarted. The rule stays that nothing new starts above 80 percent.
+
+AWS part of the same session. team-demo, with the database stock and the service orders-api, by the scenario runner. This was the runner's first time on AWS.
+
+- B1 PASS, 13 of 13 checks. First working release in 204s, and 9 PolicyReports with no failure for 6 covered resources. The first-release checker of the 2026-12-24 amendment ran live for the first time, and the claim never read released before the cloud was ready.
+- B5, B6 and B7 PASS, 12 of 12, 20 of 20 and 8 of 8 checks. B7 included fail-closed.
+- B2 PASS on the claim and the cloud. Ready after 202s, none of 100 polls failed. Nobody looked at the page during the run, and the exception in ADR-0032 applies.
+- B3 PASS on the claim and the cloud. RolloutFailed after 455s, one update and none after the failure, none of 663 polls failed. Jordan confirmed the failed state and its cause text on the page at 17:33Z.
+- B9 FAIL, 10 of 11. A request for cost center cc-9999 became a proposal and not a question. The claim kept the team's own cost center, so no rule was bypassed, but the wish was dropped without a word. aws-golden-path-copilot #8 fixes it with a fixed check that does not rely on the model. The rerun PASSED, 11 of 11. Pull request #142, the copilot's test, was closed without a merge.
+- B4 PASS. Ready after 234s, none of 114 polls failed.
+- B8 PASS with no failed poll of 152. Ready after 254s. The run of 2026-12-23 had about 69 seconds of failed requests, and one run without them does not rule them out.
+- B10 PASS, 12 of 12 checks, through `finish`, with B2 and B3 accepted as inconclusive. The database removal took 120s.
+- Memory reached 77 percent once before B9.
+- The label column of the Status page was too narrow next to long texts in Safari. The theme lets table cells break inside words. Fixed after the session, tested offline.
+
+B2 and B3 read inconclusive in full on every cloud, because the runner cannot read the page (ADR-0032). Release 1 now still waits for B1 and B10 on Azure.
+
+The teardown ran from 18:21Z to 18:29Z, by script for the first time. The ingress (36 resources), the control plane and the egress (7) went without a manual step. AWS, Azure and GCP were then asked what was left in 22 questions, and each answered with nothing.
+
 
 Consequences. Phase 3's offline work starts with the network and endpoint gaps above and the XRD fields (databaseRef, deletionPolicy, credentialGeneration), then builds decisions 1 to 3 as taken. The table rows become offline render cases where they can (no valueWo, recoveryWindowInDays 0, SecretVersion deletionPolicy DELETE, triggers present, vpcAccess present), so a regression fails CI before any session.
 
@@ -383,7 +414,7 @@ Context. The v2 plan estimates 21 to 32 sessions and a $100 ceiling, alongside a
 
 Decision.
 
-- Release 1 is every offline scenario (O1 to O7), every platform scenario (P1 to P5), and every blocking scenario (B1 to B10) passing on AWS, GCP and Azure.
+- Release 1 is every offline scenario (O1 to O7), every platform scenario (P1 to P5), and every blocking scenario (B1 to B10) passing on AWS, GCP and Azure. Amended by Jordan on 2026-12-26. B9 counts once, from AWS, and is not run for the other two teams. It tests the copilot and the protection of `main`, which are the same for every team, and leaving out the other two runs saves time. What it leaves unproven is the copilot with the live model for a team on GCP or Azure. Its claims for those clouds are tested offline.
 - Release 2 is R1 (controller outage), R2 (full restore and rebuild with live apps and databases), R3 (Composition upgrade through a canary), and R4 (Backstage in Safari). R4 is added here because a browser bug touches no control and no cloud.
 - Restore is split. P5 restores an empty platform, with one verify resource per cloud, and proves the issuer and JWKS survive. It stays in release 1 as the Phase 2 exit, because every federated identity depends on it and it costs almost nothing. R2 repeats the restore with live apps and databases and adds the rebuild from git with no snapshot, the only live proof of re-adoption by name on GCP and Azure.
 - The cut is decided once, at the start of Phase 6. If Phases 1 to 5 took more than 19 sessions, or cloud spend has passed $50, release 2 scenarios are deferred. Otherwise they run in Phase 6 after the blocking suite. 19 is the midpoint of the plan's estimate for those phases and $50 the top of its expected spend.

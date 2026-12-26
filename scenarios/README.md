@@ -33,6 +33,8 @@ There is no step for the final teardown. Stopping the control plane and the shar
 
 All ten run on aws, azure and gcp.
 
+The service must be named `orders-api`, in `team-demo` on aws, `team-ops` on azure and `team-data` on gcp. The runner knows no other name (`scenarios/lib/cluster.mjs`), and B1 stops at its first step without a merge. The database name is free and goes into B1 with `--database`.
+
 B5, B6, B7 and B9 ask for things that must be refused, and merge nothing.
 
 - Every creation is a server dry run. The API server and the policies judge it in full and nothing is stored. A refusal counts only when it names who refused, and a policy only when it says that its rule failed. A webhook that is down, a policy that could not judge or a lost connection is not observed. Next to the refusals each scenario sends a valid request, which has to be admitted.

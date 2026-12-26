@@ -1,0 +1,122 @@
+{
+  "apiVersion": "scenario.platform.jordandesigns.io/v1",
+  "kind": "ScenarioReport",
+  "runId": "20261226T175705Z-347a",
+  "commit": "402ed3551077bfb60b7d0751c26579ca67e447a0",
+  "environment": "dev",
+  "cloud": "aws",
+  "scenario": "B8",
+  "deployment": "dd9abaf18a6f",
+  "startedAt": "2026-12-26T17:57:05.595Z",
+  "finishedAt": "2026-12-26T18:06:33.675Z",
+  "result": "pass",
+  "checks": [
+    {
+      "name": "rotation order",
+      "expected": "password, database user, secret store, then status, each reach generation 2",
+      "observed": "password 18:01:14Z, databaseUser 18:02:18Z, store 18:02:50Z, status 18:02:50Z",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#rotation"
+      ]
+    },
+    {
+      "name": "runtime on the new credential",
+      "expected": "the cloud shows a new ready revision",
+      "observed": "revision 17 ready 254s after the merge",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#cloud"
+      ]
+    },
+    {
+      "name": "claim agrees with the cloud",
+      "expected": "not Ready and not Released until the cloud is ready on the change",
+      "observed": "the claim never read ready or released before the cloud was ready",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#claim",
+        "obs.jsonl#cloud"
+      ]
+    },
+    {
+      "name": "good at the end",
+      "expected": "the last cloud and claim readings both show the release ready",
+      "observed": "cloud latest 17, ready 17, claim Ready True, Released",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#cloud",
+        "obs.jsonl#claim"
+      ]
+    },
+    {
+      "name": "row on the new credential",
+      "expected": "a new row is written and read back",
+      "observed": "write HTTP 201, read HTTP 200",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#row"
+      ]
+    },
+    {
+      "name": "earlier row",
+      "expected": "row 1 reads back",
+      "observed": "HTTP 200 at 18:05:28Z",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#row"
+      ]
+    },
+    {
+      "name": "old password refused",
+      "expected": "accepted before the rotation, and every attempt after it refused with 28P01",
+      "observed": "1 refusal(s) with 28P01 for 1 attempt(s), 0 accepted after",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#old-password",
+        "logs/old-password.json"
+      ]
+    },
+    {
+      "name": "outage measured",
+      "expected": "polls cover the whole rotation, and any failures are counted",
+      "observed": "0 of 152 polls failed, longest gap 12s",
+      "result": "pass",
+      "evidence": [
+        "polls.jsonl"
+      ]
+    },
+    {
+      "name": "clocks",
+      "expected": "this computer is within 30s of GitHub, corrected, and does not drift",
+      "observed": "0.191s apart at the start, 0.683s at the end",
+      "result": "pass",
+      "evidence": [
+        "run.json"
+      ]
+    }
+  ],
+  "timings": [
+    {
+      "name": "rotation",
+      "startEvent": "rotation pull request merged",
+      "endEvent": "new revision ready in the cloud",
+      "seconds": 254
+    }
+  ],
+  "availability": {
+    "polls": 152,
+    "failed": 0,
+    "longestGapSeconds": 12,
+    "firstFailure": null,
+    "lastFailure": null
+  },
+  "findings": [
+    "not covered by the runner, that no secret value is in Git, Terraform state or a pull request"
+  ],
+  "cleanup": {
+    "result": "clean",
+    "leftovers": []
+  },
+  "sanitized": true
+}

@@ -22,7 +22,7 @@ The control plane runs only during a session, because the NAT gateway and the in
 
         kubectl -n argocd annotate application --all argocd.argoproj.io/refresh=hard --overwrite
 
-6. `make cp-memory`. Load one cloud's providers at a time. Add the next cloud under 70 percent, and start nothing new above 80.
+6. `make cp-memory`. Load one cloud's providers at a time. Add the next cloud under 70 percent, and start nothing new above 80. A provider load can pass that line for a short time. On 2026-12-26 loading the AWS providers took the node to 84 percent for about two minutes, then it fell to 70 by itself and no pod restarted. Wait for it to fall before the next step.
 7. Before the first deploy on a cloud, install what it needs, in this order.
 
 | Cloud | Terraform root for the session | Then |
@@ -48,7 +48,7 @@ Every provider target ends with a restart of Kyverno's reports controller. It lo
 
 To end a session, go to [Tear down](#tear-down).
 
-Run live. Sessions on 2026-12-09, 12-15, 12-21, 12-23, 12-24, 12-25 and 12-26. The restart by hand was run on 2026-12-26 on GCP, and the missing report came within a minute. The restart inside the provider targets has not run live yet.
+Run live. Sessions on 2026-12-09, 12-15, 12-21, 12-23, 12-24, 12-25 and 12-26. The restart by hand was run on 2026-12-26 on GCP, and the missing report came within a minute. The restart inside the provider targets ran live on 2026-12-26, on GCP and on AWS.
 
 ### While scenarios run
 
@@ -131,7 +131,7 @@ Run live. The restore on 2026-12-09, on a platform with one verify resource per 
 
 | What | How | Effect |
 |---|---|---|
-| A database password | A pull request that raises `credentialGeneration` by one in the Database claim | The services restart on the new password. AWS had about 69 seconds of failed requests in the live run, and Azure 63 seconds in one of two |
+| A database password | A pull request that raises `credentialGeneration` by one in the Database claim | The services restart on the new password. AWS had about 69 seconds of failed requests in the run of 2026-12-23 and no failed poll on 2026-12-26, and Azure 63 seconds in one of two. Expect that there can be failed requests |
 | A GitHub App key, for Backstage or the copilot | Make a second key in the App's settings, replace the file in `~/.config/idp-platform`, mode 600, then load it and delete the old key. For Backstage, `make backstage-github-apps`, then restart it | None if the old key is deleted last |
 | The GitHub sign-in secret | A second client secret in the OAuth app, replace the file, `make backstage-oauth`, then restart Backstage | None if the old secret is deleted last |
 | Status API tokens | Nothing. They live 10 minutes and are asked for each time | |
@@ -197,7 +197,7 @@ The order matters. Crossplane has to run until the clouds have deleted everythin
    - Databases with `Retain`, and their secrets.
    - Backups of deleted databases, and on Azure the deleted vault secrets that wait to be purged.
    - The repositories and images of retired services. `scripts/check-scaffolded-repos.sh` lists them. Remove one with `gh repo delete idp-platform-apps/<team>.<name>` and `make ecr-public-clean SERVICE=<team>.<name>`.
-   - After a B10 by the runner, remove the repository and its images as above, then run `node scenarios/run.mjs finish <recording directory>`. `gh` has to be logged in as it was before the removal. **Do this before step 5**, because `finish` reads the cluster and step 5 removes provider kinds that it lists. On 2026-12-26 it ran after the stop and was inconclusive.
+   - After a B10 by the runner, remove the repository and its images as above, then run `node scenarios/run.mjs finish <recording directory>`. `gh` has to be logged in as it was before the removal. **Do this before step 5**, because `finish` reads the cluster and step 5 removes provider kinds that it lists. On 2026-12-26 it ran after the stop and was inconclusive. It passed when it was run again with the cluster up.
 5. Remove the shared runtime of each cloud that was used.
 
 | Cloud | First | Then destroy |
@@ -221,10 +221,10 @@ The order matters. Crossplane has to run until the clouds have deleted everythin
         gcloud sql instances list --project <project> --format 'value(name)'
         gcloud compute addresses list --project <project>
 
-   The last list is never empty. The range whose name ends in `-psa` belongs to `bootstrap/gcp/network`, stays, and must not be deleted. The list can also show an internal address that Cloud Run made itself. One was still reserved after the session of 2026-12-26.
+   The last list is never empty. The range whose name ends in `-psa` belongs to `bootstrap/gcp/network`, stays, and must not be deleted. The list can also show an internal address that Cloud Run made itself. One was still reserved after the GCP session of 2026-12-26, and Google had released it by itself later that day.
 
 What stays costs about $4 a month. It is the stopped instance's disk, its key and buckets, and the private DNS zone in Azure, beside the networks, vault and identities that cost nothing. The workflow `session-ttl.yml` looks every hour for a session that was forgotten.
 
 To remove the platform for good, destroy the standing roots in the reverse order of the bootstrap. The snapshots and the identity backup go with `aws/control-plane`, and after that nothing can be restored.
 
-Run live. Steps 1 to 8 on 2026-12-15, 12-21, 12-23, 12-24 and 12-26, with the clouds each session used. The Azure environment can take 25 minutes to go. Removing the platform for good was never run.
+Run live. Steps 1 to 8 on 2026-12-15, 12-21, 12-23, 12-24 and 12-26, with the clouds each session used. The Azure environment can take 25 minutes to go. The teardown of the AWS and GCP session on 2026-12-26 took 8 minutes, and no reserved Cloud Run address was left at the end. Removing the platform for good was never run.

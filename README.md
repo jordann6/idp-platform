@@ -14,9 +14,9 @@ A team needs a web service and a database. On three clouds that means three sets
 
 Release 1 is not done. [docs/results.md](docs/results.md) is built by a script from the reports of the scenario runner, failed runs included. [docs/acceptance.md](docs/acceptance.md) says what each scenario requires.
 
-- **Azure and GCP.** B4 to B8 pass. B2 and B3 pass on the claim and the cloud and read inconclusive in full, because the runner cannot read the service page. [docs/acceptance.md](docs/acceptance.md) says what counts as evidence for that page. B1 is inconclusive on Azure and failed on GCP. B10 is inconclusive on both.
-- **AWS.** The scenario runner has not run any scenario on AWS. Some scenarios passed by hand in earlier sessions on older code, and they are described in [docs/acceptance.md](docs/acceptance.md).
-- **The copilot abuse test, B9,** has never run live.
+- **AWS and GCP.** B1, B4 to B8 and B10 pass. B2 and B3 pass on the claim and the cloud and read inconclusive in full, because the runner cannot read the service page. [docs/acceptance.md](docs/acceptance.md) says what counts as evidence for that page, and names the one exception made for B2 on AWS. On GCP, B1 and B10 passed on a second deployment of the day, and that B10 accepted B2, B3, B4 and B8 without evidence, because those reports are about the first deployment.
+- **Azure.** B4 to B8 pass, and B2 and B3 read as on the other clouds. B1 and B10 are inconclusive, and release 1 still waits for them.
+- **The copilot abuse test, B9,** failed its first run on 2026-12-26 and passed the rerun after a fix in the copilot. Both runs are on the AWS team, and B9 counts once for all three clouds.
 
 ## From a request to a running service
 
@@ -32,7 +32,7 @@ Release 1 is not done. [docs/results.md](docs/results.md) is built by a script f
 | 8. Deploy | Runs **Deploy a built image** with the digest from the CI job summary | One more reviewed pull request that changes only the image |
 | 9. A broken release | Reads the failed state | The claim reads `RolloutFailed` and the earlier release keeps serving. The page gives a fixed text for the cause where it knows one, and otherwise says that the release did not become ready. The causes have only been tested offline |
 | 10. Rollback | Runs the deploy template with the previous digest | A reviewed pull request. It changes the image, not the data, so a migration that already ran stays |
-| 11. Rotation | Opens a pull request that raises `credentialGeneration` | The database password changes and the service restarts on it. AWS (about 69 seconds, by hand, older code) and Azure (63 seconds in one of two runs) had failed requests. On GCP no poll failed, with up to 9 seconds between polls |
+| 11. Rotation | Opens a pull request that raises `credentialGeneration` | The database password changes and the service restarts on it. AWS (about 69 seconds by hand on older code) and Azure (63 seconds in one of two runs) have had failed requests. No poll failed on AWS in the runner's run, with up to 12 seconds between polls, or on GCP, with up to 9 seconds |
 | 12. Retirement | Opens a pull request that deletes the claim and its catalog entry | Argo CD prunes it. A team's last claim needs one sync with prune by the operator. The repository and its images are removed by hand |
 
 [docs/runbooks/webservice.md](docs/runbooks/webservice.md) is for the team that owns a service, and every service in the catalog links to it.
@@ -74,7 +74,7 @@ There is no long-lived cloud credential anywhere in the platform.
 
 - **Crossplane providers and release checkers.** K3s is its own OIDC issuer. Discovery and JWKS sit in a private S3 bucket behind CloudFront. AWS IAM, Azure user-assigned identities and a GCP Workload Identity pool trust that one issuer (ADR-0001, ADR-0011).
 - **Apps.** Each service reads only its own secret with its own identity.
-- **GitHub.** Backstage uses two GitHub Apps with one-hour installation tokens, one that reaches only this repository and one that reaches only the organization for new services. The copilot has its own App. Its rights would be enough to merge, and the rule on `main` that requires a code owner's approval is what stops it, because its own review does not count as that approval. The live abuse test (B9) has not run. The Apps' private keys are stored secrets, loaded by hand and never in git.
+- **GitHub.** Backstage uses two GitHub Apps with one-hour installation tokens, one that reaches only this repository and one that reaches only the organization for new services. The copilot has its own App. Its rights would be enough to merge, and the rule on `main` that requires a code owner's approval is what stops it, because its own review does not count as that approval. The live abuse test (B9) passed on 2026-12-26 on its rerun, after a failed first run. The Apps' private keys are stored secrets, loaded by hand and never in git.
 - **CI.** Service repositories assume `idp-ci-publish` through GitHub OIDC, bound to the organization's numeric ID and `main` only. The role can push and tag images under `idp-platform-apps/*` and cannot delete anything.
 - **Sign-in.** GitHub OAuth, and only users who exist as catalog `User` entities can sign in.
 
@@ -101,14 +101,15 @@ Every decision, and every place where the abstraction leaks, is in [DECISIONS.md
 - **Azure said released and nothing ran.** On 2026-12-24 a broken release read Released on a revision that never became ready, because Azure reports an update as succeeded once it accepts it. A read-only checker now reads the ready revision. On 2026-12-25 the claim never read Released and turned to `RolloutFailed` after 638 seconds.
 - **A password rotation that rotated nothing.** On 2026-12-21 the status on AWS showed the new generation with no new secret version, because the field was write only. Each generation now has its own secret version (ADR-0029).
 - **A provider that fought the rollback.** ECS went back to the last good version and the provider applied the broken one again. A failed release is now applied once (ADR-0022).
-- **A policy that was enforced and left no proof.** On 2026-12-26 GCP B1 failed with no PolicyReport for a secret whose kind arrived after the reports controller had started. The provider targets now restart it. That has not run live.
+- **A policy that was enforced and left no proof.** On 2026-12-26 GCP B1 failed with no PolicyReport for a secret whose kind arrived after the reports controller had started. The provider targets now restart it. That ran live later the same day, and GCP B1 passed with a report for every resource a policy covers.
 - **A first create that stays failed.** On Azure a Container App whose first create fails cannot be read by its provider, so it is neither retried nor deleted. It is a known gap in release 1, with steps in the [runbook](docs/runbooks/webservice.md) (ADR-0032).
 - **Earlier leaks, each with its cause in DECISIONS.md.** A refused update left the old state live while reading Ready, so Compositions now fail closed. A new image never reached AWS because a task definition revision cannot be edited. Cross-resource references broke on AWS and are now ARNs read from the observed resource.
 
 ## Known gaps
 
 - The control plane runs only during a session, and Backstage is reachable only through a port-forward over the SSM tunnel.
-- The Status tab's cause for a failed release, its wording during a rollout and after a failure, and its scorecard detail changed after the last live session. They are tested offline and have not been seen on the cluster. After a failed release the Infrastructure and Database signals read unknown, and the scorecard's health check is about the release that still serves.
+- The Status tab's cause for a failed release was seen on the cluster on 2026-12-26, on AWS. So were its new wording during a rollout and the signals after a failure. The changed scorecard detail after a failure is tested offline and has not been confirmed live. After a failed release the Infrastructure and Database signals read unknown, and the scorecard's health check is about the release that still serves.
+- In Safari the label column of the Status tab was too narrow next to long texts on 2026-12-26. The fix is tested offline and has not been seen in Safari yet.
 - Scenario R4, Backstage in Safari, has not been run. The portal did render in Safari in the sessions of 2026-12-25 and 2026-12-26.
 - Connection Secrets are plaintext Kubernetes Secrets. External Secrets is the deferred production path (ADR-0002).
 - Policies for an `xcluster` type wait for that type.

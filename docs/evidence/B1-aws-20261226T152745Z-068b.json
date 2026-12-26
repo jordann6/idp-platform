@@ -1,0 +1,154 @@
+{
+  "apiVersion": "scenario.platform.jordandesigns.io/v1",
+  "kind": "ScenarioReport",
+  "runId": "20261226T152745Z-068b",
+  "commit": "1603aa68f8ae44191fd636ea0bfb25dd4d4a0ad0",
+  "environment": "dev",
+  "cloud": "aws",
+  "scenario": "B1",
+  "deployment": "dd9abaf18a6f",
+  "startedAt": "2026-12-26T15:27:45.142Z",
+  "finishedAt": "2026-12-26T15:44:18.224Z",
+  "result": "pass",
+  "checks": [
+    {
+      "name": "repository and pipeline",
+      "expected": "the repository exists with push protection, and CI published the image",
+      "observed": "exists true, push protection true, published true at 15:44:00Z",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#repository"
+      ]
+    },
+    {
+      "name": "Database ready",
+      "expected": "Ready and Synced",
+      "observed": "Ready True, Synced True at 15:44:11Z",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#database"
+      ]
+    },
+    {
+      "name": "WebService ready",
+      "expected": "Ready and Synced",
+      "observed": "Ready True, Synced True at 15:44:11Z",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#claim"
+      ]
+    },
+    {
+      "name": "running digest",
+      "expected": "the cloud serves a ready revision on the image this repository published",
+      "observed": "revision 12 ready 204s after the merge",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#cloud"
+      ]
+    },
+    {
+      "name": "claim agrees with the cloud",
+      "expected": "not Ready and not Released until the cloud is ready on the change",
+      "observed": "the claim never read ready or released before the cloud was ready",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#claim",
+        "obs.jsonl#cloud"
+      ]
+    },
+    {
+      "name": "good at the end",
+      "expected": "the last cloud and claim readings both show the release ready",
+      "observed": "cloud latest 12, ready 12, claim Ready True, Released",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#cloud",
+        "obs.jsonl#claim"
+      ]
+    },
+    {
+      "name": "region",
+      "expected": "the service and the database are in the region the region map names",
+      "observed": "the map says us-east-1, service us-east-1, database us-east-1 at 15:44:04Z",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#region"
+      ]
+    },
+    {
+      "name": "connection Secret",
+      "expected": "exactly the keys dbname, host, password, port, sslmode, username",
+      "observed": "keys dbname, host, password, port, sslmode, username at 15:44:04Z",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#connection-secret"
+      ]
+    },
+    {
+      "name": "cloud secret store",
+      "expected": "the store holds the credential",
+      "observed": "1 usable version(s) at 15:44:06Z",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#store"
+      ]
+    },
+    {
+      "name": "app identity",
+      "expected": "the app reads the credential as its own identity",
+      "observed": "own identity true, extra rights false at 15:44:09Z",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#identity"
+      ]
+    },
+    {
+      "name": "PolicyReports",
+      "expected": "each composed resource a policy covers has its own report, and none fails",
+      "observed": "9 report(s), 0 failure(s), 6 covered resource(s), each with its report at 15:44:10Z",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#policy"
+      ]
+    },
+    {
+      "name": "row round trip",
+      "expected": "a new row is written and read back",
+      "observed": "write HTTP 201, read HTTP 200",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#row"
+      ]
+    },
+    {
+      "name": "clocks",
+      "expected": "this computer is within 30s of GitHub, corrected, and does not drift",
+      "observed": "0.019s apart at the start, -0.053s at the end",
+      "result": "pass",
+      "evidence": [
+        "run.json"
+      ]
+    }
+  ],
+  "timings": [
+    {
+      "name": "first working release",
+      "startEvent": "deploy pull request merged",
+      "endEvent": "revision ready in the cloud",
+      "seconds": 204
+    }
+  ],
+  "findings": [
+    "not covered by the runner, composed kinds that no policy matches and that so have no report, Role, RolePolicy, Secret, SecretVersion, Usage",
+    "not covered by the runner, that the catalog entry of the new service is on main and shows in Backstage",
+    "not covered by the runner, that CI published through idp-ci-publish, and that the green run is the one that pushed the image",
+    "not covered by the runner, a first release on ECS that has no earlier deployment to fall back to, when it is broken"
+  ],
+  "cleanup": {
+    "result": "not-run",
+    "leftovers": [],
+    "reason": "the scenario leaves the service in place and created nothing else"
+  },
+  "sanitized": true
+}

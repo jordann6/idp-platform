@@ -1,0 +1,167 @@
+{
+  "apiVersion": "scenario.platform.jordandesigns.io/v1",
+  "kind": "ScenarioReport",
+  "runId": "20261226T150103Z-4961-finish-1",
+  "commit": "651a4832bdc0468f10f93699657153e528220875",
+  "environment": "dev",
+  "cloud": "gcp",
+  "scenario": "B10",
+  "deployment": "a702020ec4c2",
+  "startedAt": "2026-12-26T15:01:03.651Z",
+  "finishedAt": "2026-12-26T15:14:17.529Z",
+  "result": "pass",
+  "checks": [
+    {
+      "name": "both retirements merged",
+      "expected": "the service and the database pull request were merged",
+      "observed": "both merged",
+      "result": "pass",
+      "evidence": [
+        "run.json"
+      ]
+    },
+    {
+      "name": "inventory before",
+      "expected": "the service, database, secret and identity were each found in the cloud by name",
+      "observed": "service idp-team-data-orders-api, database idp-team-data-stock, secret idp-team-data-stock, identity idp-app-4fb6fc68112c",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#inventory-before"
+      ]
+    },
+    {
+      "name": "claims pruned",
+      "expected": "Argo removed both claims",
+      "observed": "none left at 15:14:03Z",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#claims"
+      ]
+    },
+    {
+      "name": "managed resources",
+      "expected": "none left in the namespace",
+      "observed": "none left at 15:14:05Z",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#managed"
+      ]
+    },
+    {
+      "name": "service gone",
+      "expected": "gone from the cloud, by the name it had before",
+      "observed": "idp-team-data-orders-api is gone at 15:14:09Z",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#inventory"
+      ]
+    },
+    {
+      "name": "database gone",
+      "expected": "gone from the cloud, by the name it had before",
+      "observed": "idp-team-data-stock is gone at 15:14:09Z",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#inventory"
+      ]
+    },
+    {
+      "name": "secret gone",
+      "expected": "gone from the cloud, by the name it had before",
+      "observed": "idp-team-data-stock is gone at 15:14:09Z",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#inventory"
+      ]
+    },
+    {
+      "name": "identity gone",
+      "expected": "gone from the cloud, by the name it had before",
+      "observed": "idp-app-4fb6fc68112c is gone at 15:14:09Z",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#inventory"
+      ]
+    },
+    {
+      "name": "nothing else left",
+      "expected": "no other resource of the team or orphaned app identity",
+      "observed": "none left at 15:14:09Z",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#inventory"
+      ]
+    },
+    {
+      "name": "sync policy",
+      "expected": "unchanged by the manual prune",
+      "observed": "unchanged at 15:14:09Z",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#sync-policy"
+      ]
+    },
+    {
+      "name": "orphan check",
+      "expected": "zero across GitHub, ECR Public and the catalog on main, and this service in none of them",
+      "observed": "this service is in none of them, 0 other orphan(s)",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#orphans"
+      ]
+    },
+    {
+      "name": "clocks",
+      "expected": "this computer is within 30s of GitHub, corrected, and does not drift",
+      "observed": "0.502s apart at the start, -0.323s at the end",
+      "result": "pass",
+      "evidence": [
+        "run.json"
+      ]
+    }
+  ],
+  "timings": [
+    {
+      "name": "database removal",
+      "startEvent": "database pull request merged",
+      "endEvent": "no managed resource left",
+      "seconds": 158
+    }
+  ],
+  "findings": [
+    "the operator accepted that B2 has no usable evidence, its reports are about another deployment of the service",
+    "the operator accepted that B3 has no usable evidence, its reports are about another deployment of the service",
+    "the operator accepted that B4 has no usable evidence, its reports are about another deployment of the service",
+    "the operator accepted that B8 has no usable evidence, its reports are about another deployment of the service"
+  ],
+  "accepted": [
+    {
+      "scenario": "B2",
+      "reason": "its reports are about another deployment of the service"
+    },
+    {
+      "scenario": "B3",
+      "reason": "its reports are about another deployment of the service"
+    },
+    {
+      "scenario": "B4",
+      "reason": "its reports are about another deployment of the service"
+    },
+    {
+      "scenario": "B8",
+      "reason": "its reports are about another deployment of the service"
+    }
+  ],
+  "basedOn": [
+    {
+      "scenario": "B1",
+      "runId": "20261226T145042Z-4036",
+      "result": "pass"
+    }
+  ],
+  "cleanup": {
+    "result": "clean",
+    "leftovers": []
+  },
+  "sanitized": true
+}
