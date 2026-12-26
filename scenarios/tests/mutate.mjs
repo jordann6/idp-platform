@@ -146,6 +146,8 @@ async function one([name, file, from, to, suite, test]) {
     writeFileSync(path, text.replace(from, () => to));
     const env = { ...process.env };
     delete env.NODE_TEST_CONTEXT;
+    // The named test may be in another shard.
+    delete env.SCENARIO_SHARD;
     const out = await new Promise((r) => {
       execFile(process.execPath, ['--test', '--test-reporter=tap', `--test-name-pattern=${test}`, join(dir, 'scenarios', 'tests', `${suite}.test.mjs`)], { env, maxBuffer: 1e8 }, (e, stdout) => r(stdout));
     });

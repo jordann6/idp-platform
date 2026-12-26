@@ -92,6 +92,6 @@ node --test scenarios/tests/*.test.mjs
 node scenarios/tests/mutate.mjs
 ```
 
-The first replays the runs of 2026-12-23 and 2026-12-24, and walks the live path against stand-ins for the CLIs. It takes a few minutes and needs no login. The second breaks one line at a time in a copy and checks that a test notices.
+The first replays the runs of 2026-12-23 and 2026-12-24, and walks the live path against stand-ins for the CLIs. It takes a few minutes and needs no login. CI splits it into shards with `SCENARIO_SHARD=i/n`, i from 0, and `shard.mjs` picks each shard's tests. Import `test` from there in a new test file, or every shard runs the whole file. The second breaks one line at a time in a copy and checks that a test notices.
 
 The GCP B3 replay fails on the sanitized reason. The first messages of that run carried the project ID until PR 64 was merged, and the runner counts them, while the acceptance text records the fix. The AWS B8 replay is inconclusive. The running app's own refusals with 28P01 are on file, but the throwaway's log, its login before the rotation, and the write and read of row 2 were not kept.

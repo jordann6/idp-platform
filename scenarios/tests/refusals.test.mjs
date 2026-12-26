@@ -1,5 +1,5 @@
 // B5, B6, B7 and B9 against stand-ins. Nothing real is reached.
-import { after, before, describe, test } from 'node:test';
+import { after, before, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -7,6 +7,7 @@ import { answer, approved, ownersOf } from '../lib/refusals.mjs';
 import { refusalJudges } from '../lib/refusal-judges.mjs';
 import { PASSWORD } from './fake-refusals.mjs';
 import { open, PARALLEL, run, start, stop } from './stand-in.mjs';
+import { test } from './shard.mjs';
 
 const args = {
   B5: (c) => ['B5', '--cloud', c, '--live', '--apply'],
