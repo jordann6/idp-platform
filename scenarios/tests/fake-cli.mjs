@@ -38,6 +38,8 @@ const V1 = `sha256:${'a'.repeat(64)}`;
 const V2 = `sha256:${'b'.repeat(64)}`;
 const repo = `idp-platform-apps/${team}.orders-api`;
 const image = (d) => `public.ecr.aws/x/${repo}@${d}`;
+// A new service runs the reference app until its first deploy.
+const startImage = (d) => (scenario === 'B1' ? image(d).replace(repo, 'idp-platform-apps/platform.reference-app') : image(d));
 const paths = [`claims/${team}/orders-api.webservice.yaml`, `backstage/catalog/resources/${team}/orders-api.webservice.yaml`, `claims/${team}/orders.yaml`, `backstage/catalog/resources/${team}/orders.yaml`];
 
 // B4 goes from V2 back to V1, B3 from V1 to V2. PR 7 is the change. In B10,
@@ -68,8 +70,8 @@ const repos = b10 && !pruned ? [...new Set([own, ...(c.repos ?? [])])].filter((r
 const meta = (name) => `metadata:\n  name: ${name}\n  namespace: ${team}\n`;
 const select = `  crossplane:\n    compositionSelector:\n      matchLabels:\n        platform.jordandesigns.io/cloud: ${cloud}\n`;
 const main = {
-  [paths[0]]: `kind: WebService\n${meta('orders-api')}spec:\n${select}  region: us-east\n  image: ${image(from)}\n  size: small\n  databaseRef:\n    name: orders\n`,
-  [paths[1]]: `metadata:\n  annotations:\n    platform.jordandesigns.io/image: "${image(from)}"\n    platform.jordandesigns.io/size: small\n`,
+  [paths[0]]: `kind: WebService\n${meta('orders-api')}spec:\n${select}  region: us-east\n  image: ${startImage(from)}\n  size: small\n  databaseRef:\n    name: orders\n`,
+  [paths[1]]: `metadata:\n  annotations:\n    platform.jordandesigns.io/repository: ${repo}\n    platform.jordandesigns.io/image: "${startImage(from)}"\n    platform.jordandesigns.io/size: small\n`,
   [paths[2]]: `kind: Database\n${meta('orders')}spec:\n${select}  size: small\n  deletionPolicy: ${c.deletionPolicy ?? 'Delete'}\n`,
   [paths[3]]: 'kind: Resource\n',
   'crossplane/environment/platform-regions.yaml': readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'crossplane', 'environment', 'platform-regions.yaml'), 'utf8').replaceAll(/^( {4}region: ).*$/gm, (l, p) => (c.mapSays ? `${p}${c.mapSays}` : l)),
@@ -126,7 +128,9 @@ if (tool === 'gh') {
     const pending = !has('asked') || age('asked') < (c.pendingFor ?? 0);
     if (!has('asked')) mark('asked');
     if (!pending || !c.pendingFor) mark('checked');
-    out(pending && c.pendingFor ? [] : [{ name: 'templates', bucket: 'pass' }, { name: 'other', bucket: 'skipping' }]);
+    // As CI does, an image of another repository than the service's own is refused.
+    const foreign = scenario === 'B1' && n === '7' && !head()[paths[0]].includes(`  image: ${image(to)}\n`);
+    out(pending && c.pendingFor ? [] : [{ name: 'templates', bucket: foreign ? 'fail' : 'pass' }, { name: 'other', bucket: 'skipping' }]);
   }
   if (is('pr merge')) { if (!is(' --admin')) die('GraphQL: Repository rule violations found\n\nAt least 1 approving review is required by reviewers with write access.\n (mergePullRequest)'); if (!is(`--match-head-commit ${sha}`)) die('GraphQL: Head branch was modified. Review and try the merge again. (mergePullRequest)'); if (c.mergeSays && (c.mergeSaysTimes ?? 1e6) >= count('refusals')) { mark('refused'); if (c.landsAfter) mark(`merged-${n}`, c.landsAfter); die(c.mergeSays); } mark(`merged-${n}`, c.slowMerge); await slow(c.slowMerge ?? 0); mark('merge-client-ended'); process.exit(0); }
   if (is('pr create')) out('https://github.com/x/y/pull/7\n');

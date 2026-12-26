@@ -119,6 +119,8 @@ const MUTATIONS = [
   ['owner-only', 'refusals', 'owners.includes(who) && ', '', 'refusals', '"mergedByCopilot"'],
   ['before-merge', 'refusals', ' && Date.parse(r.submittedAt) <= Date.parse(pr.mergedAt)', '', 'refusals', 'last word before the merge'],
   ['ruled', 'refusal-judges', ' && d.text.includes(`Policy ${policy} failed`)', '', 'refusals', '"cluster-admin":"admission webhook'],
+  ['own-repository', 'change', 'return `${registry}/${repo}`', 'return `${registry}/${path}`', 'unit', 'the first deploy moves'],
+  ['own-repository-live', 'change', 'return `${registry}/${repo}`', 'return `${registry}/${path}`', 'live', 'B1 merges the claims'],
   ['rename', 'github', '[f.previous_filename, f.filename]', '[f.filename]', 'refusals', 'a rename that takes another file'],
   ['digest-same', 'refusal-judges', 'pairs.some(([, x, y]) => x && y && x !== y) ? false', 'false ? false', 'refusals', 'a digest that changed'],
   ['stale-approval', 'refusal-judges', ' && g.data.dismissStale', '', 'refusals', 'every part of the protection'],
