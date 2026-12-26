@@ -23,33 +23,45 @@ The GitOps signal reads failed or progressing, or the infrastructure signal says
         kubectl -n <team> describe webservice <name>
 
 5. "Some of this service's resources are not ready yet" is normal during a first create.
+6. While the signature test B7 runs, the cluster refuses every change of a WebService. It takes some minutes.
 
 Do not create or edit the cloud resource by hand. The platform puts back what git says. The one exception is below.
 
 ### On Azure the first release failed and stays failed
 
-The platform does not get out of this by itself, although the message says that the provider retries it. The Container App is in state Failed, and the provider cannot read it any more. A common cause is that ECR Public limited the anonymous pull of the image.
+The platform does not get out of this by itself. The Container App is in state Failed, and the provider cannot read it any more, so it is neither retried nor deleted. Another digest does not help. The one cause seen so far is that ECR Public limited the anonymous pull of the image. This is a known gap in release 1 (ADR-0032).
 
-1. See the state and the cause.
+The claim reads ReleaseReady False with the reason RolloutFailed and this message.
 
-        az containerapp show -n idp-<team>-<name> -g rg-idp-platform-us-east-apps --query properties.provisioningState -o tsv
+    Azure did not provision this service, and it does not recover by itself. Another digest does not help, see docs/runbooks/webservice.md. Azure: <reason>
+
+That text comes with a change to the Azure Composition that has not run live. The Status tab may show its general text for a failed release, which says to deploy another digest. That does not help here.
+
+1. See the state, and check that nothing serves.
+
+        az containerapp show -n idp-<team>-<name> -g rg-idp-platform-us-east-apps --query '{state:properties.provisioningState,readyRevision:properties.latestReadyRevisionName}' -o json
         kubectl -n <team> describe containerapp.containerapp.azure.m.upbound.io
 
-2. If the pull was limited, pull the image once through the registry cache, and repeat until it works. `<image>` is the image of the claim without `public.ecr.aws/`, digest included.
+   Go on only when `state` is Failed and `readyRevision` is empty. If it names a revision, that revision may be serving users, so this section does not apply. If the command fails, you know nothing yet, so do not delete.
 
-        az acr login -n <registry>
-        docker pull --platform linux/amd64 <registry>.azurecr.io/ecr-public/<image>
+2. If the pull was limited, pull the image once through the registry cache, and repeat until it works. `<image>` is the image of the claim without `public.ecr.aws/`, digest included. Run this from the repository root.
+
+        registry=$(terraform -chdir=bootstrap/azure/apps output -raw cache_registry)
+        az acr login -n "${registry%%.*}"
+        docker pull --platform linux/amd64 "$registry/ecr-public/<image>"
 
 3. Retire the claim with a reviewed pull request. If it is the team's last claim, the prune below is needed.
-4. If the removal hangs on `ResourceNotProvisioned`, the operator deletes the failed app by hand. Check the name first. Only do this for an app that was never released, because it has served nobody yet.
+4. If the removal hangs on `ResourceNotProvisioned`, check step 1 again, right before the delete. Check the name. Then the operator deletes the failed app by hand.
 
         az containerapp delete -n idp-<team>-<name> -g rg-idp-platform-us-east-apps
 
 5. When the claim is gone, bring it back with a second pull request.
 
-Run live once, on 2026-12-25 (ADR-0029).
+The delete by hand was run live once, on 2026-12-25 (ADR-0029). The check of the ready revision in step 1 was not part of that run, and what Azure returns for it after a failed first create was not saved.
 
 ## The new release does not become ready
+
+This section is for a service that has been released before. For a first release on Azure that failed, see the section above.
 
 The release reads failed, with "The new release did not become ready". This is what a failed health check or a failed database migration looks like.
 
@@ -57,7 +69,8 @@ The release reads failed, with "The new release did not become ready". This is w
 2. Read the service's logs in its cloud. The status page never shows log text, because it can hold a secret.
 3. Go back to the last good digest. For a service made with the Service template, run the Deploy template with that digest. For one made with the WebService template, open a pull request that sets `image` in the claim. Rollback goes through review like every other change.
 4. The Deploy template changes the image and keeps every other value. When the bad change was the port, the health path or the size, open a pull request that puts that value back, in the claim and in its catalog entity.
-5. A rollback changes the image and not the data. A migration that already ran stays, so the earlier release has to work on the new schema.
+5. Do not start a rollback while a deploy, a broken release, a rotation or the B7 test is running on any cloud. B7 also blocks every change of a WebService while it runs.
+6. A rollback changes the image and not the data. A migration that already ran stays, so the earlier release has to work on the new schema.
 
 A release that keeps reading "rolling out", or accepted and not confirmed ready, is not deployed. Wait for ready or go back.
 

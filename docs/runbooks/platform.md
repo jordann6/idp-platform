@@ -31,6 +31,14 @@ The control plane runs only during a session, because the NAT gateway and the in
 | Azure | `bootstrap/azure/apps`, about 12 minutes | `make azure-provider DATABASE=1`, `make azure-apps` |
 | GCP | none, `bootstrap/gcp/web` stands | `make gcp-provider DATABASE=1` |
 
+On Azure, warm the registry cache before the first claim, because ECR Public limits anonymous pulls and a first create that fails there does not recover ([webservice.md](webservice.md)). Do it after `make azure-apps`, from the repository root, for the reference app and for every team image after its build. `<image>` is the image without `public.ecr.aws/`, digest included. Repeat the pull until it works.
+
+        registry=$(terraform -chdir=bootstrap/azure/apps output -raw cache_registry)
+        az acr login -n "${registry%%.*}"
+        docker pull --platform linux/amd64 "$registry/ecr-public/<image>"
+
+On GCP the Artifact Registry remote repository was warmed the same way on 2026-12-26, with its own address.
+
 Every provider target ends with a restart of Kyverno's reports controller. It looks up the kinds of a policy only when it starts, so a kind that a provider brings later would be enforced and have no PolicyReport. If a report is missing all the same, restart it and look again after a minute.
 
         kubectl -n kyverno rollout restart deployment/kyverno-reports-controller
@@ -41,6 +49,17 @@ Every provider target ends with a restart of Kyverno's reports controller. It lo
 To end a session, go to [Tear down](#tear-down).
 
 Run live. Sessions on 2026-12-09, 12-15, 12-21, 12-23, 12-24, 12-25 and 12-26. The restart by hand was run on 2026-12-26 on GCP, and the missing report came within a minute. The restart inside the provider targets has not run live yet.
+
+### While scenarios run
+
+- Keep the computer on the charger with the lid open and `caffeinate` running. The runner's polls and clock come from it. Docker has to run for B6.
+- Do not run other Docker-heavy checks, such as the Composition renders, while a run polls.
+- Log in to AWS right before the start. The session ran out after about 5 hours before. Test the login with a Terraform plan, because `aws sts` can answer from a cached credential after it ran out.
+- Never run two of deploy, broken release, rollback, rotation and B7 at once, on any cloud. While B7 runs, every change of a WebService is refused. B5, B6 and B9 merge nothing and do not call the app.
+- Pull requests to main cannot be prepared side by side. Main wants an up to date branch, so each merge makes the next one run its checks again.
+- Read the pull request of a new service before its merge. The runner does not check the image or the visibility there.
+- On GCP, use a database name that was not deleted in the last week. Cloud SQL can hold a deleted name for about that long.
+- Wait until a new database is listed in the catalog before the Service template asks for it.
 
 ## Bootstrap from nothing
 
@@ -168,7 +187,7 @@ Never run live. The versions were chosen when the platform was built, and no run
 
 The order matters. Crossplane has to run until the clouds have deleted everything it made.
 
-1. Retire the services first and the databases second, each with a reviewed pull request that deletes the claim and its catalog entry. The scenario runner does this with `node scenarios/run.mjs B10 --cloud <cloud>`. Check `deletionPolicy` in each Database before. `Delete` loses the data with no final snapshot. `Retain`, the default, leaves the server running and billed.
+1. Retire the services first and the databases second, each with a reviewed pull request that deletes the claim and its catalog entry. The scenario runner does this with `node scenarios/run.mjs B10 --cloud <cloud>`, which prints the plan. A live run needs `--live` and its permission flags, and `--accept` for each earlier scenario that is inconclusive ([scenarios/README.md](../../scenarios/README.md)). Check `deletionPolicy` in each Database before. `Delete` loses the data with no final snapshot. `Retain`, the default, leaves the server running and billed.
 2. Argo CD does not delete the last claims of a team by itself. Run the one sync with prune that [webservice.md](webservice.md) describes.
 3. Wait until nothing is left. Do not remove a finalizer to get there.
 
@@ -178,6 +197,7 @@ The order matters. Crossplane has to run until the clouds have deleted everythin
    - Databases with `Retain`, and their secrets.
    - Backups of deleted databases, and on Azure the deleted vault secrets that wait to be purged.
    - The repositories and images of retired services. `scripts/check-scaffolded-repos.sh` lists them. Remove one with `gh repo delete idp-platform-apps/<team>.<name>` and `make ecr-public-clean SERVICE=<team>.<name>`.
+   - After a B10 by the runner, remove the repository and its images as above, then run `node scenarios/run.mjs finish <recording directory>`. `gh` has to be logged in as it was before the removal. **Do this before step 6**, because `finish` reads the cluster. On 2026-12-26 it ran after the stop and was inconclusive.
 5. Remove the shared runtime of each cloud that was used.
 
 | Cloud | First | Then destroy |
@@ -187,9 +207,9 @@ The order matters. Crossplane has to run until the clouds have deleted everythin
 | GCP | `make gcp-database-remove` | nothing |
 
    `make aws-ingress-clean` comes before the destroy, or the cached images outlive it and stay billed.
-6. Undo every paused provider, then `make cp-stop`. If it says that it cannot list the managed resources, the removed kinds are still settling. Wait a minute and run it again. It saves a snapshot and stops the instance.
+6. Undo every paused provider, one cloud at a time, and wait for its pods. Then `make cp-stop`. If it says that it cannot list the managed resources, the removed kinds are still settling. Wait a minute and run it again. It saves a snapshot and stops the instance.
 7. Destroy `bootstrap/aws/egress`. Not earlier, because the instance needs it for the snapshot.
-8. Ask the clouds themselves, not Terraform. These have to be empty.
+8. Ask the clouds themselves, not Terraform. These have to be empty. Look at the errors too, because a command that failed looks like an empty list.
 
         aws ec2 describe-nat-gateways --region us-east-1 --filter Name=tag:Project,Values=idp-platform Name=state,Values=available,pending --query 'NatGateways[].NatGatewayId'
         aws rds describe-db-instances --region us-east-1 --query 'DBInstances[?starts_with(DBInstanceIdentifier, `idp-`)].DBInstanceIdentifier'
@@ -199,6 +219,9 @@ The order matters. Crossplane has to run until the clouds have deleted everythin
         az postgres flexible-server list --query '[].name' -o tsv
         gcloud run services list --project <project> --format 'value(metadata.name)'
         gcloud sql instances list --project <project> --format 'value(name)'
+        gcloud compute addresses list --project <project>
+
+   The last one can show an internal address that Cloud Run made itself. One was still reserved after the session of 2026-12-26.
 
 What stays costs about $4 a month. It is the stopped instance's disk, its key and buckets, and the private DNS zone in Azure, beside the networks, vault and identities that cost nothing. The workflow `session-ttl.yml` looks every hour for a session that was forgotten.
 

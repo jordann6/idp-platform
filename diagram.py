@@ -106,12 +106,13 @@ with Diagram(
     "Keyless identity: no long-lived cloud credential anywhere",
     filename="docs/identity",
     outformat="png",
-    graph_attr=GRAPH,
+    graph_attr={**GRAPH, "compound": "true", "nodesep": "0.8", "ranksep": "2.4", "splines": "spline"},
     show=False,
     direction="LR",
 ):
     with Cluster("Control plane  ·  K3s"):
-        providers = crossplane("Crossplane providers\nprojected service account tokens\nfixed names (ADR-0011)")
+        providers = crossplane("Crossplane providers\nprojected tokens\nfixed names\n(ADR-0011)")
+        checkers = Deploy("release checkers\nAWS and Azure\nread only")
         portal = backstage("Backstage")
 
     with Cluster("K3s OIDC issuer  ·  bootstrap/aws/oidc-issuer"):
@@ -119,66 +120,98 @@ with Diagram(
         cdn = CloudFront("CloudFront + OAC\npublic issuer URL")
         bucket >> cdn
 
-    with Cluster("AWS"):
-        aws_role = IAMRole("idp-crossplane-provider-aws\nAssumeRoleWithWebIdentity\npermissions boundary")
-    with Cluster("Azure"):
-        uami = ManagedIdentities("user-assigned identity\nfederated credentials\nexact subject")
-    with Cluster("GCP"):
-        wif = Iam("Workload Identity pool\nimpersonates the provider\nservice account")
+    with Cluster("AWS  ·  trusts the K3s issuer", graph_attr={"margin": "30"}):
+        aws_role = IAMRole("provider role\npermissions boundary")
+        aws_checker = IAMRole("release checker role\nreads ECS deployments")
+    with Cluster("Azure  ·  trusts the K3s issuer", graph_attr={"margin": "30"}):
+        uami = ManagedIdentities("provider identity\nexact subject")
+        az_checker = ManagedIdentities("release checker identity\nreads Container Apps")
+    with Cluster("GCP  ·  trusts the K3s issuer", graph_attr={"margin": "30"}):
+        wif = Iam("Workload Identity pool\nimpersonates the\nprovider account")
 
     providers >> Edge(label="token signed by K3s") >> cdn
-    cdn >> Edge(label="trust") >> aws_role
-    cdn >> Edge(label="trust") >> uami
-    cdn >> Edge(label="trust") >> wif
+    checkers >> cdn
+    cdn >> Edge(label="trusted by", lhead="cluster_AWS  \u00b7  trusts the K3s issuer") >> aws_role
+    cdn >> Edge(label="trusted by", lhead="cluster_Azure  \u00b7  trusts the K3s issuer") >> uami
+    cdn >> Edge(label="trusted by", lhead="cluster_GCP  \u00b7  trusts the K3s issuer") >> wif
 
-    with Cluster("GitHub"):
-        gitops_app = Github("idp-platform-gitops App\nidp-platform only\nclaim pull requests")
-        scaffolder_app = Github("idp-platform-scaffolder App\norg idp-platform-apps\ncreates repositories")
-        actions = GithubActions("scaffolded repo CI\nGitHub OIDC, main only")
+    with Cluster("Made per app by the Compositions, each reads only its own secret", graph_attr={"margin": "30"}):
+        app_aws = IAMRole("ECS execution role")
+        app_az = ManagedIdentities("Container App identity")
+        app_gcp = Iam("Cloud Run\nservice account")
 
-    portal >> Edge(label="1 hour installation tokens") >> [gitops_app, scaffolder_app]
+    providers >> Edge(
+        style="dashed",
+        label="create",
+        lhead="cluster_Made per app by the Compositions, each reads only its own secret",
+    ) >> app_az
 
-    with Cluster("AWS  ·  bootstrap/aws/ci-publish"):
-        ci_role = IAMRole("idp-ci-publish\nimmutable org-ID subject\nno delete")
-        ecr_public = ECR("ECR Public\nidp-platform-apps/*")
+    with Cluster("GitHub Apps  ·  1 hour installation tokens", graph_attr={"margin": "30"}):
+        gitops_app = Github("gitops App\nidp-platform only")
+        scaffolder_app = Github("scaffolder App\norg idp-platform-apps")
+        copilot_app = Github("copilot App\nclaim pull requests")
 
-    actions >> Edge(label="OIDC token") >> ci_role >> Edge(label="push") >> ecr_public
+    copilot = Bedrock("copilot\non Amazon Bedrock")
+    portal >> [gitops_app, scaffolder_app]
+    copilot >> copilot_app
+
+    with Cluster("GitHub Actions  ·  OIDC", graph_attr={"margin": "30"}):
+        actions = GithubActions("service repo CI\nmain only\ncosign keyless")
+        platform_ci = GithubActions("idp-platform CI")
+        ttl = GithubActions("session-ttl\nhourly check")
+
+    with Cluster("AWS  ·  trusts GitHub OIDC", graph_attr={"margin": "30"}):
+        ci_role = IAMRole("idp-ci-publish\norg ID subject\nno delete")
+        pull_role = IAMRole("idp-ci-pull\nregistry login only")
+        ttl_role = IAMRole("ttl-check role\ndescribe only")
+
+    ecr_public = ECR("ECR Public\nidp-platform-apps/*")
+
+    actions >> ci_role >> Edge(label="push") >> ecr_public
+    platform_ci >> pull_role
+    ttl >> ttl_role
 
 
 with Diagram(
-    "Phase 6: repository, pipeline, infrastructure, catalog entry",
+    "Service template: repository, pipeline, infrastructure, catalog entry",
     filename="docs/scaffolding",
     outformat="png",
-    graph_attr=GRAPH,
+    graph_attr={**GRAPH, "compound": "true", "nodesep": "0.9", "ranksep": "2.0", "splines": "spline"},
     show=False,
     direction="LR",
 ):
-    dev = Users("Developer")
+    dev = Users("Developer\nhas a Database already")
     portal = backstage("Backstage\nservice template\ndeploy template")
 
-    with Cluster("GitHub org  ·  idp-platform-apps"):
+    with Cluster("GitHub org  ·  idp-platform-apps", graph_attr={"margin": "30"}):
         app_repo = Github("<team>.<name>\nbranch protection\nCODEOWNERS, ci.yml")
-        ci = GithubActions("guardrails ci.yml\n+ publish job\nlinux/amd64 + arm64")
+        ci = GithubActions("guardrails, Postgres tests\namd64 + arm64 build\nrelease gate, SBOM, sign")
 
-    with Cluster("GitHub  ·  jordann6/idp-platform"):
-        pr = Github("claim + Component\nreviewed pull request")
+    with Cluster("GitHub  ·  jordann6/idp-platform", graph_attr={"margin": "30"}):
+        pr = Github("claim + Component\npull request, checks")
 
-    ecr_public = ECR("ECR Public\npublic.ecr.aws/<alias>/\nidp-platform-apps/<team>.<name>")
+    ecr_public = ECR("ECR Public\nidp-platform-apps/\n<team>.<name>")
 
-    with Cluster("Control plane"):
+    with Cluster("Control plane", graph_attr={"margin": "30"}):
         argo = ArgoCD("Argo CD")
+        policy = kyverno("Kyverno\nadmission")
         xp = crossplane("Crossplane\nWebService XR")
 
-    with Cluster("Team's cloud (from the team Group)"):
-        runtime = [Fargate("ECS Fargate"), Run("Cloud Run"), ContainerApps("Container Apps")]
+    with Cluster("Team's cloud (from the team Group)", graph_attr={"margin": "30"}):
+        aws_run = Fargate("ECS Fargate")
+        gcp_run = Run("Cloud Run")
+        az_run = ContainerApps("Container Apps")
 
-    dev >> Edge(label="1. service") >> portal
+    dev >> Edge(label="1. service\n5. deploy a digest") >> portal
     portal >> Edge(label="2. create repo\n(scaffolder App)") >> app_repo
-    portal >> Edge(label="3. open PR on base image\n(gitops App)") >> pr
-    app_repo >> Edge(label="push to main") >> ci
-    ci >> Edge(label="4. publish by OIDC\ndigest in job summary") >> ecr_public
-    pr >> Edge(label="merge") >> argo >> xp >> runtime
-    dev >> Edge(style="dashed", label="5. deploy each built digest\n(reviewed PR every time)") >> portal
-    ecr_public >> Edge(style="dashed", label="pulled through each cloud's cache") >> runtime[0]
-    ecr_public >> Edge(style="dashed") >> runtime[1]
-    ecr_public >> Edge(style="dashed") >> runtime[2]
+    portal >> Edge(label="3. claim on the base image\n(gitops App)") >> pr
+    app_repo >> ci
+    ci >> Edge(label="4. publish by OIDC") >> ecr_public
+    pr >> Edge(label="merge") >> argo >> policy >> xp
+    xp >> Edge(lhead="cluster_Team's cloud (from the team Group)") >> gcp_run
+    ecr_public >> Edge(style="dashed", label="signature checked") >> policy
+    ecr_public >> Edge(
+        style="dashed",
+        label="pulled through the cloud's cache",
+        lhead="cluster_Team's cloud (from the team Group)",
+    ) >> aws_run

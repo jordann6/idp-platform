@@ -8,6 +8,7 @@ The v2 release is accepted against this file. Every capability in capabilities.m
 - **One record per run.** The scenario runner writes sanitized JSON and a readable report with the commit, environment, cloud, scenario, expected outcome, observed outcome, elapsed time and cleanup result. A failed run is kept next to the rerun that passed. Until the runner exists (Phase 6), the same fields go into the run's evidence file by hand.
 - **Sanitized evidence.** The AWS account ID becomes ACCOUNT_ID, the Azure subscription becomes SUBSCRIPTION_ID, the GCP project becomes PROJECT_ID, and no secret value, connection string, token or public IP appears in any record.
 - **Failures stop the release.** A failed blocking scenario stops release 1 until it is fixed and rerun. A scenario never moves below the cut line because it failed. Moving one needs an amendment to ADR-0026.
+- **Service page by screenshot.** The runner cannot read the Backstage service page. Screenshots that Jordan took during the live run are accepted as the evidence for the service page part of B2 and B3 (ADR-0032). The claim and cloud part of the same run must be PASS. The runner's report still reads INCONCLUSIVE in full, and no past result is rewritten to PASS. A run with no screenshot of the state the scenario asks for has no evidence for the page. Screenshots are kept outside the repository.
 - **Observed is not target.** Times are measured from the start and end events the scenario names and reported as observed. No scenario sets an availability SLO.
 - **Status follows evidence.** A capability moves to Newly verified in capabilities.md only when its scenario passes, with the run's commit named.
 
@@ -189,9 +190,9 @@ Steps. Promote v2 through the deploy template, then change the size. On GCP and 
 
 Required outcome. The XR is Ready False until the runtime is on the change. The running digest equals the approved digest. The service page shows the digest, the running revision, separate GitOps, infrastructure and health signals, a scorecard from observable facts, and a cost estimate with its source and timestamp. GCP and Azure scale to zero and serve again on the next request. Deploy time is measured from the deploy pull request merge to the first healthy response on the new digest.
 
-Azure run, 2026-12-25, PASS on the claim and the cloud, INCONCLUSIVE in full (ADR-0029). The new revision was ready 43s after the merge, none of 24 polls failed, and the service scaled to zero and woke. The runner cannot read the service page. Jordan's screenshots show the released digest and revision, the separate signals, the scorecard and the cost estimate, before and after the change and not during it.
+Azure run, 2026-12-25, PASS on the claim and the cloud, INCONCLUSIVE in full (ADR-0029). The new revision was ready 43s after the merge, none of 24 polls failed, and the service scaled to zero and woke. The runner cannot read the service page. Jordan's screenshots show the released digest and revision, the separate signals, the scorecard and the cost estimate, before and after the change and not during it. They count for the service page under the rule above.
 
-GCP run, 2026-12-26, PASS on the claim and the cloud, INCONCLUSIVE in full (ADR-0029). The new revision was ready 21s after the merge, none of 17 polls failed, memory went from 512Mi to 1Gi, and the service scaled to zero and woke. The runner cannot read the service page. Jordan's screenshots show it before, during and after the rollout.
+GCP run, 2026-12-26, PASS on the claim and the cloud, INCONCLUSIVE in full (ADR-0029). The new revision was ready 21s after the merge, none of 17 polls failed, memory went from 512Mi to 1Gi, and the service scaled to zero and woke. The runner cannot read the service page. Jordan's screenshots show it before, during and after the rollout, and they count for the service page under the rule above.
 
 ### B3. Broken release
 
@@ -229,9 +230,9 @@ GCP run, 2026-12-24, PASS (ADR-0029). ReleaseReady read RollingOut and then Roll
 
 Note, 2026-12-24. The scenario runner judges this recording as a fail, because it counts every message of the run and the first ones carried the project ID. The PASS above is the result as judged at the time. B3 on GCP is repeated in the next live session, and that run decides the result.
 
-Azure re-run, 2026-12-25, PASS on the claim and the cloud, INCONCLUSIVE in full (ADR-0029). The claim never read Released on the broken release. ReleaseReady turned to RolloutFailed 638s after the merge with a sanitized reason, the provider sent one update and none in the 15 minutes after the failure, 23502 was in the app log, and none of 726 polls failed. The service page was open, and Jordan confirmed that it showed the failure. The pipeline's health gate was not read.
+Azure re-run, 2026-12-25, PASS on the claim and the cloud, INCONCLUSIVE in full (ADR-0029). The claim never read Released on the broken release. ReleaseReady turned to RolloutFailed 638s after the merge with a sanitized reason, the provider sent one update and none in the 15 minutes after the failure, 23502 was in the app log, and none of 726 polls failed. The service page was open, and Jordan confirmed that it showed the failure. There is a screenshot of the page rolling out and none of it failed, so the service page part of this run has no screenshot evidence. The pipeline's health gate was not read.
 
-GCP re-run, 2026-12-26, PASS on the claim and the cloud, INCONCLUSIVE in full (ADR-0029). This is the run that decides B3 on GCP. ReleaseReady turned to RolloutFailed 304s after the merge, the provider sent one update and none in the 15 minutes after the failure, 23502 was in the app log, and none of 584 polls failed. None of 490 readings carried a cloud identifier. Jordan's screenshots show the page rolling out and then failed. The page says that the release did not become ready, but not that the startup check failed, which only the claim says.
+GCP re-run, 2026-12-26, PASS on the claim and the cloud, INCONCLUSIVE in full (ADR-0029). This is the run that decides B3 on GCP. ReleaseReady turned to RolloutFailed 304s after the merge, the provider sent one update and none in the 15 minutes after the failure, 23502 was in the app log, and none of 584 polls failed. None of 490 readings carried a cloud identifier. Jordan's screenshots show the page rolling out and then failed. The page says that the release did not become ready, but not that the startup check failed, which only the claim says. These screenshots count for the service page under the rule above.
 
 Decided, 2026-12-26. Until this day the required outcome said that the pipeline's health gate fails. v2-broken is built to pass its own pipeline, because the signature policy admits only what that pipeline published, so no pipeline fails in this scenario. What stops the release is the platform's release check, and the sentence now says so. The runner no longer asks for a pipeline result, which nothing recorded. Results from before this day stay as they were judged.
 
@@ -332,7 +333,13 @@ GCP run, 2026-12-26, INCONCLUSIVE (ADR-0029). The service, database, secret and 
 
 All three clouds, 2026-12-24, PASS (ADR-0029). After the three team repositories were deleted and ecr-public-clean ran for each, the orphan check reported zero across GitHub, ECR Public and the catalog.
 
-Azure run, 2026-12-26, INCONCLUSIVE (ADR-0029). The runner retired the service and then stopped, because a required check of the database pull request timed out in CI. The rest was done by hand. The app, the server and the identity were gone from Azure, no managed resource was left, and the orphan check reported zero in all three places. The vault secret was not read, because the login may not list secrets.
+Azure run, 2026-12-26, INCONCLUSIVE (ADR-0029). The runner retired the service and then stopped, because a required check of the database pull request timed out in CI. The rest was done by hand. The app, the server and the identity were gone from Azure, no managed resource was left, and the orphan check reported zero in all three places. The vault secret was not read, because the login may not list secrets. The runner never started the database merge, so `finish` cannot judge this run, and B10 has to be run again.
+
+`finish` accepts a database merge made by hand only when the runner had started that merge and the pull request was merged at the commit the runner checked (ADR-0032).
+
+## Known gaps in release 1
+
+- **A failed first create on Azure.** A service whose first create fails on Azure does not recover by itself, and another digest does not help. The operator deletes the failed app by hand after the steps in [runbooks/webservice.md](runbooks/webservice.md). Warming the registry cache before a first claim prevents the one cause seen so far. The automatic cleaner is left for release 2 (ADR-0032).
 
 ## Release 2 scenarios (below the cut line, ADR-0026)
 

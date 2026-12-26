@@ -1,18 +1,43 @@
 # idp-platform
 
-One Internal Developer Platform over AWS, Azure, and GCP. A developer runs a Backstage template and gets a repository, a pipeline, cloud infrastructure, and a catalog entry, all through reviewed pull requests. One API sits on top of three clouds, with one control plane, and per-cloud Crossplane Compositions underneath. The cloud comes from the team, not from a form field, so the developer's experience is the same whichever cloud runs it.
+One Internal Developer Platform over AWS, Azure and GCP. A team asks for a database and a web service, and the answer is always a pull request. There is one API, one control plane, and a separate Crossplane Composition for each cloud. The cloud comes from the team and not from a form field.
 
-Every design decision and every place the abstraction leaks is recorded in [DECISIONS.md](DECISIONS.md) (24 ADRs).
+## The problem
 
-## Architecture
+A team needs a web service and a database. On three clouds that means three sets of services, three identity models and three ways to get security wrong. The usual answers are a ticket queue, or a wiki page and broad cloud access. Here a team fills in a Backstage form, or writes a sentence to a copilot, and the team's cloud, the policies, the credentials and the pipeline come with the result.
 
 ![Architecture](docs/architecture.png)
 
-- **Control plane.** K3s on one private EC2 instance, reached only through SSM (ADR-0027), runs Backstage, Argo CD, Crossplane v2, and Kyverno. It is the platform brain, and it never runs inside one of the clouds it manages (ADR-0007).
-- **Change path.** A Backstage template renders a claim and its catalog entity and opens a pull request on this repository. It never pushes. After review and an all-green CI, Argo CD syncs `claims/<team>/` from `main`, and Crossplane composes the cloud resources.
-- **API.** Two cloud-agnostic types, `Database` and `WebService` (`platform.jordandesigns.io/v1alpha1`, namespaced XRs, ADR-0009). Each has one Composition per cloud, selected by the team's `platform.jordandesigns.io/cloud` label (ADR-0012).
-- **Networking.** One private network per cloud, created in bootstrap. Claims never get their own VPC or NAT (ADR-0008, ADR-0014). Load balancers and Container Apps environments, the parts that bill by the hour, are per session modules, applied for a demo and destroyed after (ADR-0004, ADR-0022).
-- **Images.** Every runtime pulls by digest through its own cache of ECR Public, with no registry credential anywhere.
+*The path of a request. Backstage or the copilot opens a pull request, the merge is synced by Argo CD, Kyverno judges the claim, Crossplane composes it in the team's cloud, and a read-only API shows the team its state.*
+
+## Where release 1 stands
+
+Release 1 is not done. [docs/results.md](docs/results.md) is built by a script from the reports of the scenario runner, failed runs included. [docs/acceptance.md](docs/acceptance.md) says what each scenario requires.
+
+- **Azure and GCP.** B4 to B8 pass. B2 and B3 pass on the claim and the cloud and read inconclusive in full, because the runner cannot read the service page. [docs/acceptance.md](docs/acceptance.md) says which screenshots count for that page. B1 is inconclusive on Azure and failed on GCP. B10 is inconclusive on both.
+- **AWS.** The scenario runner has not run any scenario on AWS. Some scenarios passed by hand in earlier sessions on older code, and they are described in [docs/acceptance.md](docs/acceptance.md).
+- **The copilot abuse test, B9,** has never run live.
+
+## From a request to a running service
+
+| Step | What the team does | What the platform does |
+|---|---|---|
+| 1. Ask | Uses the **PostgreSQL database**, **Web service** or **Service with repository and pipeline** template in Backstage, or writes a sentence to the [copilot](https://github.com/jordann6/aws-golden-path-copilot) | Renders a claim and its catalog entry. The copilot shows the cost first and opens a pull request only when asked to |
+| 2. Pull request | Reads it | Opens it with a GitHub App. Nothing is pushed to `main` directly |
+| 3. Checks | Waits | Seven required checks run, among them the claim validator, the policy tests, the Composition renders, the image signature policy and a secret scan |
+| 4. Merge | A reviewer merges | Branch protection asks for a code owner's approval, which an admin can bypass for a pull request |
+| 5. Sync | Nothing | Argo CD syncs `claims/<team>/` from `main`, Kyverno admits or refuses, and Crossplane composes the cloud resources |
+| 6. Ready | Waits | The claim reads released only when the cloud confirms the new revision is ready |
+| 7. Look | Opens the **Status** tab of the service | Shows the release, separate GitOps, infrastructure, app health and database signals, a scorecard and a cost estimate |
+| 8. Deploy | Runs **Deploy a built image** with the digest from the CI job summary | One more reviewed pull request that changes only the image |
+| 9. A broken release | Reads the failed state | The claim reads `RolloutFailed` and the earlier release keeps serving. The page says that the release did not become ready, but not why |
+| 10. Rollback | Runs the deploy template with the previous digest | A reviewed pull request. It changes the image, not the data, so a migration that already ran stays |
+| 11. Rotation | Opens a pull request that raises `credentialGeneration` | The database password changes and the service restarts on it. AWS (about 69 seconds, by hand, older code) and Azure (63 seconds in one of two runs) had failed requests, GCP had none |
+| 12. Retirement | Opens a pull request that deletes the claim and its catalog entry | Argo CD prunes it. A team's last claim needs one sync with prune by the operator. The repository and its images are removed by hand |
+
+[docs/runbooks/webservice.md](docs/runbooks/webservice.md) is for the team that owns a service, and every service in the catalog links to it.
+
+The Status tab has been used on Azure and GCP and not on AWS. No pull request from the copilot has been merged yet.
 
 ### What a claim becomes
 
@@ -23,52 +48,98 @@ Every design decision and every place the abstraction leaks is recorded in [DECI
 | Image cache | ECR pull-through cache | Artifact Registry remote repository | ACR cache rule |
 | Region `us-east` | `us-east-1` | `us-east1` | `eastus2` (ADR-0003) |
 
-A `Database` returns a Secret named `<name>-conn` with exactly six keys (`host`, `port`, `username`, `password`, `dbname`, `sslmode`) on every cloud, and the XR is Ready only once that Secret is complete (ADR-0016). A `WebService` reports `status.url`, the HTTPS URL, whichever cloud produced it. Changing its image or size rolls out on every cloud: Cloud Run and Container Apps create a new revision; on AWS each change composes a new ECS task definition revision, the service moves to it, and the old one is deregistered. The XR reports Ready False from the moment a change is merged until the runtime is on it, so a deploy in progress never reads as done (ADR-0022).
+A `Database` returns a Secret named `<name>-conn` with exactly six keys (`host`, `port`, `username`, `password`, `dbname`, `sslmode`) on every cloud, and the XR is Ready only once that Secret is complete (ADR-0016). A `WebService` reports `status.url`, the HTTPS URL, on whichever cloud produced it. A change of image or size rolls out on every cloud. Cloud Run and Container Apps create a new revision. On AWS each change composes a new ECS task definition revision, the service moves to it, and the old one is deregistered. The XR reports Ready False from the moment a change is merged until the runtime is on it (ADR-0022).
 
-The XRDs expose intent only: t-shirt sizes (`small`, `medium`, `large`), a platform region, `environment`, `owner`, and `costCenter`, plus `image` (digest pinned), `port`, `healthPath`, `maxInstances`, `visibility` (`internal` or `public`), and `env` for web services. Cloud SKU names, subnets, security groups, and load balancers never appear in the API.
+The XRDs expose intent only. That is t-shirt sizes (`small`, `medium`, `large`), a platform region, `environment`, `owner` and `costCenter`, plus `image` (digest pinned), `port`, `healthPath`, `maxInstances`, `visibility` (`internal` or `public`) and `env` for web services. Cloud SKU names, subnets, security groups and load balancers never appear in the API.
 
-## Repository and pipeline scaffolding
+## Repository and pipeline
 
 ![Scaffolding](docs/scaffolding.png)
 
-The `service` template (ADR-0024) does four things in one run:
+*The service template. It needs a Database that the team already has. The new service starts on the platform's signed reference app and moves to its own image with the deploy template.*
 
-1. Creates `idp-platform-apps/<team>.<name>`, a public repository in a dedicated GitHub organization, with branch protection, two required checks, CODEOWNERS from the team's members, and secret scanning push protection.
-2. Pushes a skeleton whose CI calls the shared guardrails workflow (gitleaks, Trivy) pinned by commit SHA. On `main` it builds `linux/amd64` and `linux/arm64` and publishes the index to ECR Public through GitHub OIDC.
-3. Opens a pull request on this repository with the `WebService` claim on a known-good base image and its catalog Component, which links back to the repository.
-4. After that merges, the `deploy` template moves the service onto the digest its own pipeline built, through one more reviewed pull request. Every later build is promoted the same way, and rolling back is the same template with the previous digest.
+The template (ADR-0024) does this in one run.
+
+1. Creates `idp-platform-apps/<team>.<name>`, a public repository in a dedicated GitHub organization, with branch protection, two required checks and CODEOWNERS from the team's members.
+2. Pushes a skeleton whose CI calls the shared guardrails workflow pinned by commit SHA, and tests against PostgreSQL 17. On `main` it builds `linux/amd64` and `linux/arm64`, publishes to ECR Public through GitHub OIDC, gates that digest, makes an SBOM, and signs and attests it with cosign.
+3. Opens a pull request on this repository with the `WebService` claim and its catalog Component, which links back to the repository.
 
 ## Identity
 
 ![Identity](docs/identity.png)
 
-There is no long-lived cloud credential anywhere in the platform:
+*Who trusts whom. The providers and the release checkers use tokens signed by the cluster's own issuer. CI and the session check use GitHub OIDC. Each app gets its own cloud identity.*
 
-- **Crossplane providers.** K3s is its own OIDC issuer: discovery and JWKS sit in a private S3 bucket behind CloudFront. AWS IAM, an Azure user-assigned identity, and a GCP Workload Identity pool all trust that one issuer (ADR-0001, ADR-0011).
-- **Backstage.** Two GitHub Apps with one-hour installation tokens. The gitops App reaches only this repository; the scaffolder App reaches only the platform's organization, so the credential that can create (and delete) repositories never touches the platform's own code.
-- **CI.** Scaffolded repositories assume `idp-ci-publish` through GitHub OIDC, bound to the organization's numeric ID and `main` only. The role can push and tag images under `idp-platform-apps/*` and cannot delete anything.
+There is no long-lived cloud credential anywhere in the platform.
+
+- **Crossplane providers and release checkers.** K3s is its own OIDC issuer. Discovery and JWKS sit in a private S3 bucket behind CloudFront. AWS IAM, Azure user-assigned identities and a GCP Workload Identity pool trust that one issuer (ADR-0001, ADR-0011).
+- **Apps.** Each service reads only its own secret with its own identity.
+- **GitHub.** Backstage uses two GitHub Apps with one-hour installation tokens, one that reaches only this repository and one that reaches only the organization for new services. The copilot has its own App and cannot approve or merge. The Apps' private keys are stored secrets, loaded by hand and never in git.
+- **CI.** Service repositories assume `idp-ci-publish` through GitHub OIDC, bound to the organization's numeric ID and `main` only. The role can push and tag images under `idp-platform-apps/*` and cannot delete anything.
 - **Sign-in.** GitHub OAuth, and only users who exist as catalog `User` entities can sign in.
 
 ## Policy and compliance
 
-Admission control is ten Kyverno ValidatingPolicies (ADR-0023), each annotated with the SOC 2 Common Criteria and CIS controls it implements and each with a CLI test suite in CI. They cover required tags and team namespaces, open cost centers, cost allocation tags on composed resources, no public databases, encryption at rest and in transit, size and Composition restrictions, GitOps-only writes, least-privilege RoleBindings, and refusing `visibility: internal` on AWS while the internal ALB is off. The policies check what Compositions compose as well as what developers request, so a Composition bug cannot produce a non-compliant resource either. This is control enforcement, not certification (ADR-0005).
+Admission control is thirteen Kyverno ValidatingPolicies and one ImageValidatingPolicy (ADR-0023, ADR-0025). Each ValidatingPolicy names the SOC 2 Common Criteria and CIS controls it implements, and CI tests them. They cover required tags and team namespaces, the team's cloud, open cost centers, claim metadata, cost allocation tags, no public databases, encryption at rest and in transit, size and Composition restrictions, the image registry, GitOps-only writes, least-privilege RoleBindings, and `visibility: internal` on AWS while the internal ALB is off. Some of them also check the resources that Compositions compose. Only images signed by the platform's own pipelines are admitted. This is control enforcement, not certification (ADR-0005).
+
+## Decisions
+
+Every decision, and every place where the abstraction leaks, is in [DECISIONS.md](DECISIONS.md) (the status API's record is [status-api/ADR-0031.md](status-api/ADR-0031.md)).
+
+| Decision | Why | Price |
+|---|---|---|
+| One API, a separate Composition per cloud (ADR-0009) | The clouds do not swap one to one, and the difference belongs in the platform and not in the form | Every feature is built and proven three times |
+| The cloud comes from the team (ADR-0012) | A form field would let a team leave its approved cloud | A team cannot try another cloud by itself |
+| Pull requests only, also for the copilot | One place for checks, approval and history | Minutes of CI before each change |
+| Ready means that the cloud confirms it (ADR-0030) | A tool that accepted a change has not released it | A release checker where the provider does not say |
+| Admission fails closed (ADR-0025) | An unsigned image must not get in because a registry is down | A claim on an image not verified in the last hour is refused while the registry cannot be reached |
+| The control plane is K3s on one private EC2 instance, reached only through SSM (ADR-0027) | It has no public address, and a stopped instance costs little | Nothing reconciles between sessions |
+| Networking is bootstrap, not per claim (ADR-0008, ADR-0014) | No claim gets its own VPC or NAT gateway | The parts that bill by the hour are applied for a session and destroyed after |
+
+## What broke
+
+- **Azure said released and nothing ran.** On 2026-12-24 a broken release read Released on a revision that never became ready, because Azure reports an update as succeeded once it accepts it. A read-only checker now reads the ready revision. On 2026-12-25 the claim never read Released and turned to `RolloutFailed` after 638 seconds.
+- **A password rotation that rotated nothing.** On 2026-12-21 the status on AWS showed the new generation with no new secret version, because the field was write only. Each generation now has its own secret version (ADR-0029).
+- **A provider that fought the rollback.** ECS went back to the last good version and the provider applied the broken one again. A failed release is now applied once (ADR-0022).
+- **A policy that was enforced and left no proof.** On 2026-12-26 GCP B1 failed with no PolicyReport for a secret whose kind arrived after the reports controller had started. The provider targets now restart it. That has not run live.
+- **A first create that stays failed.** On Azure a Container App whose first create fails cannot be read by its provider, so it is neither retried nor deleted. It is a known gap in release 1, with steps in the [runbook](docs/runbooks/webservice.md) (ADR-0032).
+- **Earlier leaks, each with its cause in DECISIONS.md.** A refused update left the old state live while reading Ready, so Compositions now fail closed. A new image never reached AWS because a task definition revision cannot be edited. Cross-resource references broke on AWS and are now ARNs read from the observed resource.
+
+## Known gaps
+
+- The control plane runs only during a session, and Backstage is reachable only through a port-forward over the SSM tunnel.
+- The Status tab gives no cause for a failed release, its Database signal misleads during a rollout and on a failed release, and its scorecard reads the release that still serves.
+- Scenario R4, Backstage in Safari, has not passed, and [docs/capabilities.md](docs/capabilities.md) lists it as broken.
+- Connection Secrets are plaintext Kubernetes Secrets. External Secrets is the deferred production path (ADR-0002).
+- Policies for an `xcluster` type wait for that type.
+
+## What it would need at production scale
+
+- More than one control plane instance. While the only one is down, no change is applied. Whether running services stay up through that is a release 2 test.
+- A restore with live apps and databases, which is not tested.
+- Rotation without failed requests, for example by keeping the old password valid until the new revision serves.
+- Upgrades through a canary Composition. No running component has been upgraded.
 
 ## Repository layout
 
 ```
-bootstrap/        Terraform per cloud (aws/, azure/, gcp/), K3s VM and add-ons (k3s/)
+bootstrap/        Terraform per cloud (aws/, azure/, gcp/), the K3s VM and add-ons (k3s/)
 crossplane/       xrds/, compositions/ (one per type per cloud), providers/, environment/
 argocd/           app of apps, AppProjects (platform, teams), per-team Applications
-policies/         Kyverno ValidatingPolicies and their tests
+policies/         Kyverno policies and their tests
+platform/         the release checkers for AWS and Azure
+status-api/       the read-only API behind the Status tab
 backstage/        app/ (the platform's Backstage), templates/, catalog/
 claims/<team>/    claims written by the templates, synced by Argo CD
-scripts/          claim and entity pairing check, scaffolded repository orphan check
+contracts/        JSON schemas for status, claim validation and reports
+scenarios/        the scenario runner
+scripts/          claim validator, pairing check, orphan check, results builder
 diagram.py        renders the diagrams in docs/
 ```
 
 ## Running it
 
-Bootstrap is Terraform, one root at a time with a saved plan, and every root has a destroy path. The control plane is driven from `bootstrap/k3s/Makefile`:
+Bootstrap is Terraform, one root at a time with a saved plan, and every root has a destroy path. The control plane is driven from `bootstrap/k3s/Makefile`.
 
 ```
 # after a saved-plan apply of bootstrap/aws/egress
@@ -78,29 +149,14 @@ make k3s crossplane-install functions
 make kyverno-install
 make argocd-install argocd-root
 make backstage-build backstage-image backstage-github-apps backstage-oauth backstage-install
+make status-api-build status-api-image status-api-install
 make aws-provider
 ```
 
-[docs/runbooks/platform.md](docs/runbooks/platform.md) has the full order, and the steps for recovery, rotation, upgrades and teardown, each with what was really run. The control plane runs only during a session (ADR-0027). A session starts with a saved-plan apply of `bootstrap/aws/egress`, which creates the NAT gateway, then `make cp-start` and `make cp-tunnel`, which serves the API on localhost. It ends with `make cp-stop`, which refuses while any managed resource exists and writes an etcd snapshot to S3 before it stops the instance, and then a destroy of egress. The Backstage image is the platform's own build of `backstage/app`, built on the Mac by `make backstage-build` and carried to the instance by `make backstage-image` (ADR-0019). Providers are installed per cloud (`make aws-provider`, `make azure-provider`, `make gcp-provider`), and the instance holds all three sets at once. Per session modules have their own targets (`make aws-ingress`, `make azure-apps`) and cleanup targets to run before they are destroyed. A replaced instance is restored from a snapshot with the same OIDC issuer and JWKS, so no cloud trust changes (`make cp-restore`, ADR-0028).
+[docs/runbooks/platform.md](docs/runbooks/platform.md) has the full order and the steps for recovery, rotation, upgrades and teardown, each with what was really run. Three rules matter most. Apply only a saved plan that somebody read. Never stop the control plane while a managed resource exists (`make cp-stop` refuses). Destroy `bootstrap/aws/egress` only after the stop. Providers are installed per cloud, and a replaced instance is restored from a snapshot with the same OIDC issuer, so no cloud trust changes (ADR-0028).
 
-## Status
-
-All five platform phases and Phase 6 (repository and pipeline scaffolding) are complete and were proven live through GitOps on all three clouds, then torn down. On AWS, one service took three image changes and a size change in a row, each rolling out with the managed resources in sync throughout, and deleting a claim by git removes every cloud resource with no manual step. Standing cost between sessions is about $4 a month (the stopped control plane's volume, its KMS key and buckets, and the Azure private DNS zone). [docs/capabilities.md](docs/capabilities.md) marks each capability as implemented, previously shown live, or verified again on 2026-12-09.
-
-Leaks the live runs found and fixed, each with its cause in DECISIONS.md:
-
-- A refused update kept the old state live: a service switched to internal on AWS stayed reachable while reporting Ready. Compositions now fail closed, and admission refuses the request (ADR-0022, ADR-0023).
-- An ECS task definition revision cannot be edited, so a new image never reached AWS while the XR said Ready. The task definition is now named by a hash of its contents (ADR-0022).
-- Cross-provider and in-list reference selectors broke on AWS (an unresolved target group, a Service stuck out of sync after a deploy, a listener rule that could not be deleted). Every reference in the AWS Composition is now an ARN read from the observed resource (ADR-0022).
-- Composed-resource policies admitted and denied correctly but produced no PolicyReports, because the reports controller could not resolve a wildcard API version (ADR-0023).
-- The IAM simulator allowed a bearer token condition the real ECR Public login does not satisfy (ADR-0024).
-
-Known gaps, each recorded with its cause in DECISIONS.md:
-
-- The control plane runs only during a session, so nothing reconciles between sessions, and Backstage is reachable only through a port-forward over the SSM tunnel.
-- Connection Secrets are plaintext Kubernetes Secrets; External Secrets is the deferred production path (ADR-0002).
-- Kyverno policies for an `xcluster` type (pod security, private API endpoint) wait for that type.
+Between sessions about $4 a month stays, for the stopped instance's disk, its key and buckets, and the Azure private DNS zone.
 
 ## Credits
 
-Icons: AWS, Azure, and GCP architecture icons through the [diagrams](https://diagrams.mingrammer.com) library; Crossplane, Kyverno, and Backstage from the [CNCF artwork](https://github.com/cncf/artwork) repository; Artifact Registry from the Google Cloud icon set.
+Icons come from the AWS, Azure and GCP architecture icons through the [diagrams](https://diagrams.mingrammer.com) library. Crossplane, Kyverno and Backstage are from the [CNCF artwork](https://github.com/cncf/artwork) repository, and Artifact Registry is from the Google Cloud icon set.
