@@ -91,7 +91,7 @@ const run = (cmd, args, env = {}) => new Promise((done) => {
   execFile(cmd, args, { cwd: root, timeout: TIMEOUT, maxBuffer: 64 << 20, env: { ...process.env, ...env } }, (err, stdout, stderr) => {
     const code = err ? (typeof err.code === "number" ? err.code : null) : 0;
     const why = err?.code === "ENOENT" ? `${cmd} is not installed` : err?.killed ? `${cmd} timed out` : short(stderr) || `${cmd} failed`;
-    done({ code, stdout, stderr, why });
+    done({ code, stdout, stderr, why, late: Boolean(err?.killed) });
   });
 });
 // The tools may print a progress line before the JSON.
@@ -234,8 +234,12 @@ async function main() {
   const cache = process.env.CROSSPLANE_SCHEMA_CACHE ?? join(homedir(), ".cache/idp-platform/crossplane-schemas");
 
   async function schema({ file, claim, dir }) {
-    const r = await run("crossplane", ["resource", "validate", join(work, "schemas"), join(dir, "raw.yaml"), `--cache-dir=${cache}`,
+    const ask = () => run("crossplane", ["resource", "validate", join(work, "schemas"), join(dir, "raw.yaml"), `--cache-dir=${cache}`,
       "--error-on-missing-schemas", `--crossplane-image=xpkg.crossplane.io/crossplane/crossplane:v${version}`, "-o", "json"]);
+    // The first run on a machine downloads the schemas, and that can stall. A
+    // run that was cut off judged nothing, so it is asked once more.
+    let r = await ask();
+    if (r.late) r = await ask();
     const report = r.code === null ? null : json(r.stdout);
     const one = report?.summary?.total === 1 ? report.resources?.[0] : null;
     if (one?.kind === claim.kind && one.status === "valid" && r.code === 0) return mark("schema", "pass");
