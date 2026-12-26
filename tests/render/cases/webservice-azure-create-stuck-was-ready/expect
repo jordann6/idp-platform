@@ -1,0 +1,5 @@
+# The same answer from the provider, but the checker knows a ready revision.
+# This service may have users, so the message must not lead to the runbook
+# that deletes the app.
+xr condition ReleaseReady False RolloutFailed
+xr message ReleaseReady the update to release ea815373f321 failed; the provider retries it.
