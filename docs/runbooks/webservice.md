@@ -35,7 +35,13 @@ The claim reads ReleaseReady False with the reason RolloutFailed and this messag
 
     Azure did not provision this service, and it does not recover by itself. Another digest does not help, see docs/runbooks/webservice.md. Azure: <reason>
 
-That text comes with a change to the Azure Composition that has not run live. The Status tab may show its general text for a failed release, which says to deploy another digest. That does not help here.
+If the message starts with this instead, an earlier release may still serve. Do not delete the app and do not go on below. Ask the platform team.
+
+    Azure does not let the provider read this service, so nothing is retried and another digest does not arrive.
+
+It appears when the provider or the readiness checker knows any revision of the app, which can also be the failed first one. The platform team then decides with step 1.
+
+Both texts come with a change to the Azure Composition that has not run live. The Status tab may show its general text for a failed release, which says to deploy another digest. That does not help here.
 
 1. See the state, and check that nothing serves. Run both reads and save both outputs. These queries have not been run on an app whose first create failed, and what Azure returns there is not known.
 
