@@ -100,10 +100,14 @@ const SIGNALS: [string, string][] = [
 ];
 const time = (value: string) => new Date(value).toLocaleString();
 
+// Backstage lets table cells break inside words. Next to a long text Safari
+// then shrinks this column to one letter.
+const LABEL = { width: '25%', minWidth: 130, wordBreak: 'normal' } as const;
+
 function Row({ label, children }: { label: string; children: ReactNode }) {
   return (
     <TableRow>
-      <TableCell component="th" scope="row">
+      <TableCell component="th" scope="row" style={LABEL}>
         {label}
       </TableCell>
       <TableCell>{children}</TableCell>
