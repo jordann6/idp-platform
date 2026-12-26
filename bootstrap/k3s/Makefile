@@ -37,6 +37,22 @@ define wait_config_settled
 	@if $(KCTL) get $(1) -o jsonpath='{.metadata.deletionTimestamp}' 2>/dev/null | grep -q .; then echo "waiting for terminating $(1)"; $(KCTL) wait --for=delete $(1) --timeout=300s; fi
 endef
 
+# The Kyverno reports controller looks up the kinds of a policy once, when it
+# starts. A kind that a provider brings later is enforced at admission but gets
+# no PolicyReport (seen on GCP on 2026-12-26, B1). So wait until the covered
+# kinds of the cloud are served, then restart it. Without Kyverno there is
+# nothing to restart, and it finds the kinds when it is installed.
+define refresh_policy_reports
+	$(KCTL) wait --for=create $(addprefix crd/,$(1)) --timeout=300s
+	$(KCTL) wait --for=condition=Established $(addprefix crd/,$(1)) --timeout=300s
+	@if $(KCTL) -n kyverno get deployment kyverno-reports-controller --ignore-not-found -o name | grep -q .; then $(KCTL) -n kyverno rollout restart deployment/kyverno-reports-controller && $(KCTL) -n kyverno rollout status deployment/kyverno-reports-controller --timeout=300s; else echo "Kyverno is not installed, no reports controller to restart"; fi
+endef
+
+# The kinds of each cloud that a policy covers, as in kyverno/values.yaml.
+AWS_REPORTED_CRDS   := services.ecs.aws.m.upbound.io taskdefinitions.ecs.aws.m.upbound.io lbtargetgroups.elbv2.aws.m.upbound.io lblistenerrules.elbv2.aws.m.upbound.io $(if $(filter 1,$(DATABASE)),instances.rds.aws.m.upbound.io secrets.secretsmanager.aws.m.upbound.io)
+AZURE_REPORTED_CRDS := containerapps.containerapp.azure.m.upbound.io $(if $(filter 1,$(DATABASE)),flexibleservers.dbforpostgresql.azure.m.upbound.io secrets.keyvault.azure.m.upbound.io)
+GCP_REPORTED_CRDS   := databaseinstances.sql.gcp.m.upbound.io v2services.cloudrun.gcp.m.upbound.io $(if $(filter 1,$(DATABASE)),secrets.secretmanager.gcp.m.upbound.io)
+
 .PHONY: k3s k3s-check verify discovery-docs guard-no-managed
 
 k3s:
@@ -251,6 +267,7 @@ aws-provider:
 	for p in $(AWS_SUBPROVIDERS); do until $(KCTL) -n crossplane-system get pod -l pkg.crossplane.io/provider=$$p -o name | grep -q .; do sleep 2; done; $(KCTL) -n crossplane-system wait pod -l pkg.crossplane.io/provider=$$p --for=condition=Ready --timeout=600s || exit 1; done
 	$(call wait_config_settled,clusterproviderconfig.aws.m.upbound.io/aws)
 	@arn=$$(terraform -chdir=$(AUTH_TF) output -raw provider_role_arn) && test -n "$$arn" && sed "s|__PROVIDER_ROLE_ARN__|$$arn|" ../../crossplane/providers/aws/cluster-provider-config.yaml | $(KCTL) apply -f -
+	$(call refresh_policy_reports,$(AWS_REPORTED_CRDS))
 
 # The verify sub-provider is installed here and removed by aws-verify-delete,
 # so it never stays in the memory budget (crossplane/providers/aws/verify.yaml).
@@ -384,6 +401,7 @@ azure-provider:
 	$(call wait_config_settled,clusterproviderconfig.azure.m.upbound.io/azure)
 	@client=$$(terraform -chdir=$(AZURE_AUTH_TF) output -raw client_id) && tenant=$$(terraform -chdir=$(AZURE_AUTH_TF) output -raw tenant_id) && sub=$$(terraform -chdir=$(AZURE_AUTH_TF) output -raw subscription_id) && test -n "$$client" && test -n "$$tenant" && test -n "$$sub" && sed -e "s|__AZURE_CLIENT_ID__|$$client|" -e "s|__AZURE_TENANT_ID__|$$tenant|" -e "s|__AZURE_SUBSCRIPTION_ID__|$$sub|" ../../crossplane/providers/azure/cluster-provider-config.yaml | $(KCTL) apply -f -
 	@sub=$$(terraform -chdir=$(AZURE_AUTH_TF) output -raw subscription_id) && kv=$$(terraform -chdir=$(AZURE_AUTH_TF) output -raw key_vault_id) && test -n "$$sub" && test -n "$$kv" && sed -e "s|__AZURE_SUBSCRIPTION_ID__|$$sub|" -e "s|__AZURE_KEY_VAULT_ID__|$$kv|" ../../crossplane/providers/azure/platform-azure-subscription.yaml | $(KCTL) apply -f -
+	$(call refresh_policy_reports,$(AZURE_REPORTED_CRDS))
 
 azure-verify:
 	$(KCTL) apply -f ../../crossplane/verify/azure-resource-group.yaml
@@ -457,6 +475,7 @@ gcp-provider: gcp-adc
 	for p in $(GCP_SUBPROVIDERS); do until $(KCTL) -n crossplane-system get pod -l pkg.crossplane.io/provider=$$p -o name | grep -q .; do sleep 2; done; $(KCTL) -n crossplane-system wait pod -l pkg.crossplane.io/provider=$$p --for=condition=Ready --timeout=600s || exit 1; done
 	$(call wait_config_settled,clusterproviderconfig.gcp.m.upbound.io/gcp)
 	@project=$$(terraform -chdir=$(GCP_AUTH_TF) output -raw project_id) && test -n "$$project" && sed "s|__GCP_PROJECT_ID__|$$project|" ../../crossplane/providers/gcp/cluster-provider-config.yaml | $(KCTL) apply -f -
+	$(call refresh_policy_reports,$(GCP_REPORTED_CRDS))
 
 # GCP's sql provider is always installed, so only the binding set comes off.
 gcp-database-remove:
