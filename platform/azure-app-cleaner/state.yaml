@@ -1,0 +1,7 @@
+# Created empty once by make azure-app-cleaner and then written only by the
+# cleaner. It holds app names, release hashes, counts and times.
+apiVersion: apiextensions.crossplane.io/v1beta1
+kind: EnvironmentConfig
+metadata:
+  name: azure-cleaner-state
+data: {}

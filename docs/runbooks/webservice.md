@@ -26,7 +26,15 @@ Do not create or edit the cloud resource by hand. The platform puts back what gi
 
 ### On Azure the first release failed and stays failed
 
-The platform does not get out of this by itself, although the message says that the provider retries it. The Container App is in state Failed, and the provider cannot read it any more. A common cause is that ECR Public limited the anonymous pull of the image.
+The message says "the first create of this service failed", what happens next, and Azure's reason. The Container App is in state Failed, and the provider cannot read it any more. A common cause is that ECR Public limited the anonymous pull of the image.
+
+- "The platform removes the failed app and creates it again" means that the app cleaner is at work. It tries three times, after 2, 5 and 15 minutes. Wait.
+- "is not tried again" means that all three failed. Remove the cause and go on below, or deploy another digest, which gets three tries of its own.
+- "It does not recover by itself" means that the cleaner is not installed or has stopped. The operator runs `make azure-app-cleaner` in `bootstrap/k3s`, or goes on below.
+
+The cleaner has not run live yet. Its log says what it does, and it names an app that it leaves alone because Azure does not say whether it was ever ready.
+
+        kubectl -n azure-app-cleaner logs deployment/azure-app-cleaner
 
 1. See the state and the cause.
 
@@ -45,7 +53,7 @@ The platform does not get out of this by itself, although the message says that 
 
 5. When the claim is gone, bring it back with a second pull request.
 
-Run live once, on 2026-12-25 (ADR-0029).
+The steps by hand were run live once, on 2026-12-25 (ADR-0029).
 
 ## The new release does not become ready
 

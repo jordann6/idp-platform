@@ -1,0 +1,4 @@
+# The first create failed and nothing clears it, for example without the cleaner.
+xr condition ReleaseReady False RolloutFailed
+xr message ReleaseReady does not recover by itself
+xr message ReleaseReady The image was refused: TOOMANYREQUESTS: too many requests to source registry

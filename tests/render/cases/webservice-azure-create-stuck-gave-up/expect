@@ -1,0 +1,3 @@
+# Three tries were used up.
+xr condition ReleaseReady False RolloutFailed
+xr message ReleaseReady It was tried again 3 times and is not tried again. Deploy another digest

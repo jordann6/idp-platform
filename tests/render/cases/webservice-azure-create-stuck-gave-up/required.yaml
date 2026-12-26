@@ -1,0 +1,14 @@
+# What the app cleaner wrote (platform/azure-app-cleaner).
+apiVersion: apiextensions.crossplane.io/v1beta1
+kind: EnvironmentConfig
+metadata:
+  name: azure-cleaner-state
+data:
+  azureCleanups:
+    observedAt: "2024-01-01T00:20:30Z"
+    expiresAt: "__IN_4_MINUTES__"
+    apps:
+      idp-team-ops-web-a:
+        release: "ea815373f321"
+        tries: 3
+        state: gave-up
