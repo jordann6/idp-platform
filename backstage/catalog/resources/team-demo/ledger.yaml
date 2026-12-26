@@ -1,0 +1,20 @@
+# Written by the platform copilot next to the claim it describes.
+apiVersion: backstage.io/v1alpha1
+kind: Resource
+metadata:
+  name: team-demo-ledger
+  title: ledger
+  description: PostgreSQL database ledger for team-demo, requested through the platform copilot.
+  annotations:
+    backstage.io/source-location: url:https://github.com/jordann6/idp-platform/tree/main/claims/team-demo/
+    platform.jordandesigns.io/claim: claims/team-demo/ledger.yaml
+    platform.jordandesigns.io/cloud: aws
+    platform.jordandesigns.io/size: small
+    platform.jordandesigns.io/requested-by: jordann6
+  tags:
+    - postgres
+    - aws
+spec:
+  type: database
+  owner: group:default/team-demo
+  system: databases
