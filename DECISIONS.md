@@ -322,7 +322,7 @@ AWS part of the same session. team-demo, with the database stock and the service
 
 B2 and B3 read inconclusive in full on every cloud, because the runner cannot read the page (ADR-0032). Release 1 now still waits for B1 and B10 on Azure.
 
-<!-- TODO-AWS teardown, live session 1 of 2026-12-26. Teardown result. -->
+The teardown ran from 18:21Z to 18:29Z, by script for the first time. The ingress (36 resources), the control plane and the egress (7) went without a manual step. AWS, Azure and GCP were then asked what was left in 22 questions, and each answered with nothing.
 
 
 Consequences. Phase 3's offline work starts with the network and endpoint gaps above and the XRD fields (databaseRef, deletionPolicy, credentialGeneration), then builds decisions 1 to 3 as taken. The table rows become offline render cases where they can (no valueWo, recoveryWindowInDays 0, SecretVersion deletionPolicy DELETE, triggers present, vpcAccess present), so a regression fails CI before any session.

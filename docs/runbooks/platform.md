@@ -227,6 +227,4 @@ What stays costs about $4 a month. It is the stopped instance's disk, its key an
 
 To remove the platform for good, destroy the standing roots in the reverse order of the bootstrap. The snapshots and the identity backup go with `aws/control-plane`, and after that nothing can be restored.
 
-Run live. Steps 1 to 8 on 2026-12-15, 12-21, 12-23, 12-24 and 12-26, with the clouds each session used. The Azure environment can take 25 minutes to go. Removing the platform for good was never run.
-
-<!-- TODO-AWS teardown, live session 1 of 2026-12-26. Teardown of this session, and whether a Cloud Run address was still reserved at the end. -->
+Run live. Steps 1 to 8 on 2026-12-15, 12-21, 12-23, 12-24 and 12-26, with the clouds each session used. The Azure environment can take 25 minutes to go. The teardown of the AWS and GCP session on 2026-12-26 took 8 minutes, and no reserved Cloud Run address was left at the end. Removing the platform for good was never run.
