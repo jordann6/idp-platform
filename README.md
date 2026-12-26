@@ -37,7 +37,7 @@ Every blocking scenario of release 1 has its result on the clouds it names, the 
 
 [docs/runbooks/webservice.md](docs/runbooks/webservice.md) is for the team that owns a service, and every service in the catalog links to it.
 
-The Status tab has been used on Azure and GCP and not on AWS. No pull request from the copilot has been merged yet.
+The Status tab has been used on all three clouds. No pull request from the copilot has been merged yet.
 
 ### What a claim becomes
 
@@ -102,7 +102,7 @@ Every decision, and every place where the abstraction leaks, is in [DECISIONS.md
 - **A password rotation that rotated nothing.** On 2026-12-21 the status on AWS showed the new generation with no new secret version, because the field was write only. Each generation now has its own secret version (ADR-0029).
 - **A provider that fought the rollback.** ECS went back to the last good version and the provider applied the broken one again. A failed release is now applied once (ADR-0022).
 - **A policy that was enforced and left no proof.** On 2026-12-26 GCP B1 failed with no PolicyReport for a secret whose kind arrived after the reports controller had started. The provider targets now restart it. That ran live later the same day, and GCP B1 passed with a report for every resource a policy covers.
-- **A first create that stays failed.** On Azure a Container App whose first create fails cannot be read by its provider, so it is neither retried nor deleted. It is a known gap in release 1, with steps in the [runbook](docs/runbooks/webservice.md) (ADR-0032).
+- **A first create that stays failed.** On Azure a Container App whose first create fails cannot be read by its provider, so it is neither retried nor deleted. It is a known gap in release 1, with steps in the [runbook](docs/runbooks/webservice.md) (ADR-0032). It happened again on 2026-12-26, after a warm-up pull of the registry cache reported success and had fetched nothing, because the machine already held the layers. The runbook now says to check that the cache lists the image.
 - **Earlier leaks, each with its cause in DECISIONS.md.** A refused update left the old state live while reading Ready, so Compositions now fail closed. A new image never reached AWS because a task definition revision cannot be edited. Cross-resource references broke on AWS and are now ARNs read from the observed resource.
 
 ## Known gaps

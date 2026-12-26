@@ -41,7 +41,7 @@ If the message starts with this instead, an earlier release may still serve. Do 
 
 It appears when the provider or the readiness checker knows any revision of the app, which can also be the failed first one. The platform team then decides with step 1.
 
-Both texts come with a change to the Azure Composition that has not run live. The Status tab shows its own text for each of the two messages. Neither text has been seen on the tab live.
+Both texts come with a change to the Azure Composition. The first, "Azure did not provision this service", was seen on a claim on 2026-12-26. The second has not run live. The Status tab shows its own text for each of the two messages. Neither text has been seen on the tab live.
 
 1. See the state, and check that nothing serves. Run both reads and save both outputs. These queries have not been run on an app whose first create failed, and what Azure returns there is not known.
 

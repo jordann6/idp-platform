@@ -106,9 +106,9 @@ with Diagram(
     "Keyless identity: no long-lived cloud credential anywhere",
     filename="docs/identity",
     outformat="png",
-    graph_attr={**GRAPH, "compound": "true", "nodesep": "0.8", "ranksep": "2.4", "splines": "spline"},
+    graph_attr={**GRAPH, "compound": "true", "nodesep": "0.9", "ranksep": "1.4", "splines": "spline"},
     show=False,
-    direction="LR",
+    direction="TB",
 ):
     with Cluster("Control plane  ·  K3s", graph_attr={"margin": "60"}):
         providers = crossplane("Crossplane providers\nprojected tokens\nfixed names\n(ADR-0011)")
