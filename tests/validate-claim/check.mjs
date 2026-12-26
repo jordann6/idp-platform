@@ -276,6 +276,8 @@ const cases = [
   ["kyverno reporting on no policy", db(), 2, ["parse/could-not-check", "policy/restrict-sizes"], { env: { PATH: pathWithout("kyverno", `echo '{"results":[]}'`) }, some: true }],
   ["crossplane passing a claim it did not list", db(), 2, ["schema/could-not-check"], { env: { PATH: pathWithout("crossplane", `echo '{"summary":{"total":0},"resources":[]}'`) } }],
   ["a tool that hangs", db(), 2, noKyverno, { env: { PATH: pathWithout("kyverno", "exec /bin/sleep 60"), VALIDATE_CLAIM_TIMEOUT_MS: "20000" }, text: "timed out" }],
+  ["a schema download that stalls once", db(), 0, [], { env: { PATH: pathWithout("crossplane", `mkdir "${join(work, "stalled")}" 2>/dev/null && exec /bin/sleep 60\nexec "${which("crossplane")}" "$@"`), VALIDATE_CLAIM_TIMEOUT_MS: "20000" } }],
+  ["a schema download that keeps stalling", db(), 2, ["schema/could-not-check"], { env: { PATH: pathWithout("crossplane", "exec /bin/sleep 60"), VALIDATE_CLAIM_TIMEOUT_MS: "20000" }, text: "crossplane timed out" }],
   ["a claim the parser does not finish in time", db(), 2, ["parse/could-not-check"], { env: { VALIDATE_CLAIM_TIMEOUT_MS: "1" }, text: "too long" }],
   ["a refusal beside a check that could not run", edit(db(), "size: small", "size: xlarge"), 2, ["schema/schema", ...noKyverno], { env: { PATH: pathWithout("kyverno") } }],
   ["a file that does not exist", db(), 2, ["parse/unreadable-file"], { files: ["claims/team-demo/nope.yaml"] }],
