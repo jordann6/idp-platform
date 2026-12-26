@@ -59,7 +59,7 @@ Both texts come with a change to the Azure Composition that has not run live. Th
 
    When in doubt, stop and ask.
 
-2. If the pull was limited, pull the image once through the registry cache, and repeat until it works. `<image>` is the image of the claim without `public.ecr.aws/`, digest included. Run this from the repository root.
+2. If the pull was limited, pull the image once through the registry cache, and repeat until it works. Then check that `az acr repository list -n "${registry%%.*}"` names the repository, because Docker fetches nothing for layers it already has. `<image>` is the image of the claim without `public.ecr.aws/`, digest included. Run this from the repository root.
 
         registry=$(terraform -chdir=bootstrap/azure/apps output -raw cache_registry)
         az acr login -n "${registry%%.*}"

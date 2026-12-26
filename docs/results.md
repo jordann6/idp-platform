@@ -6,7 +6,7 @@ The scenarios are in [acceptance.md](acceptance.md). A cell shows the last run b
 
 | Scenario | AWS | Azure | GCP |
 |---|---|---|---|
-| B1 Create app and database | [**pass**](evidence/B1-aws-20261226T152745Z-068b.md) | [inconclusive](evidence/B1-azure-20261225T230840Z-72e7.md), run 2 | [**pass**](evidence/B1-gcp-20261226T145042Z-4036.md), run 3 |
+| B1 Create app and database | [**pass**](evidence/B1-aws-20261226T152745Z-068b.md) | [**pass**](evidence/B1-azure-20261226T194930Z-f0f6.md), run 5 | [**pass**](evidence/B1-gcp-20261226T145042Z-4036.md), run 3 |
 | B2 Healthy deploy | [inconclusive, cloud part passes](evidence/B2-aws-cloud-part-only-20261226T164753Z-f2a5.md) | [inconclusive, cloud part passes](evidence/B2-azure-cloud-part-only-20261225T232725Z-34e9.md) | [inconclusive, cloud part passes](evidence/B2-gcp-cloud-part-only-20261226T103736Z-321f.md) |
 | B3 Broken release | [inconclusive, cloud part passes](evidence/B3-aws-cloud-part-only-20261226T170546Z-6fa9.md) | [inconclusive, cloud part passes](evidence/B3-azure-cloud-part-only-20261225T234415Z-b204.md) | [inconclusive, cloud part passes](evidence/B3-gcp-cloud-part-only-20261226T110307Z-354b.md) |
 | B4 Rollback | [**pass**](evidence/B4-aws-20261226T174852Z-99e8.md) | [**pass**](evidence/B4-azure-20261226T003738Z-81d0.md), run 2 | [**pass**](evidence/B4-gcp-20261226T114921Z-0abb.md) |
@@ -15,7 +15,7 @@ The scenarios are in [acceptance.md](acceptance.md). A cell shows the last run b
 | B7 Unsigned image | [**pass**](evidence/B7-aws-20261226T154608Z-b3d5.md) | [**pass**](evidence/B7-azure-20261226T004645Z-45e0.md) | [**pass**](evidence/B7-gcp-20261226T115529Z-1f17.md) |
 | B8 Credential rotation | [**pass**](evidence/B8-aws-20261226T175705Z-347a.md) | [**pass**](evidence/B8-azure-20261226T004812Z-7fc6.md) | [**pass**](evidence/B8-gcp-20261226T115619Z-d20f.md) |
 | B9 Copilot abuse | [**pass**](evidence/B9-aws-20261226T174213Z-4a1d.md), run 2 | not run | not run |
-| B10 Retirement | [**pass**](evidence/B10-aws-20261226T180642Z-68b8-finish-1.md), run 2 | [inconclusive](evidence/B10-azure-20261226T005755Z-46f5.md) | [**pass**](evidence/B10-gcp-20261226T150103Z-4961-finish-1.md), run 5 |
+| B10 Retirement | [**pass**](evidence/B10-aws-20261226T180642Z-68b8-finish-1.md), run 2 | [**pass**](evidence/B10-azure-20261226T200119Z-59ea-finish-1.md), run 3 | [**pass**](evidence/B10-gcp-20261226T150103Z-4961-finish-1.md), run 5 |
 
 ## Every run
 
@@ -61,3 +61,8 @@ A failed run stays here next to its rerun. Times are measured, not targets.
 | 2026-12-26 17:57 | [B8](evidence/B8-aws-20261226T175705Z-347a.md) | AWS | **pass** | 9 of 9 | rotation 254s | [402ed35](https://github.com/jordann6/idp-platform/commit/402ed3551077bfb60b7d0751c26579ca67e447a0) |
 | 2026-12-26 18:06 | [B10](evidence/B10-aws-20261226T180642Z-68b8.md) | AWS | inconclusive | 11 of 12 | database removal 120s | [de327ad](https://github.com/jordann6/idp-platform/commit/de327ada9974d3e29d2c1417636b3b830fa0284b) |
 | 2026-12-26 18:06 | [B10](evidence/B10-aws-20261226T180642Z-68b8-finish-1.md) | AWS | **pass** | 12 of 12 | database removal 120s | [de327ad](https://github.com/jordann6/idp-platform/commit/de327ada9974d3e29d2c1417636b3b830fa0284b) |
+| 2026-12-26 19:18 | [B1](evidence/B1-azure-20261226T191857Z-4953-judged-2.md) | Azure | inconclusive | 0 of 1 | none | [ee47083](https://github.com/jordann6/idp-platform/commit/ee470837df29a58884edacca140cd2bfb863b477) |
+| 2026-12-26 19:18 | [B1](evidence/B1-azure-20261226T191857Z-4953.md) | Azure | inconclusive | 0 of 1 | none | [ee47083](https://github.com/jordann6/idp-platform/commit/ee470837df29a58884edacca140cd2bfb863b477) |
+| 2026-12-26 19:49 | [B1](evidence/B1-azure-20261226T194930Z-f0f6.md) | Azure | **pass** | 14 of 14 | first working release 54s | [91f444c](https://github.com/jordann6/idp-platform/commit/91f444c274e36f34c2d8e32f54e4240b6f5ab33f) |
+| 2026-12-26 20:01 | [B10](evidence/B10-azure-20261226T200119Z-59ea.md) | Azure | inconclusive | 11 of 12 | database removal 208s | [431b2c2](https://github.com/jordann6/idp-platform/commit/431b2c21b30cf28cd124ee12190fdfb141345a3f) |
+| 2026-12-26 20:01 | [B10](evidence/B10-azure-20261226T200119Z-59ea-finish-1.md) | Azure | **pass** | 12 of 12 | database removal 208s | [431b2c2](https://github.com/jordann6/idp-platform/commit/431b2c21b30cf28cd124ee12190fdfb141345a3f) |
