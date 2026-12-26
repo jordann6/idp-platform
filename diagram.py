@@ -110,7 +110,7 @@ with Diagram(
     show=False,
     direction="LR",
 ):
-    with Cluster("Control plane  ·  K3s"):
+    with Cluster("Control plane  ·  K3s", graph_attr={"margin": "60"}):
         providers = crossplane("Crossplane providers\nprojected tokens\nfixed names\n(ADR-0011)")
         checkers = Deploy("release checkers\nAWS and Azure\nread only")
         portal = backstage("Backstage")
@@ -120,7 +120,7 @@ with Diagram(
         cdn = CloudFront("CloudFront + OAC\npublic issuer URL")
         bucket >> cdn
 
-    with Cluster("AWS  ·  trusts the K3s issuer", graph_attr={"margin": "30"}):
+    with Cluster("AWS  ·  trusts the K3s issuer", graph_attr={"margin": "60"}):
         aws_role = IAMRole("provider role\npermissions boundary")
         aws_checker = IAMRole("release checker role\nreads ECS deployments")
     with Cluster("Azure  ·  trusts the K3s issuer", graph_attr={"margin": "30"}):
@@ -160,7 +160,7 @@ with Diagram(
         platform_ci = GithubActions("idp-platform CI")
         ttl = GithubActions("session-ttl\nhourly check")
 
-    with Cluster("AWS  ·  trusts GitHub OIDC", graph_attr={"margin": "30"}):
+    with Cluster("AWS  ·  trusts GitHub OIDC", graph_attr={"margin": "60"}):
         ci_role = IAMRole("idp-ci-publish\norg ID subject\nno delete")
         pull_role = IAMRole("idp-ci-pull\nregistry login only")
         ttl_role = IAMRole("ttl-check role\ndescribe only")

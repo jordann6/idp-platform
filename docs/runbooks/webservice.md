@@ -37,12 +37,21 @@ The claim reads ReleaseReady False with the reason RolloutFailed and this messag
 
 That text comes with a change to the Azure Composition that has not run live. The Status tab may show its general text for a failed release, which says to deploy another digest. That does not help here.
 
-1. See the state, and check that nothing serves.
+1. See the state, and check that nothing serves. Run both reads and save both outputs. These queries have not been run on an app whose first create failed, and what Azure returns there is not known.
 
-        az containerapp show -n idp-<team>-<name> -g rg-idp-platform-us-east-apps --query '{state:properties.provisioningState,readyRevision:properties.latestReadyRevisionName}' -o json
+        az containerapp show -n idp-<team>-<name> -g rg-idp-platform-us-east-apps --query '{state:properties.provisioningState,fieldPresent:contains(keys(properties),`latestReadyRevisionName`),readyRevision:properties.latestReadyRevisionName}' -o json
+        az containerapp revision list -n idp-<team>-<name> -g rg-idp-platform-us-east-apps --all --query '[].{name:name,created:properties.createdTime,active:properties.active,provisioning:properties.provisioningState,health:properties.healthState,running:properties.runningState,replicas:properties.replicas,traffic:properties.trafficWeight}' -o json
         kubectl -n <team> describe containerapp.containerapp.azure.m.upbound.io
 
-   Go on only when `state` is Failed and `readyRevision` is empty. If it names a revision, that revision may be serving users, so this section does not apply. If the command fails, you know nothing yet, so do not delete.
+   Go on only when `state` is Failed and the revision list succeeds and shows no revision, or exactly one whose `provisioning` is Failed and whose `health` is not Healthy. Do not delete when there is more than one revision, when any revision is Provisioned or Healthy, or when a command fails.
+
+   An empty `readyRevision` with `fieldPresent` false says nothing. If `readyRevision` names a revision, the list decides, because it may be the failed one. Traffic and replicas do not decide, because a failed first revision can hold all the traffic and a healthy idle app has no replicas.
+
+   Also check in git that the claim never had an earlier release.
+
+        git log --oneline -- claims/<team>/<name>.webservice.yaml
+
+   When in doubt, stop and ask.
 
 2. If the pull was limited, pull the image once through the registry cache, and repeat until it works. `<image>` is the image of the claim without `public.ecr.aws/`, digest included. Run this from the repository root.
 
@@ -57,7 +66,7 @@ That text comes with a change to the Azure Composition that has not run live. Th
 
 5. When the claim is gone, bring it back with a second pull request.
 
-The delete by hand was run live once, on 2026-12-25 (ADR-0029). The check of the ready revision in step 1 was not part of that run, and what Azure returns for it after a failed first create was not saved.
+The delete by hand was run live once, on 2026-12-25 (ADR-0029). The checks in step 1 were not part of that run.
 
 ## The new release does not become ready
 

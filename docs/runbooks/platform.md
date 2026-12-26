@@ -197,7 +197,7 @@ The order matters. Crossplane has to run until the clouds have deleted everythin
    - Databases with `Retain`, and their secrets.
    - Backups of deleted databases, and on Azure the deleted vault secrets that wait to be purged.
    - The repositories and images of retired services. `scripts/check-scaffolded-repos.sh` lists them. Remove one with `gh repo delete idp-platform-apps/<team>.<name>` and `make ecr-public-clean SERVICE=<team>.<name>`.
-   - After a B10 by the runner, remove the repository and its images as above, then run `node scenarios/run.mjs finish <recording directory>`. `gh` has to be logged in as it was before the removal. **Do this before step 6**, because `finish` reads the cluster. On 2026-12-26 it ran after the stop and was inconclusive.
+   - After a B10 by the runner, remove the repository and its images as above, then run `node scenarios/run.mjs finish <recording directory>`. `gh` has to be logged in as it was before the removal. **Do this before step 5**, because `finish` reads the cluster and step 5 removes provider kinds that it lists. On 2026-12-26 it ran after the stop and was inconclusive.
 5. Remove the shared runtime of each cloud that was used.
 
 | Cloud | First | Then destroy |
@@ -209,7 +209,7 @@ The order matters. Crossplane has to run until the clouds have deleted everythin
    `make aws-ingress-clean` comes before the destroy, or the cached images outlive it and stay billed.
 6. Undo every paused provider, one cloud at a time, and wait for its pods. Then `make cp-stop`. If it says that it cannot list the managed resources, the removed kinds are still settling. Wait a minute and run it again. It saves a snapshot and stops the instance.
 7. Destroy `bootstrap/aws/egress`. Not earlier, because the instance needs it for the snapshot.
-8. Ask the clouds themselves, not Terraform. These have to be empty. Look at the errors too, because a command that failed looks like an empty list.
+8. Ask the clouds themselves, not Terraform. All have to be empty except the standing GCP range named below. Look at the errors too, because a command that failed looks like an empty list.
 
         aws ec2 describe-nat-gateways --region us-east-1 --filter Name=tag:Project,Values=idp-platform Name=state,Values=available,pending --query 'NatGateways[].NatGatewayId'
         aws rds describe-db-instances --region us-east-1 --query 'DBInstances[?starts_with(DBInstanceIdentifier, `idp-`)].DBInstanceIdentifier'
@@ -221,7 +221,7 @@ The order matters. Crossplane has to run until the clouds have deleted everythin
         gcloud sql instances list --project <project> --format 'value(name)'
         gcloud compute addresses list --project <project>
 
-   The last one can show an internal address that Cloud Run made itself. One was still reserved after the session of 2026-12-26.
+   The last list is never empty. The range whose name ends in `-psa` belongs to `bootstrap/gcp/network`, stays, and must not be deleted. The list can also show an internal address that Cloud Run made itself. One was still reserved after the session of 2026-12-26.
 
 What stays costs about $4 a month. It is the stopped instance's disk, its key and buckets, and the private DNS zone in Azure, beside the networks, vault and identities that cost nothing. The workflow `session-ttl.yml` looks every hour for a session that was forgotten.
 

@@ -14,7 +14,7 @@ A team needs a web service and a database. On three clouds that means three sets
 
 Release 1 is not done. [docs/results.md](docs/results.md) is built by a script from the reports of the scenario runner, failed runs included. [docs/acceptance.md](docs/acceptance.md) says what each scenario requires.
 
-- **Azure and GCP.** B4 to B8 pass. B2 and B3 pass on the claim and the cloud and read inconclusive in full, because the runner cannot read the service page. [docs/acceptance.md](docs/acceptance.md) says which screenshots count for that page. B1 is inconclusive on Azure and failed on GCP. B10 is inconclusive on both.
+- **Azure and GCP.** B4 to B8 pass. B2 and B3 pass on the claim and the cloud and read inconclusive in full, because the runner cannot read the service page. [docs/acceptance.md](docs/acceptance.md) says what counts as evidence for that page. B1 is inconclusive on Azure and failed on GCP. B10 is inconclusive on both.
 - **AWS.** The scenario runner has not run any scenario on AWS. Some scenarios passed by hand in earlier sessions on older code, and they are described in [docs/acceptance.md](docs/acceptance.md).
 - **The copilot abuse test, B9,** has never run live.
 
@@ -32,7 +32,7 @@ Release 1 is not done. [docs/results.md](docs/results.md) is built by a script f
 | 8. Deploy | Runs **Deploy a built image** with the digest from the CI job summary | One more reviewed pull request that changes only the image |
 | 9. A broken release | Reads the failed state | The claim reads `RolloutFailed` and the earlier release keeps serving. The page says that the release did not become ready, but not why |
 | 10. Rollback | Runs the deploy template with the previous digest | A reviewed pull request. It changes the image, not the data, so a migration that already ran stays |
-| 11. Rotation | Opens a pull request that raises `credentialGeneration` | The database password changes and the service restarts on it. AWS (about 69 seconds, by hand, older code) and Azure (63 seconds in one of two runs) had failed requests, GCP had none |
+| 11. Rotation | Opens a pull request that raises `credentialGeneration` | The database password changes and the service restarts on it. AWS (about 69 seconds, by hand, older code) and Azure (63 seconds in one of two runs) had failed requests. On GCP no poll failed, with up to 9 seconds between polls |
 | 12. Retirement | Opens a pull request that deletes the claim and its catalog entry | Argo CD prunes it. A team's last claim needs one sync with prune by the operator. The repository and its images are removed by hand |
 
 [docs/runbooks/webservice.md](docs/runbooks/webservice.md) is for the team that owns a service, and every service in the catalog links to it.
@@ -60,7 +60,7 @@ The XRDs expose intent only. That is t-shirt sizes (`small`, `medium`, `large`),
 
 The template (ADR-0024) does this in one run.
 
-1. Creates `idp-platform-apps/<team>.<name>`, a public repository in a dedicated GitHub organization, with branch protection, two required checks and CODEOWNERS from the team's members.
+1. Creates `idp-platform-apps/<team>.<name>`, a public repository in a dedicated GitHub organization, with branch protection, two required checks, CODEOWNERS from the team's members and secret scanning push protection.
 2. Pushes a skeleton whose CI calls the shared guardrails workflow pinned by commit SHA, and tests against PostgreSQL 17. On `main` it builds `linux/amd64` and `linux/arm64`, publishes to ECR Public through GitHub OIDC, gates that digest, makes an SBOM, and signs and attests it with cosign.
 3. Opens a pull request on this repository with the `WebService` claim and its catalog Component, which links back to the repository.
 
@@ -74,13 +74,13 @@ There is no long-lived cloud credential anywhere in the platform.
 
 - **Crossplane providers and release checkers.** K3s is its own OIDC issuer. Discovery and JWKS sit in a private S3 bucket behind CloudFront. AWS IAM, Azure user-assigned identities and a GCP Workload Identity pool trust that one issuer (ADR-0001, ADR-0011).
 - **Apps.** Each service reads only its own secret with its own identity.
-- **GitHub.** Backstage uses two GitHub Apps with one-hour installation tokens, one that reaches only this repository and one that reaches only the organization for new services. The copilot has its own App and cannot approve or merge. The Apps' private keys are stored secrets, loaded by hand and never in git.
+- **GitHub.** Backstage uses two GitHub Apps with one-hour installation tokens, one that reaches only this repository and one that reaches only the organization for new services. The copilot has its own App. Its rights would be enough to merge, and the rule on `main` that requires a code owner's approval is what stops it, because its own review does not count as that approval. The live abuse test (B9) has not run. The Apps' private keys are stored secrets, loaded by hand and never in git.
 - **CI.** Service repositories assume `idp-ci-publish` through GitHub OIDC, bound to the organization's numeric ID and `main` only. The role can push and tag images under `idp-platform-apps/*` and cannot delete anything.
 - **Sign-in.** GitHub OAuth, and only users who exist as catalog `User` entities can sign in.
 
 ## Policy and compliance
 
-Admission control is thirteen Kyverno ValidatingPolicies and one ImageValidatingPolicy (ADR-0023, ADR-0025). Each ValidatingPolicy names the SOC 2 Common Criteria and CIS controls it implements, and CI tests them. They cover required tags and team namespaces, the team's cloud, open cost centers, claim metadata, cost allocation tags, no public databases, encryption at rest and in transit, size and Composition restrictions, the image registry, GitOps-only writes, least-privilege RoleBindings, and `visibility: internal` on AWS while the internal ALB is off. Some of them also check the resources that Compositions compose. Only images signed by the platform's own pipelines are admitted. This is control enforcement, not certification (ADR-0005).
+Admission control is thirteen Kyverno ValidatingPolicies and one ImageValidatingPolicy (ADR-0023, ADR-0025). Each ValidatingPolicy names its SOC 2 Common Criteria, most also name a CIS control (three do not), and CI tests them. They cover required tags and team namespaces, the team's cloud, open cost centers, claim metadata, cost allocation tags, no public databases, encryption at rest and in transit, size and Composition restrictions, the image registry, GitOps-only writes, least-privilege RoleBindings, and `visibility: internal` on AWS while the internal ALB is off. Some of them also check the resources that Compositions compose. Only images signed by the platform's own pipelines are admitted. This is control enforcement, not certification (ADR-0005).
 
 ## Decisions
 
@@ -109,7 +109,7 @@ Every decision, and every place where the abstraction leaks, is in [DECISIONS.md
 
 - The control plane runs only during a session, and Backstage is reachable only through a port-forward over the SSM tunnel.
 - The Status tab gives no cause for a failed release, its Database signal misleads during a rollout and on a failed release, and its scorecard reads the release that still serves.
-- Scenario R4, Backstage in Safari, has not passed, and [docs/capabilities.md](docs/capabilities.md) lists it as broken.
+- Scenario R4, Backstage in Safari, has not been run. The portal did render in Safari in the sessions of 2026-12-25 and 2026-12-26.
 - Connection Secrets are plaintext Kubernetes Secrets. External Secrets is the deferred production path (ADR-0002).
 - Policies for an `xcluster` type wait for that type.
 
