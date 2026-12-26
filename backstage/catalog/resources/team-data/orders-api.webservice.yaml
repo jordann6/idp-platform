@@ -16,7 +16,7 @@ metadata:
     platform.jordandesigns.io/repository: idp-platform-apps/team-data.orders-api
     platform.jordandesigns.io/team: team-data
     platform.jordandesigns.io/cloud: gcp
-    platform.jordandesigns.io/image: "public.ecr.aws/l1l7k5g9/idp-platform-apps/team-data.orders-api@sha256:3820f6ac0b00f9d727fcb39ffaf425fd9b811bb7d9953190ffba593ecdc2bf65"
+    platform.jordandesigns.io/image: "public.ecr.aws/l1l7k5g9/idp-platform-apps/team-data.orders-api@sha256:fd0a539ec9730189704020427992eb8790f94009d86acb942f00c753f2be9bf6"
     platform.jordandesigns.io/port: "8080"
     platform.jordandesigns.io/health-path: "/healthz/ready"
     platform.jordandesigns.io/size: medium
