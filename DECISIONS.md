@@ -8,6 +8,21 @@ Format: Context, Decision, Consequences.
 
 ---
 
+## ADR-0032: How release 1 judges the service page, a failed first create on Azure, and a hand merge in B10
+
+Status. Accepted, 2026-12-26. Three decisions Jordan made after the GCP live session.
+
+Context. The scenario runner cannot read the Backstage service page, so B2 and B3 read inconclusive in full on Azure and GCP, and would on AWS, where the runner has not run yet. On Azure a service whose first create fails never recovers, because the provider can no longer read the failed app (seen 2026-12-25, ADR-0029). And the runner's `finish` command does not judge a B10 whose database merge it never started, which is how the Azure run of 2026-12-26 ended.
+
+Decision.
+1. Screenshots that Jordan took during the live run are the evidence for the service page part of B2 and B3. The runner's verdict on the claim and the cloud must be PASS. The report still says INCONCLUSIVE in full, and no past result is rewritten. The one exception is the Azure B3 run of 2026-12-25, where Jordan's confirmation that the open page showed the failure is the evidence. It is a confirmation and not a screenshot, it counts for that run only, B3 is not rerun for it, and the report stays INCONCLUSIVE in full. Any other run without a screenshot of the state the scenario asks for has no evidence for the page.
+2. A failed first create on Azure stays a known gap in release 1. It needs a delete by hand after the steps in docs/runbooks/webservice.md, and warming the registry cache before a first claim prevents the one cause seen so far. The automatic cleaner (pull request #113) stays open for release 2, because it adds a right to delete container apps and is not proven live. A new digest does not fix this case, and neither does a retry by the provider.
+3. `finish` does not change. It accepts a database merge made by hand only when the runner had started that merge and the pull request was merged at the commit the runner checked.
+
+Consequences. Results pages keep reading inconclusive for B2 and B3, and acceptance.md says what else counts. The owner of a stuck Azure app needs the operator. A B10 that the runner stopped before it started the database merge has to be run again.
+
+---
+
 ## ADR-0030: One contract each for status, claim validation and scenario reports
 
 Status. Proposed, 2026-12-24.
@@ -277,7 +292,7 @@ GCP live session, 2026-12-26. team-data, with the database orders-c and the serv
 
 What it showed about the Status page. On a failed release Infrastructure and Database still read progressing, and the Database text speaks of old credentials. The page leaves out why the release failed. The scorecard says that health checks pass, which is true of the old release that still serves, and the page does not say so. For 2 seconds before RolloutFailed the claim said that the update is retried. The Service template refuses a database that the catalog has not read yet with a message that does not say so.
 
-Still open on 2026-12-26, after the GCP session. Release 1 waits for a clean B1 and B10 on GCP and on Azure, a fix of the failed first create on Azure, and the AWS session with B9.
+Still open on 2026-12-26, after the GCP session. Release 1 waits for a clean B1 and B10 on GCP and on Azure, a fix of the failed first create on Azure, and the AWS session with B9. Later the same day Jordan decided to keep the failed first create as a known gap, so it no longer holds release 1 (ADR-0032).
 
 Consequences. Phase 3's offline work starts with the network and endpoint gaps above and the XRD fields (databaseRef, deletionPolicy, credentialGeneration), then builds decisions 1 to 3 as taken. The table rows become offline render cases where they can (no valueWo, recoveryWindowInDays 0, SecretVersion deletionPolicy DELETE, triggers present, vpcAccess present), so a regression fails CI before any session.
 
