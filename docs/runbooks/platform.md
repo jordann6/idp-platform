@@ -28,10 +28,10 @@ The control plane runs only during a session, because the NAT gateway and the in
 | Cloud | Terraform root for the session | Then |
 |---|---|---|
 | AWS | `bootstrap/aws/ingress` | `make aws-provider DATABASE=1`, `make aws-ingress` |
-| Azure | `bootstrap/azure/apps`, about 12 minutes | `make azure-provider DATABASE=1`, `make azure-apps` |
+| Azure | `bootstrap/azure/apps`, about 12 minutes | `make azure-provider DATABASE=1`, `make azure-apps`, `make azure-app-cleaner` |
 | GCP | none, `bootstrap/gcp/web` stands | `make gcp-provider DATABASE=1` |
 
-`make aws-ingress` and `make azure-apps` also start the release checkers and wait for a fresh reading. Without one, every release on that cloud reads Unknown. A new role can take some minutes, so run the target again.
+`make aws-ingress` and `make azure-apps` also start the release checkers and wait for a fresh reading. Without one, every release on that cloud reads Unknown. A new role can take some minutes, so run the target again. `make azure-app-cleaner` starts the app cleaner, which needs its identity from `bootstrap/azure/crossplane-auth`. Without it a service whose first create fails on Azure needs the steps in the web service runbook.
 
 To end a session, go to [Tear down](#tear-down).
 

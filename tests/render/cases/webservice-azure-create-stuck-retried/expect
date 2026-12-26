@@ -1,0 +1,3 @@
+# The cleaner is at work, so the message says what happens next.
+xr condition ReleaseReady False RolloutFailed
+xr message ReleaseReady The platform removes the failed app and creates it again.

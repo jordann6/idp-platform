@@ -383,3 +383,42 @@ resource "azurerm_role_assignment" "release_checker" {
   principal_id       = azurerm_user_assigned_identity.release_checker.principal_id
   principal_type     = "ServicePrincipal"
 }
+
+# ADR-0022 amendment of 2026-12-26: the app cleaner's own identity. It can read
+# and delete container apps in the apps group, and cannot create or change one.
+# Azure cannot limit the delete to failed apps, so that limit is in the
+# cleaner's code (platform/azure-app-cleaner).
+resource "azurerm_user_assigned_identity" "app_cleaner" {
+  name                = "id-idp-azure-app-cleaner"
+  resource_group_name = azurerm_resource_group.identity.name
+  location            = azurerm_resource_group.identity.location
+  tags                = local.tags
+}
+
+resource "azurerm_federated_identity_credential" "app_cleaner" {
+  name                      = "k3s-azure-app-cleaner"
+  user_assigned_identity_id = azurerm_user_assigned_identity.app_cleaner.id
+  issuer                    = local.issuer_url
+  subject                   = "system:serviceaccount:azure-app-cleaner:azure-app-cleaner"
+  audience                  = ["api://AzureADTokenExchange"]
+}
+
+resource "azurerm_role_definition" "app_cleaner" {
+  name        = "idp-azure-app-cleaner"
+  scope       = local.network.apps_resource_group_id
+  description = "Read and delete container apps in the apps resource group, for the idp-platform app cleaner."
+
+  permissions {
+    actions     = ["Microsoft.App/containerApps/read", "Microsoft.App/containerApps/delete"]
+    not_actions = []
+  }
+
+  assignable_scopes = [local.network.apps_resource_group_id]
+}
+
+resource "azurerm_role_assignment" "app_cleaner" {
+  scope              = local.network.apps_resource_group_id
+  role_definition_id = azurerm_role_definition.app_cleaner.role_definition_resource_id
+  principal_id       = azurerm_user_assigned_identity.app_cleaner.principal_id
+  principal_type     = "ServicePrincipal"
+}

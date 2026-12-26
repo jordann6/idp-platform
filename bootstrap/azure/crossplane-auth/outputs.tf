@@ -42,3 +42,8 @@ output "release_checker_client_id" {
   description = "Client ID of the release readiness checker's identity (ADR-0022 amendment of 2026-12-24)."
   value       = azurerm_user_assigned_identity.release_checker.client_id
 }
+
+output "app_cleaner_client_id" {
+  description = "Client ID of the app cleaner's identity (ADR-0022 amendment of 2026-12-26)."
+  value       = azurerm_user_assigned_identity.app_cleaner.client_id
+}

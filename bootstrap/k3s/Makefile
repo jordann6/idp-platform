@@ -368,7 +368,7 @@ endif
 AZURE_BINDING_KINDS := secrets.keyvault.azure.m.upbound.io userassignedidentities.managedidentity.azure.m.upbound.io roleassignments.authorization.azure.m.upbound.io
 AZURE_APPS_TF      := ../azure/apps
 
-.PHONY: azure-provider azure-verify azure-verify-delete azure-apps azure-apps-clean
+.PHONY: azure-provider azure-verify azure-verify-delete azure-apps azure-app-cleaner azure-apps-clean
 
 azure-provider:
 	$(KCTL) apply -f ../../crossplane/providers/azure/runtime-config.yaml
@@ -425,7 +425,31 @@ azure-apps:
 	echo "release checker: no fresh reading, so every Azure release reads Unknown. A new role can take minutes to apply; run make azure-apps again."; \
 	$(KCTL) -n azure-release-checker logs deployment/azure-release-checker --tail=5; exit 1
 
+# ADR-0022 amendment of 2026-12-26: deletes an app whose first create failed, so
+# the provider can create it again. Its own target, because it needs an identity
+# that may delete container apps. Without it such an app needs the runbook.
+azure-app-cleaner:
+	@client=$$(terraform -chdir=$(AZURE_AUTH_TF) output -raw app_cleaner_client_id) && tenant=$$(terraform -chdir=$(AZURE_AUTH_TF) output -raw tenant_id) && sub=$$(terraform -chdir=$(AZURE_AUTH_TF) output -raw subscription_id) && test -n "$$client" && test -n "$$tenant" && test -n "$$sub" && \
+	$(KCTL) create namespace azure-app-cleaner --dry-run=client -o yaml | $(KCTL) apply -f - && \
+	$(KCTL) -n azure-app-cleaner create configmap azure-app-cleaner-ids --from-literal=AZURE_CLIENT_ID=$$client --from-literal=AZURE_TENANT_ID=$$tenant --from-literal=AZURE_SUBSCRIPTION_ID=$$sub --from-literal=AZURE_RESOURCE_GROUP=rg-idp-platform-us-east-apps --dry-run=client -o yaml | $(KCTL) apply -f -
+	$(KCTL) -n azure-app-cleaner create configmap cleaner-script --from-file=../../platform/azure-app-cleaner/cleaner.py --from-file=../../platform/azure-release-checker/checker.py --dry-run=client -o yaml | $(KCTL) apply -f -
+	$(KCTL) get environmentconfig azure-cleaner-state >/dev/null 2>&1 || $(KCTL) create -f ../../platform/azure-app-cleaner/state.yaml
+	$(KCTL) apply -f ../../platform/azure-app-cleaner/cleaner.yaml
+	$(KCTL) -n azure-app-cleaner rollout restart deployment/azure-app-cleaner
+	$(KCTL) -n azure-app-cleaner rollout status deployment/azure-app-cleaner --timeout=180s
+	@seen() { $(KCTL) get environmentconfig azure-cleaner-state -o jsonpath='{.data.azureCleanups.observedAt}'; }; \
+	before=$$(seen) || exit 1; i=0; \
+	while [ $$i -lt $(AZURE_READING_TRIES) ]; do \
+		now=$$(seen) || now=; \
+		if [ -n "$$now" ] && [ "$$now" != "$$before" ]; then echo "app cleaner: fresh round at $$now"; exit 0; fi; \
+		i=$$((i + 1)); sleep 5; \
+	done; \
+	echo "app cleaner: no finished round. A new role can take minutes to apply; run make azure-app-cleaner again."; \
+	$(KCTL) -n azure-app-cleaner logs deployment/azure-app-cleaner --tail=5; exit 1
+
 azure-apps-clean:
+	-$(KCTL) delete -f ../../platform/azure-app-cleaner/cleaner.yaml --ignore-not-found
+	-$(KCTL) delete environmentconfig azure-cleaner-state --ignore-not-found
 	-$(KCTL) delete environmentconfig platform-azure-apps --ignore-not-found
 	-$(KCTL) delete -k ../../platform/azure-release-checker --ignore-not-found
 	-$(KCTL) delete environmentconfig azure-release-state --ignore-not-found

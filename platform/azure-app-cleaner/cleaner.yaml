@@ -1,0 +1,155 @@
+# The Azure app cleaner (ADR-0022 amendment of 2026-12-26). Applied by
+# make azure-app-cleaner, not by Argo CD. One replica, one list call to Azure
+# every 30 seconds, one object written.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: azure-app-cleaner
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: azure-app-cleaner
+  namespace: azure-app-cleaner
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: azure-app-cleaner
+rules:
+  # One named object. No create, so a missing object is a failed round.
+  - apiGroups: [apiextensions.crossplane.io]
+    resources: [environmentconfigs]
+    resourceNames: [azure-cleaner-state]
+    verbs: [get, update]
+  # Which object manages an app, and whether its reads fail.
+  - apiGroups: [containerapp.azure.m.upbound.io]
+    resources: [containerapps]
+    verbs: [list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: azure-app-cleaner
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: azure-app-cleaner
+subjects:
+  - kind: ServiceAccount
+    name: azure-app-cleaner
+    namespace: azure-app-cleaner
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: app-cleaner-traffic
+  namespace: azure-app-cleaner
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    # Azure's login and Resource Manager. A NetworkPolicy cannot name a host,
+    # so this is port 443 to anywhere.
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+      ports:
+        - protocol: TCP
+          port: 443
+    # The API server listens on the node, not in a pod, and the policy is
+    # checked after the service address becomes the node's private one.
+    - to:
+        - ipBlock:
+            cidr: 10.0.0.0/8
+        - ipBlock:
+            cidr: 172.16.0.0/12
+        - ipBlock:
+            cidr: 192.168.0.0/16
+      ports:
+        - protocol: TCP
+          port: 6443
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: azure-app-cleaner
+  namespace: azure-app-cleaner
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: azure-app-cleaner
+  template:
+    metadata:
+      labels:
+        app: azure-app-cleaner
+    spec:
+      serviceAccountName: azure-app-cleaner
+      terminationGracePeriodSeconds: 5
+      automountServiceAccountToken: true
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: cleaner
+          # python 3.13-alpine from the Docker official mirror on ECR Public.
+          image: public.ecr.aws/docker/library/python:3.13-alpine@sha256:2dafa4c95926379dcc636436837cce19e084c7c42cf65f141e011529febca06e
+          command: [python, -B, /app/cleaner.py]
+          envFrom:
+            # Tenant, client, subscription and group, from Terraform outputs.
+            - configMapRef:
+                name: azure-app-cleaner-ids
+          env:
+            - name: AZURE_FEDERATED_TOKEN_FILE
+              value: /var/run/secrets/idp-platform/azure/token
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              memory: 64Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: script
+              mountPath: /app
+              readOnly: true
+            - name: azure-federated-token
+              mountPath: /var/run/secrets/idp-platform/azure
+              readOnly: true
+      volumes:
+        - name: script
+          configMap:
+            name: cleaner-script
+        - name: azure-federated-token
+          projected:
+            sources:
+              - serviceAccountToken:
+                  audience: api://AzureADTokenExchange
+                  expirationSeconds: 3600
+                  path: token

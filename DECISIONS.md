@@ -840,6 +840,24 @@ Limits.
 
 ---
 
+Amendment, 2026-12-26. On Azure an app whose first create failed is deleted, so that it can be created again. Proposed, built and tested offline. Nothing of it is applied or has run against Azure.
+
+What happened. On 2026-12-25 the first create of a service failed, because ECR Public limited the registry cache (ADR-0029). Azure keeps such an app as Failed and answers listSecrets with 400 ResourceNotProvisioned. The provider lists the secrets on every read, and Crossplane reads before it creates, updates or deletes. So the app was never retried, a new digest would not have helped, and the deletion of the claim hung too. The read is the same in the newest provider (v3.0.0 with azurerm 5.14.0), so an upgrade does not help. The provider's delete itself needs no secrets. Once the app was deleted by hand, the claim went away.
+
+Options.
+- A cleaner that deletes an app that was never ready. Chosen by Jordan. It works for every cause, and for a claim that is being removed.
+- A first create with a placeholder image. Rejected. Every new service would run an unsigned image at its public address for a moment, and whether a later update that cannot pull leaves the app readable is not known.
+- Our own build of the provider. Rejected for the upkeep. The read belongs fixed upstream.
+- A sign-in for the registry cache. Not possible, Microsoft lists ECR Public as an upstream without credentials. It would also cover one cause only.
+
+How it works. platform/azure-app-cleaner looks every 30 seconds. It deletes an app only when Azure says Failed, the answer names the field latestReadyRevisionName and it is empty, the app carries this platform's tags, and exactly one ContainerApp object in the team's namespace manages it, is not paused and has its read refused with ResourceNotProvisioned. The app has to be in that state for 2 minutes, 5 for the second try and 15 for the third, and then it stops until the claim asks for another release. A claim that is being removed is cleared after 2 minutes without a limit. The try is saved before the delete is sent, the app is read once more right before it, and there is one delete a round. After the delete the provider finds no app and creates it again, or ends the removal.
+
+Access. The cleaner has its own identity, so the readiness checker still cannot change anything. Its role holds read and delete on container apps in the apps resource group. Azure cannot limit that to failed apps, so whoever takes over this pod could delete every app in the group. That is the cost of this option. In the cluster it can list ContainerApp objects and update its own EnvironmentConfig. It is installed by its own target, make azure-app-cleaner, and the platform works without it as before.
+
+The claim. ReleaseReady now says that the first create failed, what happens next and Azure's reason. Before, it said that the provider retries, which was wrong, and the long image name pushed the reason out of the message.
+
+Unproven until a live run: whether Azure names latestReadyRevisionName in its answer for such an app (if not, the cleaner deletes nothing and its log says so), whether the provider creates the app again under the same object, and the token exchange and memory on the node.
+
 ## ADR-0021: Postgres Flexible Server leaks into the Database contract, and Azure RBAC cannot scope by name
 
 Status: Accepted (validated live 2026-09-30)

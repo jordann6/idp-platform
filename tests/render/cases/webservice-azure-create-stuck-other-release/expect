@@ -1,0 +1,3 @@
+# The tries were for an earlier release.
+xr condition ReleaseReady False RolloutFailed
+xr message ReleaseReady does not recover by itself

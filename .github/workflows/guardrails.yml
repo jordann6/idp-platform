@@ -195,6 +195,8 @@ jobs:
           persist-credentials: false
       - run: python3 -B -m unittest test_checker
         working-directory: platform/azure-release-checker
+      - run: python3 -B -m unittest test_cleaner
+        working-directory: platform/azure-app-cleaner
       - run: python3 -B -m unittest test_checker
         working-directory: platform/aws-release-checker
 
