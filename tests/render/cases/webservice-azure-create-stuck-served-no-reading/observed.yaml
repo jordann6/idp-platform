@@ -1,0 +1,29 @@
+apiVersion: containerapp.azure.m.upbound.io/v1beta1
+kind: ContainerApp
+metadata:
+  annotations:
+    crossplane.io/composition-resource-name: app
+    crossplane.io/external-name: idp-team-ops-web-a
+    platform.jordandesigns.io/release: "ea815373f321"
+    platform.jordandesigns.io/release-baseline: "2024-01-01T00:00:00Z"
+  name: web-a-9f8e7d6c5b4a
+  namespace: team-ops
+spec:
+  forProvider:
+    revisionMode: Single
+status:
+  atProvider:
+    latestRevisionName: idp-team-ops-web-a--0000001
+    tags:
+      Release: aaaaaaaaaaaa
+  conditions:
+  - type: Synced
+    status: "False"
+    reason: ReconcileError
+    message: 'observe failed: failed to observe the resource: [{0 retrieving secrets for Container App (Subscription: "00000000-0000-0000-0000-000000000000"): unexpected status 400 (400 Bad Request) with error: ResourceNotProvisioned: The ContainerApp ''idp-team-ops-web-a'' has not been provisioned successfully. ProvisioningState: ''Failed''.  []}]'
+    lastTransitionTime: "2024-01-01T00:20:00Z"
+  - type: LastAsyncOperation
+    status: "False"
+    reason: AsyncCreateFailure
+    message: 'async create failed: failed to create the resource: [{0 creating Container App (Subscription: "00000000-0000-0000-0000-000000000000"): polling after CreateOrUpdate: polling failed: the Azure API returned the following error: Status: "Failed" Code: "ContainerAppOperationError" Message: "Failed to provision revision for container app ''idp-team-ops-web-a''. Error details: The following field(s) are either invalid or missing. Field ''template.containers.app.image'' is invalid with details: ''Invalid value: \"example.azurecr.io/ecr-public/l1l7k5g9/idp-platform-apps/platform.reference-app@sha256:f4ec80e0c797bcd2448f9a845744a6754be6c14c553655648433ac2a6b31e59a\": GET https:: TOOMANYREQUESTS: too many requests to source registry for cache rule ''ecr-public''. CorrelationId: 00000000-0000-0000-0000-000000000000.'';.."  []}]'
+    lastTransitionTime: "2024-01-01T00:20:00Z"

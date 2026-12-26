@@ -1,0 +1,2 @@
+# The provider restarted while Azure still creates the app. That is no failure.
+xr condition ReleaseReady False RollingOut

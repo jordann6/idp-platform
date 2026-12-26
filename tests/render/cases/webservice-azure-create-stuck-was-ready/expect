@@ -1,0 +1,4 @@
+# The checker knows a ready revision. This service may have users, so the
+# message must not lead to the runbook that deletes the app.
+xr condition ReleaseReady False RolloutFailed
+xr message ReleaseReady Do not delete the app

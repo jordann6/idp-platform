@@ -1,0 +1,5 @@
+# Another field than the image keeps its name in the message, and an address or
+# a registry name in Azure's text does not come through.
+xr condition ReleaseReady False RolloutFailed
+xr message ReleaseReady Field 'template.containers.app.resources' is invalid
+xr message ReleaseReady not valid for client <address> of <registry>

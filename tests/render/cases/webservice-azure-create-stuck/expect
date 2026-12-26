@@ -1,0 +1,6 @@
+# The first create failed and the provider cannot read the app any more, so
+# nothing retries it and another digest does not reach Azure.
+xr condition ReleaseReady False RolloutFailed
+xr message ReleaseReady does not recover by itself
+xr message ReleaseReady Another digest does not help
+xr message ReleaseReady The image was refused: TOOMANYREQUESTS: too many requests to source registry
