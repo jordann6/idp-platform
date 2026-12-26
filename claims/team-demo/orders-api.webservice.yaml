@@ -12,7 +12,7 @@ spec:
     compositionSelector:
       matchLabels:
         platform.jordandesigns.io/cloud: aws
-  image: public.ecr.aws/l1l7k5g9/idp-platform-apps/team-demo.orders-api@sha256:7d0274dab16846eeb496e7b007f00a410d60cb7bb1ed7107a802bbf123848e6d
+  image: public.ecr.aws/l1l7k5g9/idp-platform-apps/team-demo.orders-api@sha256:077c5cddc267b8ae794dd60fa4441adf8906d7652a4efa50b2f002bbec6bde3f
   port: 8080
   healthPath: /healthz/ready
   size: medium
