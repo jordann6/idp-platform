@@ -1,0 +1,4 @@
+# No reading from the checker, but Azure once gave this app a revision, so it
+# may have users. The message must not lead to the runbook that deletes it.
+xr condition ReleaseReady False RolloutFailed
+xr message ReleaseReady Do not delete the app

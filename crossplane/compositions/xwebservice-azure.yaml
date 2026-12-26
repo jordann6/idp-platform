@@ -307,16 +307,19 @@ spec:
             {{- $stuck := false }}
             {{- range (dig "status" "conditions" list $obsApp) }}
             {{- if eq .type "LastAsyncOperation" }}{{ $lastOp = . }}{{ end }}
-            {{- if and (eq .type "Synced") (eq .status "False") }}{{ $stuck = contains "ResourceNotProvisioned" (dig "message" "" .) }}{{ end }}
+            {{- if and (eq .type "Synced") (eq .status "False") }}{{ $stuck = and (contains "ResourceNotProvisioned" (dig "message" "" .)) (regexMatch "ProvisioningState: '?(Failed|Canceled)" (dig "message" "" .)) }}{{ end }}
             {{- end }}
-            {{- /* Azure's reason, without the resource and subscription IDs and the long image name around it. */}}
+            {{- /* Azure's reason, without IDs, addresses, registry names and the long image name around it. */}}
             {{- $opWhy := "" }}
             {{- if eq (dig "status" "" $lastOp) "False" }}
             {{- $opWhy = dig "message" "" $lastOp }}
-            {{- $opWhy = regexReplaceAll "(https?://|/subscriptions/)[^ )\"']*" $opWhy "<id>" }}
+            {{- $opWhy = regexReplaceAll "(?i)(https?://|/subscriptions/)[^ )\"']*" $opWhy "<id>" }}
             {{- $opWhy = regexReplaceAll "[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}" $opWhy "<id>" }}
+            {{- $opWhy = regexReplaceAll "\\b[0-9]{1,3}([.][0-9]{1,3}){3}\\b" $opWhy "<address>" }}
             {{- $opWhy = regexReplaceAll "(?s)^.*?(Failed to provision revision)" $opWhy "${1}" }}
-            {{- $opWhy = regexReplaceAll "(?s)The following field.*?Invalid value: \\\\?\"[^\"]*\": (GET https:: )?" $opWhy "The image was refused: " }}
+            {{- $opWhy = regexReplaceAll "(?s)The following field[(]s[)] are either invalid or missing[.] Field '+template[.]containers[.][^.']+[.]image'+ is invalid with details: '+Invalid value: \\\\?\"[^\"]*\": (GET https:: )?" $opWhy "The image was refused: " }}
+            {{- $opWhy = regexReplaceAll "(?i)[a-z0-9]+[.]azurecr[.]io" $opWhy "<registry>" }}
+            {{- $opWhy = regexReplaceAll "(?s)[ .]*CorrelationId:.*$" $opWhy "." }}
             {{- $opWhy = regexReplaceAll "\\s+" $opWhy " " | trunc 300 }}
             {{- end }}
             {{- $lastOpAt := dig "lastTransitionTime" "none" $lastOp }}
@@ -523,11 +526,18 @@ spec:
                 reason: Released
                 message: {{ printf "Azure reports revision %s of release %s ready" $ready $release | quote }}
                 {{- /*
-                  Azure refuses to list the secrets of an app that was never
-                  provisioned, and the provider lists them on every read. So it
-                  can not retry, update or delete the app (ADR-0022).
+                  Azure refuses to list the secrets of an app in state Failed
+                  that it did not provision, and the provider lists them on
+                  every read. So it can not retry, update or delete the app
+                  (ADR-0022). The first message leads to a runbook that
+                  deletes the app, so it needs both the provider and the
+                  checker to know no revision. A missing reading is no proof.
                 */}}
-                {{- else if and $stuck (not $ready) }}
+                {{- else if and $stuck (or $ready $latest (dig "status" "atProvider" "latestRevisionName" "" $obsApp)) }}
+                status: "False"
+                reason: RolloutFailed
+                message: {{ printf "Azure does not let the provider read this service, so nothing is retried and another digest does not arrive. An earlier release may still serve. Do not delete the app, ask the platform team. Azure: %s" (default "no reason given" $opWhy) | quote }}
+                {{- else if $stuck }}
                 status: "False"
                 reason: RolloutFailed
                 message: {{ printf "Azure did not provision this service, and it does not recover by itself. Another digest does not help, see docs/runbooks/webservice.md. Azure: %s" (default "no reason given" $opWhy) | quote }}
