@@ -41,7 +41,7 @@ If the message starts with this instead, an earlier release may still serve. Do 
 
 It appears when the provider or the readiness checker knows any revision of the app, which can also be the failed first one. The platform team then decides with step 1.
 
-Both texts come with a change to the Azure Composition that has not run live. The Status tab may show its general text for a failed release, which says to deploy another digest. That does not help here.
+Both texts come with a change to the Azure Composition that has not run live. The Status tab shows its own text for each of the two messages. Neither text has been seen on the tab live.
 
 1. See the state, and check that nothing serves. Run both reads and save both outputs. These queries have not been run on an app whose first create failed, and what Azure returns there is not known.
 
@@ -78,7 +78,25 @@ The delete by hand was run live once, on 2026-12-25 (ADR-0029). The checks in st
 
 This section is for a service that has been released before. For a first release on Azure that failed, see the section above.
 
-The release reads failed, with "The new release did not become ready". This is what a failed health check or a failed database migration looks like.
+The release reads failed. The text under it says what the platform knows about the cause, and it begins in one of these ways. None of them quotes the cloud's own message.
+
+| The text begins | What to do |
+|---|---|
+| "The new release did not pass its startup health check." | Follow the steps below. Read the logs first. |
+| "The new release's tasks did not start and stay healthy." | Follow the steps below. Read the logs first. |
+| "The new release was not ready within the time limit." | Follow the steps below. Read the logs first. |
+| "The new release did not become ready." | Read the claim's ReleaseReady message, then follow the steps below. |
+| "The runtime could not read a secret that the new release needs." | Ask the platform team to check that access. The platform may retry by itself. |
+| "Azure does not let the platform read this service" | Nothing is retried and another digest does not arrive. An earlier release may still serve. Do not delete anything, ask the platform team. |
+| "Azure did not provision this service" | Another digest does not help. Ask the platform team, who follows the section on the failed first create on Azure. |
+
+A failed database migration, a wrong health path and a wrong port all look like a failed health check. The claim has the full text:
+
+        kubectl -n <team> get webservice <name> -o jsonpath='{.status.conditions[?(@.type=="ReleaseReady")].message}'
+
+After a failed release, Infrastructure and an unbound Database read unknown. That does not say that anything else is wrong, or that it is fine, so start with the release.
+
+The steps below are for a release that another digest or another value in the claim can fix. They are not for the last three texts of the table.
 
 1. Check the App health signal. "The last revision confirmed ready is not the requested release" means that the earlier release is the one last confirmed ready. In the platform's failed release tests the earlier release kept serving on all three clouds.
 2. Read the service's logs in its cloud. The status page never shows log text, because it can hold a secret.
@@ -91,9 +109,13 @@ A release that keeps reading "rolling out", or accepted and not confirmed ready,
 
 ## The database is not bound
 
-The Database signal says "The service is not running with its database's current credentials yet".
+The Database signal says one of these.
 
-1. This is normal for a few minutes after a create or a password rotation.
+- "Not confirmed yet that the running service uses its database's current credentials. A rollout or a credential change may still be in progress, or the database is not ready yet. This is not a check of the database itself." This is normal for a few minutes after a create, a rollout or a password rotation.
+- "The release failed, so nothing confirms that the running service uses its database's current credentials. This is not a check of the database itself." Fix the release first, see the section above.
+- "Nothing confirms right now which database credentials the running service uses. This is not a check of the database itself." There is no current reading of the release. Look at the release state and its text first.
+
+1. For the first text, wait a few minutes.
 2. If it stays, check that the database exists in the same team and is ready itself.
 
         kubectl -n <team> get database,webservice

@@ -13,6 +13,20 @@ export function scorecard(
   );
   const health = status.signals.health;
   const healthResult = { ok: 'pass', failed: 'fail' } as const;
+  // Health is about whatever serves. After a failed release that is the one
+  // before it, so the detail says which revision passed.
+  const earlier =
+    health.state === 'ok' && health.reason === 'PreviousRevisionServing';
+  let healthDetail = `The status API reports health as ${health.state}.`;
+  if (earlier) {
+    healthDetail = `The last revision confirmed ready was ready when last read. ${
+      status.release.state === 'failed'
+        ? 'The requested release failed, so this is not about it.'
+        : 'The requested release is not confirmed, so this may not be about it.'
+    }`;
+  } else if (health.state === 'ok' && health.reason === 'RevisionReady') {
+    healthDetail = 'The requested release is confirmed ready.';
+  }
   return [
     {
       fact: 'Owner exists',
@@ -41,7 +55,7 @@ export function scorecard(
         health.state === 'ok' || health.state === 'failed'
           ? healthResult[health.state]
           : 'unknown',
-      detail: `The status API reports health as ${health.state}.`,
+      detail: healthDetail,
     },
     {
       fact: 'Image signed, with an SBOM',

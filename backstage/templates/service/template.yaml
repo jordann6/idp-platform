@@ -100,6 +100,9 @@ spec:
             DB_PORT, DB_NAME, DB_USER, DB_SSLMODE, and DB_PASSWORD, read from
             the cloud secret store with an identity only this service holds.
             Create the Database first.
+            If the run stops with "Entity ... not found", the catalog has not
+            read the database yet. Wait a few minutes after its pull request
+            merges, then run the template again.
           type: string
           pattern: "^(?!.*--)[a-z]([a-z0-9-]{0,28}[a-z0-9])?$"
           maxLength: 30
