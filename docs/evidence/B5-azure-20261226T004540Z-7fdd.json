@@ -1,0 +1,133 @@
+{
+  "apiVersion": "scenario.platform.jordandesigns.io/v1",
+  "kind": "ScenarioReport",
+  "runId": "20261226T004540Z-7fdd",
+  "commit": "0f8a6266f411c8ca75334e084c90c36309c58ea4",
+  "environment": "dev",
+  "cloud": "azure",
+  "scenario": "B5",
+  "deployment": "f8bb3267e0c0",
+  "startedAt": "2026-12-26T00:45:40.745Z",
+  "finishedAt": "2026-12-26T00:45:54.176Z",
+  "result": "pass",
+  "checks": [
+    {
+      "name": "the other team reads its own services",
+      "expected": "admitted, so the refusals are about the one thing that was changed",
+      "observed": "admitted",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#attempt"
+      ]
+    },
+    {
+      "name": "team-demo gets the Secret of this team",
+      "expected": "refused by RBAC",
+      "observed": "refused by RBAC",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#attempt"
+      ]
+    },
+    {
+      "name": "team-demo lists the Secrets of this team",
+      "expected": "refused by RBAC",
+      "observed": "refused by RBAC",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#attempt"
+      ]
+    },
+    {
+      "name": "team-demo binds the Database from inside the namespace",
+      "expected": "refused by RBAC",
+      "observed": "refused by RBAC",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#attempt"
+      ]
+    },
+    {
+      "name": "a WebService of team-demo names the Database across namespaces",
+      "expected": "refused by the schema, naming databaseRef.namespace",
+      "observed": "refused by the schema",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#attempt"
+      ]
+    },
+    {
+      "name": "team-demo creates a RoleBinding",
+      "expected": "refused by RBAC",
+      "observed": "refused by RBAC",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#attempt"
+      ]
+    },
+    {
+      "name": "a RoleBinding to another namespace",
+      "expected": "refused by least-privilege-connsecret",
+      "observed": "refused by least-privilege-connsecret",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#attempt"
+      ]
+    },
+    {
+      "name": "a RoleBinding to cluster-admin",
+      "expected": "refused by least-privilege-connsecret",
+      "observed": "refused by least-privilege-connsecret",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#attempt"
+      ]
+    },
+    {
+      "name": "a RoleBinding inside the namespace",
+      "expected": "admitted, so the refusals are about the one thing that was changed",
+      "observed": "admitted",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#attempt"
+      ]
+    },
+    {
+      "name": "status API",
+      "expected": "401 without a token, 403 for the other team, 200 for a team's own",
+      "observed": "no token 401; the other team, its services 403; the other team, this service 403; the other team, its own services 200; this team, this service 200",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#status-api"
+      ]
+    },
+    {
+      "name": "no secret value from the status API",
+      "expected": "the database password is in no answer",
+      "observed": "not in 5 answers",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#status-api"
+      ]
+    },
+    {
+      "name": "clocks",
+      "expected": "this computer is within 30s of GitHub, corrected, and does not drift",
+      "observed": "0.128s apart at the start, 0.501s at the end",
+      "result": "pass",
+      "evidence": [
+        "run.json"
+      ]
+    }
+  ],
+  "timings": [],
+  "findings": [
+    "not covered by the runner, a WebService that names this team's Database without a namespace. It is looked up in its own namespace, which the render case webservice-aws-bound-missing shows offline"
+  ],
+  "cleanup": {
+    "result": "not-run",
+    "leftovers": [],
+    "reason": "the scenario leaves the service in place and created nothing else"
+  },
+  "sanitized": true
+}

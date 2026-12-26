@@ -1,0 +1,171 @@
+{
+  "apiVersion": "scenario.platform.jordandesigns.io/v1",
+  "kind": "ScenarioReport",
+  "runId": "20261226T005755Z-46f5",
+  "commit": "fa09d6b6c27bd0da85c017572cea6a0c23746022",
+  "environment": "dev",
+  "cloud": "azure",
+  "scenario": "B10",
+  "deployment": "f8bb3267e0c0",
+  "startedAt": "2026-12-26T00:57:55.670Z",
+  "finishedAt": "2026-12-26T01:09:27.146Z",
+  "result": "inconclusive",
+  "checks": [
+    {
+      "name": "both retirements merged",
+      "expected": "the service and the database pull request were merged",
+      "observed": "the database pull request is not known to be merged",
+      "result": "not-observed",
+      "evidence": [
+        "run.json"
+      ]
+    },
+    {
+      "name": "inventory before",
+      "expected": "the service, database, secret and identity were each found in the cloud by name",
+      "observed": "service idp-team-ops-orders-api, database idp-team-ops-orders-47e273a9, secret idp-team-ops-orders, identity id-idp-team-ops-orders-api",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#inventory-before"
+      ]
+    },
+    {
+      "name": "claims pruned",
+      "expected": "Argo removed both claims",
+      "observed": "never read",
+      "result": "not-observed",
+      "evidence": [
+        "obs.jsonl#claims"
+      ]
+    },
+    {
+      "name": "managed resources",
+      "expected": "none left in the namespace",
+      "observed": "never read",
+      "result": "not-observed",
+      "evidence": [
+        "obs.jsonl#managed"
+      ]
+    },
+    {
+      "name": "service gone",
+      "expected": "gone from the cloud, by the name it had before",
+      "observed": "not known, a list before or after could not be read",
+      "result": "not-observed",
+      "evidence": [
+        "obs.jsonl#inventory"
+      ]
+    },
+    {
+      "name": "database gone",
+      "expected": "gone from the cloud, by the name it had before",
+      "observed": "not known, a list before or after could not be read",
+      "result": "not-observed",
+      "evidence": [
+        "obs.jsonl#inventory"
+      ]
+    },
+    {
+      "name": "secret gone",
+      "expected": "gone from the cloud, by the name it had before",
+      "observed": "not known, a list before or after could not be read",
+      "result": "not-observed",
+      "evidence": [
+        "obs.jsonl#inventory"
+      ]
+    },
+    {
+      "name": "identity gone",
+      "expected": "gone from the cloud, by the name it had before",
+      "observed": "not known, a list before or after could not be read",
+      "result": "not-observed",
+      "evidence": [
+        "obs.jsonl#inventory"
+      ]
+    },
+    {
+      "name": "nothing else left",
+      "expected": "no other resource of the team or orphaned app identity",
+      "observed": "never read",
+      "result": "not-observed",
+      "evidence": [
+        "obs.jsonl#inventory"
+      ]
+    },
+    {
+      "name": "sync policy",
+      "expected": "unchanged by the manual prune",
+      "observed": "never read",
+      "result": "not-observed",
+      "evidence": [
+        "obs.jsonl#sync-policy"
+      ]
+    },
+    {
+      "name": "orphan check",
+      "expected": "zero across GitHub, ECR Public and the catalog on main, and this service in none of them",
+      "observed": "main, GitHub or ECR Public could not be read",
+      "result": "not-observed",
+      "evidence": [
+        "obs.jsonl#orphans"
+      ]
+    },
+    {
+      "name": "clocks",
+      "expected": "this computer is within 30s of GitHub, corrected, and does not drift",
+      "observed": "0.218s apart at the start, -0.21s at the end",
+      "result": "pass",
+      "evidence": [
+        "run.json"
+      ]
+    },
+    {
+      "name": "run completed",
+      "expected": "every step ran",
+      "observed": "stopped at step 7, PR 108 not merged, its checks ended as fail",
+      "result": "not-observed",
+      "evidence": [
+        "run.json"
+      ]
+    }
+  ],
+  "timings": [],
+  "findings": [
+    "not covered by the runner, whether the deleted vault secret was also purged",
+    "the operator accepted that B1 has no usable evidence, its last report, run 20261225T230840Z-72e7, is inconclusive",
+    "the operator accepted that B2 has no usable evidence, its last report, run 20261225T232725Z-34e9, is inconclusive",
+    "the operator accepted that B3 has no usable evidence, its last report, run 20261225T234415Z-b204, is inconclusive"
+  ],
+  "accepted": [
+    {
+      "scenario": "B1",
+      "reason": "its last report, run 20261225T230840Z-72e7, is inconclusive"
+    },
+    {
+      "scenario": "B2",
+      "reason": "its last report, run 20261225T232725Z-34e9, is inconclusive"
+    },
+    {
+      "scenario": "B3",
+      "reason": "its last report, run 20261225T234415Z-b204, is inconclusive"
+    }
+  ],
+  "basedOn": [
+    {
+      "scenario": "B4",
+      "runId": "20261226T003738Z-81d0",
+      "result": "pass"
+    },
+    {
+      "scenario": "B8",
+      "runId": "20261226T004812Z-7fc6",
+      "result": "pass"
+    }
+  ],
+  "cleanup": {
+    "result": "not-run",
+    "leftovers": [],
+    "reason": "not everything could be read, so nothing is called clean"
+  },
+  "sanitized": true
+}

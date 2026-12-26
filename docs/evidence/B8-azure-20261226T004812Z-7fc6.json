@@ -1,0 +1,133 @@
+{
+  "apiVersion": "scenario.platform.jordandesigns.io/v1",
+  "kind": "ScenarioReport",
+  "runId": "20261226T004812Z-7fc6",
+  "commit": "9ec18d9f0993355f1e9a59c42d98d3187648ccab",
+  "environment": "dev",
+  "cloud": "azure",
+  "scenario": "B8",
+  "deployment": "f8bb3267e0c0",
+  "startedAt": "2026-12-26T00:48:12.189Z",
+  "finishedAt": "2026-12-26T00:57:25.784Z",
+  "result": "pass",
+  "checks": [
+    {
+      "name": "rotation order",
+      "expected": "password, database user, secret store, then status, each reach generation 2",
+      "observed": "password 00:53:53Z, databaseUser 00:53:57Z, store 00:54:56Z, status 00:54:59Z",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#rotation"
+      ]
+    },
+    {
+      "name": "runtime on the new credential",
+      "expected": "the cloud shows a new ready revision",
+      "observed": "revision 0000005 ready 118s after the merge",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#cloud"
+      ]
+    },
+    {
+      "name": "claim agrees with the cloud",
+      "expected": "not Ready and not Released until the cloud is ready on the change",
+      "observed": "the claim never read ready or released before the cloud was ready",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#claim",
+        "obs.jsonl#cloud"
+      ]
+    },
+    {
+      "name": "good at the end",
+      "expected": "the last cloud and claim readings both show the release ready",
+      "observed": "cloud latest 0000005, ready 0000005, claim Ready True, Released",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#cloud",
+        "obs.jsonl#claim"
+      ]
+    },
+    {
+      "name": "readiness checker agrees",
+      "expected": "azure-release-state is fresh and shows the same revisions as a direct read",
+      "observed": "checker ready, latest 0000005, ready 0000005. Azure latest 0000005, ready 0000005",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#checker",
+        "obs.jsonl#cloud"
+      ]
+    },
+    {
+      "name": "row on the new credential",
+      "expected": "a new row is written and read back",
+      "observed": "write HTTP 201, read HTTP 200",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#row"
+      ]
+    },
+    {
+      "name": "earlier row",
+      "expected": "row 1 reads back",
+      "observed": "HTTP 200 at 00:55:57Z",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#row"
+      ]
+    },
+    {
+      "name": "old password refused",
+      "expected": "accepted before the rotation, and every attempt after it refused with 28P01",
+      "observed": "1 refusal(s) with 28P01 for 1 attempt(s), 0 accepted after",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#old-password",
+        "logs/old-password.json"
+      ]
+    },
+    {
+      "name": "outage measured",
+      "expected": "polls cover the whole rotation, and any failures are counted",
+      "observed": "16 of 82 polls failed, longest gap 12s",
+      "result": "pass",
+      "evidence": [
+        "polls.jsonl"
+      ]
+    },
+    {
+      "name": "clocks",
+      "expected": "this computer is within 30s of GitHub, corrected, and does not drift",
+      "observed": "0.163s apart at the start, 0.094s at the end",
+      "result": "pass",
+      "evidence": [
+        "run.json"
+      ]
+    }
+  ],
+  "timings": [
+    {
+      "name": "rotation",
+      "startEvent": "rotation pull request merged",
+      "endEvent": "new revision ready in the cloud",
+      "seconds": 118
+    }
+  ],
+  "availability": {
+    "polls": 82,
+    "failed": 16,
+    "longestGapSeconds": 12,
+    "firstFailure": "2026-12-26T00:54:33.115Z",
+    "lastFailure": "2026-12-26T00:55:36.547Z"
+  },
+  "findings": [
+    "the service failed 16 polls from 00:54:33Z to 00:55:36Z, 63s. B8 sets no availability target",
+    "not covered by the runner, that no secret value is in Git, Terraform state or a pull request"
+  ],
+  "cleanup": {
+    "result": "clean",
+    "leftovers": []
+  },
+  "sanitized": true
+}

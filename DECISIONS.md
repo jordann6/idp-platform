@@ -264,7 +264,20 @@ Azure live session, 2026-12-25 to 2026-12-26. team-ops again, on main at 450e294
 
 What it showed beside the scenarios. For about 3 seconds after Argo CD applied a new claim it still read Released for the old release. Azure called the broken revision ActivationFailed early, and the platform waits its full 10 minutes. With the broken revision as the latest one, the old revision still scaled to zero and woke with 200.
 
-Still open on 2026-12-26. Release 1 waits for a fix of the failed first create on Azure, a clean B1 and B10 on Azure, and the sessions on GCP and AWS. The pipeline sentence in B3 was decided the same day (docs/acceptance.md).
+GCP live session, 2026-12-26. team-data, with the database orders-c and the service orders-api, by the scenario runner. #115 made the database. Every report is in docs/evidence.
+
+- B1 FAIL, 12 of 13 checks. #116 made the service and #117 moved it to v1. The Secret Manager Secret had no PolicyReport. Kyverno's reports controller had looked up the kinds of its policies at 09:46:05Z, and the provider brought that kind at 09:47:41Z. After the run the controller was restarted by hand, and the report came within a minute with no failure. #118 restarts the controller at the end of every provider target. That has not run live. The Flexible Server report that was missing on Azure may have the same cause, which was not checked.
+- B2 PASS on the claim and the cloud. #119 moved the claim to v2 and to size medium. Ready 21s after the merge, none of 17 polls failed, scaled to zero and woke.
+- B3 PASS on the claim and the cloud. #120 moved the claim to v2-broken and merged at 11:10:17Z. RolloutFailed came 304s after the merge. The provider sent one update and none in the 15 minutes after the failure, none of 490 readings carried a cloud identifier, 23502 was in the app log, and none of 584 polls failed.
+- B4 PASS. #121 went back to v2, ready after 17s, and none of 16 polls failed.
+- B5, B6 and B7 PASS, each by the runner on GCP for the first time.
+- B8 PASS with no failed poll. #122 merged and the order was the password (12:02:28Z), the database user (12:02:32Z), the secret store (12:02:35Z), then the status (12:02:41Z). The new revision was ready after 29s. The longest gap between two polls was 9s, so a shorter outage could be missed.
+- B10 INCONCLUSIVE. #123 and #124 retired the service and the database, and everything was gone 149s after the second merge. The repository and its images were deleted and the orphan check read zero. The finish command was run after the control plane was stopped, so it could not read the cluster. It belongs before make cp-stop, and is repeated in the next session.
+- Teardown. The binding providers and bootstrap/aws/egress (7 resources) were removed, and the control plane was stopped after a snapshot. A check of all three clouds found nothing running from the session. One internal address that Cloud Run made was still reserved on GCP.
+
+What it showed about the Status page. On a failed release Infrastructure and Database still read progressing, and the Database text speaks of old credentials. The page leaves out why the release failed. The scorecard says that health checks pass, which is true of the old release that still serves, and the page does not say so. For 2 seconds before RolloutFailed the claim said that the update is retried. The Service template refuses a database that the catalog has not read yet with a message that does not say so.
+
+Still open on 2026-12-26, after the GCP session. Release 1 waits for a clean B1 and B10 on GCP and on Azure, a fix of the failed first create on Azure, and the AWS session with B9.
 
 Consequences. Phase 3's offline work starts with the network and endpoint gaps above and the XRD fields (databaseRef, deletionPolicy, credentialGeneration), then builds decisions 1 to 3 as taken. The table rows become offline render cases where they can (no valueWo, recoveryWindowInDays 0, SecretVersion deletionPolicy DELETE, triggers present, vpcAccess present), so a regression fails CI before any session.
 

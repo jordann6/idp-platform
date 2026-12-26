@@ -1,0 +1,125 @@
+{
+  "apiVersion": "scenario.platform.jordandesigns.io/v1",
+  "kind": "ScenarioReport",
+  "runId": "20261226T110307Z-354b",
+  "commit": "9eb8f66f85d3e8819941ee22dcacb92462060b1a",
+  "environment": "dev",
+  "cloud": "gcp",
+  "scenario": "B3",
+  "deployment": "b67b359ac8a4",
+  "startedAt": "2026-12-26T11:03:07.930Z",
+  "finishedAt": "2026-12-26T11:45:51.018Z",
+  "result": "inconclusive",
+  "scope": {
+    "name": "cloud",
+    "result": "pass",
+    "leftOut": [
+      "service page"
+    ]
+  },
+  "checks": [
+    {
+      "name": "broken release refused by the cloud",
+      "expected": "the new revision never becomes ready and the previous one stays the ready one",
+      "observed": "latest 00004-6sx, ready 00003-znd",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#cloud"
+      ]
+    },
+    {
+      "name": "claim agrees with the cloud",
+      "expected": "not Ready and not Released until the cloud is ready on the change",
+      "observed": "the claim never read ready or released before the cloud was ready",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#claim",
+        "obs.jsonl#cloud"
+      ]
+    },
+    {
+      "name": "failure reported",
+      "expected": "ReleaseReady reads False RolloutFailed, and still does at the end",
+      "observed": "RolloutFailed from 11:15:20Z, last seen RolloutFailed",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#claim"
+      ]
+    },
+    {
+      "name": "failure reason sanitized",
+      "expected": "no status message of this release carries a cloud identifier, and the failure says why",
+      "observed": "0 of 490 readings carried an identifier, 0 of 421 failed readings gave no reason",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#claim"
+      ]
+    },
+    {
+      "name": "intended failure",
+      "expected": "the app log of the broken revision shows the migration failing with 23502",
+      "observed": "found",
+      "result": "pass",
+      "evidence": [
+        "logs/app.json"
+      ]
+    },
+    {
+      "name": "released once",
+      "expected": "one provider update, and none in the 15 minutes after the failure",
+      "observed": "1 update(s), 0 after the failure, watched 15 minutes after 11:15:20Z",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#writes"
+      ]
+    },
+    {
+      "name": "previous release keeps serving",
+      "expected": "no request fails",
+      "observed": "0 of 584 polls failed, longest gap 3s",
+      "result": "pass",
+      "evidence": [
+        "polls.jsonl"
+      ]
+    },
+    {
+      "name": "service page",
+      "expected": "the failure with a sanitized reason",
+      "observed": "the service page was not read",
+      "result": "not-observed",
+      "evidence": [
+        "obs.jsonl#service-page"
+      ]
+    },
+    {
+      "name": "clocks",
+      "expected": "this computer is within 30s of GitHub, corrected, and does not drift",
+      "observed": "0.127s apart at the start, -0.189s at the end",
+      "result": "pass",
+      "evidence": [
+        "run.json"
+      ]
+    }
+  ],
+  "timings": [
+    {
+      "name": "failure visible",
+      "startEvent": "broken release merged",
+      "endEvent": "ReleaseReady reads RolloutFailed",
+      "seconds": 304
+    }
+  ],
+  "availability": {
+    "polls": 584,
+    "failed": 0,
+    "longestGapSeconds": 3,
+    "firstFailure": null,
+    "lastFailure": null
+  },
+  "cleanup": {
+    "result": "not-run",
+    "leftovers": [],
+    "reason": "the scenario leaves the service in place and created nothing else"
+  },
+  "sanitized": true
+}

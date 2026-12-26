@@ -8,6 +8,8 @@ Unknown and stale never mean that the service is down. They mean that nobody has
 
 ## It was never created, or a change is not applied
 
+The Service template can stop at "Look up database" with "Entity resource:default/<team>-<database> not found". Backstage has not read the new database entry yet. Nothing was created. Wait until the database is listed in the catalog under the kind Resource, then run the template again. On 2026-12-26 it was still missing 90 seconds after the merge.
+
 The GitOps signal reads failed or progressing, or the infrastructure signal says "The platform could not apply this service".
 
 1. Check that the pull request is merged. Argo CD reads main and nothing else.

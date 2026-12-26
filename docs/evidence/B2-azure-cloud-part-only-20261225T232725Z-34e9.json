@@ -1,0 +1,140 @@
+{
+  "apiVersion": "scenario.platform.jordandesigns.io/v1",
+  "kind": "ScenarioReport",
+  "runId": "20261225T232725Z-34e9",
+  "commit": "a36ee985811e9f3115ce8f5bb5217abfd21d228b",
+  "environment": "dev",
+  "cloud": "azure",
+  "scenario": "B2",
+  "deployment": "f8bb3267e0c0",
+  "startedAt": "2026-12-25T23:27:25.824Z",
+  "finishedAt": "2026-12-25T23:43:48.472Z",
+  "result": "inconclusive",
+  "scope": {
+    "name": "cloud",
+    "result": "pass",
+    "leftOut": [
+      "service page"
+    ]
+  },
+  "checks": [
+    {
+      "name": "running digest",
+      "expected": "the cloud serves a ready revision on the approved digest",
+      "observed": "revision 0000002 ready 43s after the merge",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#cloud"
+      ]
+    },
+    {
+      "name": "claim agrees with the cloud",
+      "expected": "not Ready and not Released until the cloud is ready on the change",
+      "observed": "the claim never read ready or released before the cloud was ready",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#claim",
+        "obs.jsonl#cloud"
+      ]
+    },
+    {
+      "name": "good at the end",
+      "expected": "the last cloud and claim readings both show the release ready",
+      "observed": "cloud latest 0000002, ready 0000002, claim Ready True, Released",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#cloud",
+        "obs.jsonl#claim"
+      ]
+    },
+    {
+      "name": "readiness checker agrees",
+      "expected": "azure-release-state is fresh and shows the same revisions as a direct read",
+      "observed": "checker ready, latest 0000002, ready 0000002. Azure latest 0000002, ready 0000002",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#checker",
+        "obs.jsonl#cloud"
+      ]
+    },
+    {
+      "name": "size change",
+      "expected": "the runtime has the new size",
+      "observed": "runtime went from 0.25 cpu 0.5Gi memory to 0.5 cpu 1Gi memory at 23:35:15Z",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#size"
+      ]
+    },
+    {
+      "name": "scale to zero",
+      "expected": "no instance while idle, and the next request is served",
+      "observed": "idle at 23:43:19Z, next request HTTP 200",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#scale",
+        "obs.jsonl#wake"
+      ]
+    },
+    {
+      "name": "earlier row",
+      "expected": "row 1 reads back",
+      "observed": "HTTP 200 at 23:35:13Z",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#row"
+      ]
+    },
+    {
+      "name": "service during the deploy",
+      "expected": "no request fails while the release rolls out",
+      "observed": "0 of 24 polls failed, longest gap 3s",
+      "result": "pass",
+      "evidence": [
+        "polls.jsonl"
+      ]
+    },
+    {
+      "name": "service page",
+      "expected": "digest, revision, separate signals, scorecard and cost estimate with source and time",
+      "observed": "the service page was not read",
+      "result": "not-observed",
+      "evidence": [
+        "obs.jsonl#service-page"
+      ]
+    },
+    {
+      "name": "clocks",
+      "expected": "this computer is within 30s of GitHub, corrected, and does not drift",
+      "observed": "0.115s apart at the start, -0.161s at the end",
+      "result": "pass",
+      "evidence": [
+        "run.json"
+      ]
+    }
+  ],
+  "timings": [
+    {
+      "name": "deploy",
+      "startEvent": "deploy pull request merged",
+      "endEvent": "revision ready in the cloud",
+      "seconds": 43
+    }
+  ],
+  "availability": {
+    "polls": 24,
+    "failed": 0,
+    "longestGapSeconds": 3,
+    "firstFailure": null,
+    "lastFailure": null
+  },
+  "findings": [
+    "not covered by the runner, what the claim and the readiness checker say about a healthy app that is idle at zero replicas"
+  ],
+  "cleanup": {
+    "result": "not-run",
+    "leftovers": [],
+    "reason": "the scenario leaves the service in place and created nothing else"
+  },
+  "sanitized": true
+}

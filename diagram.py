@@ -11,18 +11,19 @@ import os
 from diagrams import Cluster, Diagram, Edge
 from diagrams.aws.compute import ECR, Fargate
 from diagrams.aws.database import RDSPostgresqlInstance
-from diagrams.aws.network import ALB, CloudFront, VPC
-from diagrams.aws.security import IAMRole
+from diagrams.aws.ml import Bedrock
+from diagrams.aws.network import CloudFront
+from diagrams.aws.security import IAMRole, SecretsManager
 from diagrams.aws.storage import S3
-from diagrams.azure.compute import ContainerApps, ContainerRegistries
+from diagrams.azure.compute import ContainerApps
 from diagrams.azure.database import DatabaseForPostgresqlServers
 from diagrams.azure.identity import ManagedIdentities
-from diagrams.azure.network import VirtualNetworks
+from diagrams.azure.security import KeyVaults
 from diagrams.custom import Custom
 from diagrams.gcp.compute import Run
 from diagrams.gcp.database import SQL
-from diagrams.gcp.network import VPC as GcpVPC
-from diagrams.gcp.security import Iam
+from diagrams.gcp.security import Iam, SecretManager
+from diagrams.k8s.compute import Deploy
 from diagrams.onprem.ci import GithubActions
 from diagrams.onprem.client import Users
 from diagrams.onprem.container import K3S
@@ -45,64 +46,60 @@ def backstage(label):
     return Custom(label, f"{ICONS}/backstage.png")
 
 
-def artifact_registry(label):
-    return Custom(label, f"{ICONS}/artifact-registry.png")
-
-
 with Diagram(
     "idp-platform: one API, three clouds",
     filename="docs/architecture",
     outformat="png",
-    graph_attr=GRAPH,
+    graph_attr={**GRAPH, "splines": "spline", "compound": "true", "nodesep": "0.7", "ranksep": "1.5"},
     show=False,
     direction="LR",
 ):
     dev = Users("Developer")
 
-    with Cluster("GitHub  ·  jordann6/idp-platform"):
-        repo = Github("claims/<team>/\ncatalog entities\nCompositions, XRDs\npolicies")
+    with Cluster("Two ways to ask, one kind of answer: a pull request"):
+        portal = backstage("Backstage\ntemplates, catalog,\nStatus tab")
+        copilot = Bedrock("FinOps copilot\nplain language to a claim\nnever merges")
 
-    with Cluster("Control plane  ·  K3s on private EC2, SSM only (ADR-0027)"):
-        portal = backstage("Backstage\nscaffolder templates")
-        argo = ArgoCD("Argo CD\napp of apps")
-        policy = kyverno("Kyverno\n11 ValidatingPolicies")
-        xp = crossplane("Crossplane v2\nDatabase + WebService XRDs\none Composition per cloud")
+    with Cluster("GitHub", graph_attr={"margin": "50"}):
+        repo = Github("jordann6/idp-platform\nclaims, Compositions, policies\nchecks and one approval")
+        app_repo = GithubActions("idp-platform-apps/<team>.<name>\nbuild, sign, SBOM")
 
-    with Cluster("AWS  ·  us-east-1"):
-        rds = RDSPostgresqlInstance("RDS PostgreSQL\nDatabase")
-        with Cluster("per session  ·  bootstrap/aws/ingress"):
-            aws_cache = ECR("ECR pull-through cache\nof ECR Public")
-            alb = ALB("shared HTTPS ALB\n<name>.<team>.apps")
-        fargate = Fargate("ECS Fargate (ARM64)\nWebService")
+    registry = ECR("ECR Public\nsigned images")
 
-    with Cluster("GCP  ·  us-east1"):
-        cloudsql = SQL("Cloud SQL PostgreSQL\nDatabase")
-        gcp_cache = artifact_registry("Artifact Registry\nremote repo of ECR Public")
-        cloudrun = Run("Cloud Run v2\nWebService")
+    with Cluster("Control plane: K3s on one private EC2 instance, SSM only"):
+        argo = ArgoCD("Argo CD\nsyncs main")
+        policy = kyverno("Kyverno\n13 validating policies\n1 image signature policy")
+        xp = crossplane("Crossplane\nDatabase, WebService\none Composition per cloud")
+        status = Deploy("status API\nread only, per team")
 
-    with Cluster("Azure  ·  eastus2"):
-        flex = DatabaseForPostgresqlServers("Postgres Flexible Server\nDatabase")
-        with Cluster("per session  ·  bootstrap/azure/apps"):
-            az_cache = ContainerRegistries("ACR cache rule\nof ECR Public")
-            aca = ContainerApps("Container Apps\nWebService")
+    with Cluster("AWS, us-east-1", graph_attr={"margin": "20"}):
+        aws_app = Fargate("ECS Fargate\nbehind a shared ALB")
+        aws_rest = [RDSPostgresqlInstance("RDS PostgreSQL"), SecretsManager("Secrets Manager")]
 
-    dev >> Edge(label="run a template") >> portal
-    portal >> Edge(label="pull request") >> repo
-    repo >> Edge(label="sync main") >> argo
-    argo >> Edge(label="namespaced XRs") >> xp
-    policy - Edge(style="dashed", label="admission") - xp
+    with Cluster("GCP, us-east1", graph_attr={"margin": "20"}):
+        gcp_app = Run("Cloud Run")
+        gcp_rest = [SQL("Cloud SQL PostgreSQL"), SecretManager("Secret Manager")]
 
-    xp >> Edge(label="provider-aws") >> rds
-    xp >> fargate
-    xp >> Edge(label="provider-gcp") >> cloudsql
-    xp >> cloudrun
-    xp >> Edge(label="provider-azure") >> flex
-    xp >> aca
+    with Cluster("Azure, eastus2", graph_attr={"margin": "20"}):
+        az_app = ContainerApps("Container Apps")
+        az_rest = [DatabaseForPostgresqlServers("Postgres Flexible Server"), KeyVaults("Key Vault")]
 
-    alb >> Edge(label="host rule") >> fargate
-    aws_cache >> Edge(style="dashed", label="image") >> fargate
-    gcp_cache >> Edge(style="dashed", label="image") >> cloudrun
-    az_cache >> Edge(style="dashed", label="image") >> aca
+    dev >> portal
+    dev >> copilot
+    portal >> Edge(label="claim PR") >> repo
+    copilot >> Edge(label="claim PR") >> repo
+    portal >> Edge(label="creates") >> app_repo
+    app_repo >> Edge(label="GitHub OIDC") >> registry
+    repo >> Edge(label="merged") >> argo
+    argo >> Edge(label="claims") >> policy >> Edge(label="admitted") >> xp
+    xp >> status
+    xp >> Edge(lhead="cluster_AWS, us-east-1") >> aws_app
+    xp >> Edge(lhead="cluster_GCP, us-east1") >> gcp_app
+    xp >> Edge(lhead="cluster_Azure, eastus2") >> az_app
+    aws_app >> aws_rest
+    gcp_app >> gcp_rest
+    az_app >> az_rest
+    registry >> Edge(style="dashed", label="signature checked") >> policy
 
 
 with Diagram(

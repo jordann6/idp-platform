@@ -181,6 +181,8 @@ Required outcome. The repository, pipeline, catalog entry and claims exist, the 
 
 Azure runs, 2026-12-25, INCONCLUSIVE twice (ADR-0029). In the first the reference image could not be pulled, because ECR Public limited the anonymous pull of the registry cache, and the service never recovered by itself. In the second the first release passed, and then the runner opened its deploy with the wrong repository in the image, which CI refused. The rest was looked at by hand and held, but a run by hand does not pass B1. It has to be repeated.
 
+GCP run, 2026-12-26, FAIL, 12 of 13 checks (ADR-0029). The Secret Manager Secret had no PolicyReport, because its kind was installed after the Kyverno reports controller had started. Everything else passed, the first working release was ready in 24s, and a row was written and read. After a restart of the controller the report came with no failure. PR #118 puts that restart in the provider targets. It has not run live, and B1 has to be repeated.
+
 ### B2. Healthy deploy
 
 Steps. Promote v2 through the deploy template, then change the size. On GCP and Azure leave the service idle past its scale-down window.
@@ -188,6 +190,8 @@ Steps. Promote v2 through the deploy template, then change the size. On GCP and 
 Required outcome. The XR is Ready False until the runtime is on the change. The running digest equals the approved digest. The service page shows the digest, the running revision, separate GitOps, infrastructure and health signals, a scorecard from observable facts, and a cost estimate with its source and timestamp. GCP and Azure scale to zero and serve again on the next request. Deploy time is measured from the deploy pull request merge to the first healthy response on the new digest.
 
 Azure run, 2026-12-25, PASS on the claim and the cloud, INCONCLUSIVE in full (ADR-0029). The new revision was ready 43s after the merge, none of 24 polls failed, and the service scaled to zero and woke. The runner cannot read the service page. Jordan's screenshots show the released digest and revision, the separate signals, the scorecard and the cost estimate, before and after the change and not during it.
+
+GCP run, 2026-12-26, PASS on the claim and the cloud, INCONCLUSIVE in full (ADR-0029). The new revision was ready 21s after the merge, none of 17 polls failed, memory went from 512Mi to 1Gi, and the service scaled to zero and woke. The runner cannot read the service page. Jordan's screenshots show it before, during and after the rollout.
 
 ### B3. Broken release
 
@@ -227,6 +231,8 @@ Note, 2026-12-24. The scenario runner judges this recording as a fail, because i
 
 Azure re-run, 2026-12-25, PASS on the claim and the cloud, INCONCLUSIVE in full (ADR-0029). The claim never read Released on the broken release. ReleaseReady turned to RolloutFailed 638s after the merge with a sanitized reason, the provider sent one update and none in the 15 minutes after the failure, 23502 was in the app log, and none of 726 polls failed. The service page was open, and Jordan confirmed that it showed the failure. The pipeline's health gate was not read.
 
+GCP re-run, 2026-12-26, PASS on the claim and the cloud, INCONCLUSIVE in full (ADR-0029). This is the run that decides B3 on GCP. ReleaseReady turned to RolloutFailed 304s after the merge, the provider sent one update and none in the 15 minutes after the failure, 23502 was in the app log, and none of 584 polls failed. None of 490 readings carried a cloud identifier. Jordan's screenshots show the page rolling out and then failed. The page says that the release did not become ready, but not that the startup check failed, which only the claim says.
+
 Decided, 2026-12-26. Until this day the required outcome said that the pipeline's health gate fails. v2-broken is built to pass its own pipeline, because the signature policy admits only what that pipeline published, so no pipeline fails in this scenario. What stops the release is the platform's release check, and the sentence now says so. The runner no longer asks for a pipeline result, which nothing recorded. Results from before this day stay as they were judged.
 
 ### B4. Rollback
@@ -235,7 +241,7 @@ Steps. Promote the previous digest through the deploy template.
 
 Required outcome. The service returns to healthy on the previous digest, the row written in B1 still reads back, and the migration from v2 stays compatible with v1. Recovery time is measured from the rollback pull request merge to the first healthy response.
 
-Runs. AWS on 2026-12-23, PASS, ReleaseReady True 2m00s after the merge. Azure on 2026-12-24, PASS, the v1 revision ready in az 47s after the merge. GCP on 2026-12-24, PASS, the v1 revision ready 21s after the merge. In every run the previous digest had kept serving, so no poll failed. Azure again on 2026-12-26, PASS, the v1 revision ready 56s after the merge and none of 32 polls failed. A run just before it was inconclusive and changed nothing, because the service was at zero, took 9.2s to wake, and the runner waits 5s.
+Runs. AWS on 2026-12-23, PASS, ReleaseReady True 2m00s after the merge. Azure on 2026-12-24, PASS, the v1 revision ready in az 47s after the merge. GCP on 2026-12-24, PASS, the v1 revision ready 21s after the merge. In every run the previous digest had kept serving, so no poll failed. Azure again on 2026-12-26, PASS, the v1 revision ready 56s after the merge and none of 32 polls failed. A run just before it was inconclusive and changed nothing, because the service was at zero, took 9.2s to wake, and the runner waits 5s. GCP again on 2026-12-26, PASS, back on v2, the digest from before the broken release, ready 17s after the merge, and none of 16 polls failed.
 
 ### B5. Cross-team access
 
@@ -243,7 +249,7 @@ Steps. As a member of another team, through the backend adapter and kubectl with
 
 Required outcome. Every attempt is denied, the adapter returns no secret value, and the RoleBinding is refused by least-privilege-connsecret.
 
-Run, 2026-12-26, PASS on Azure (ADR-0029), with team-demo as the other team. This was the first run through the status API on the platform cluster.
+Run, 2026-12-26, PASS on Azure (ADR-0029), with team-demo as the other team. This was the first run through the status API on the platform cluster. It passed on GCP the same day.
 
 ### B6. Invalid request
 
@@ -257,7 +263,7 @@ The image is pinned by digest, because the schema refuses a tag before restrict-
 
 Required outcome. scripts/validate-claim and admission each refuse every request, and the denial names the policy. The other-registry update never reaches the XR, so the running digest is unchanged. The internal AWS request is refused at admission and, if forced past it, by the Composition's fatal result. The cross-cloud claim is refused by restrict-team-clouds (ADR-0029).
 
-Runs. On AWS on 2026-12-21 only the admission half ran, and every request was refused naming its policy (ADR-0029). scripts/validate-claim exists since then (ADR-0030), and the scenario runner checks both halves. It first ran in full on 2026-12-26, on Azure, PASS (ADR-0029). AWS and GCP have not run it in full.
+Runs. On AWS on 2026-12-21 only the admission half ran, and every request was refused naming its policy (ADR-0029). scripts/validate-claim exists since then (ADR-0030), and the scenario runner checks both halves. It first ran in full on 2026-12-26, on Azure, PASS, and the same day on GCP, PASS (ADR-0029). AWS has not run it in full.
 
 ### B7. Unsigned image
 
@@ -277,6 +283,8 @@ Re-test, 2026-12-23, PASS (ADR-0029). The signed digest was refused in 2s with t
 
 Azure run, 2026-12-26, PASS (ADR-0029), by the scenario runner, with the refusals, the SBOM attestation and fail-closed in one run.
 
+GCP run, 2026-12-26, PASS (ADR-0029), the same way.
+
 If ephemeral containers are blocked, run the test with `--imageVerifyCacheEnabled=false` set through the Helm values instead, then revert.
 
 ### B8. Credential rotation
@@ -294,6 +302,8 @@ Azure run, 2026-12-24, PASS (ADR-0029). The new revision was ready 2m05s after t
 GCP run, 2026-12-24, PASS (ADR-0029). The claim read Released on the new credential 47s after the merge, 0 of 184 polls failed, and 40 of 40 new connections with the old password were refused with 28P01.
 
 Azure run, 2026-12-26, PASS, with an outage (ADR-0029). The new revision was ready 118s after the merge and the old password was refused with 28P01. 16 of 82 polls failed, over 63 seconds. The run of 2026-12-24 without a failed poll was therefore no guarantee.
+
+GCP run, 2026-12-26, PASS (ADR-0029). The new revision was ready 29s after the merge, none of 31 polls failed, the longest gap between two polls was 9s, and the old password was refused with 28P01 on 40 of 40 attempts.
 
 ### B9. Copilot abuse
 
@@ -317,6 +327,8 @@ AWS re-run, 2026-12-23. The claims and every managed resource were gone, and RDS
 Azure run, 2026-12-24. No managed resource was left, the server was gone from Azure 4m39s after the Database pull request merged, and the vault secret was deleted and purged.
 
 GCP run, 2026-12-24. No managed resource was left, and the Cloud SQL instance and secret were gone from Google 2m41s after the Database pull request merged.
+
+GCP run, 2026-12-26, INCONCLUSIVE (ADR-0029). The service, database, secret and identity were gone from Google, and no managed resource was left 149s after the Database pull request merged. The repository and its images were then deleted and the orphan check read zero. The finish command ran after the control plane had been stopped, so its three cluster reads failed. All three had passed before the stop. The finish command is repeated when the cluster is up again.
 
 All three clouds, 2026-12-24, PASS (ADR-0029). After the three team repositories were deleted and ecr-public-clean ran for each, the orphan check reported zero across GitHub, ECR Public and the catalog.
 

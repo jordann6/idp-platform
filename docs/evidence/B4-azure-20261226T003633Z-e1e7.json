@@ -1,0 +1,31 @@
+{
+  "apiVersion": "scenario.platform.jordandesigns.io/v1",
+  "kind": "ScenarioReport",
+  "runId": "20261226T003633Z-e1e7",
+  "commit": "ed6650ef5fe7f7c7f84235e9a45a1ed4b92873a1",
+  "environment": "dev",
+  "cloud": "azure",
+  "scenario": "B4",
+  "deployment": "f8bb3267e0c0",
+  "startedAt": "2026-12-26T00:36:33.678Z",
+  "finishedAt": "2026-12-26T00:36:57.118Z",
+  "result": "inconclusive",
+  "checks": [
+    {
+      "name": "started",
+      "expected": "the change was merged",
+      "observed": "stopped at step 2, row 1 does not read back, HTTP 0",
+      "result": "not-observed",
+      "evidence": [
+        "run.json"
+      ]
+    }
+  ],
+  "timings": [],
+  "cleanup": {
+    "result": "not-run",
+    "leftovers": [],
+    "reason": "the scenario leaves the service in place and created nothing else"
+  },
+  "sanitized": true
+}

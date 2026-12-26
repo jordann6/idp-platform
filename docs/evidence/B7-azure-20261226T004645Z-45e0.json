@@ -1,0 +1,92 @@
+{
+  "apiVersion": "scenario.platform.jordandesigns.io/v1",
+  "kind": "ScenarioReport",
+  "runId": "20261226T004645Z-45e0",
+  "commit": "0f8a6266f411c8ca75334e084c90c36309c58ea4",
+  "environment": "dev",
+  "cloud": "azure",
+  "scenario": "B7",
+  "startedAt": "2026-12-26T00:46:45.728Z",
+  "finishedAt": "2026-12-26T00:47:41.411Z",
+  "result": "pass",
+  "checks": [
+    {
+      "name": "a signed image",
+      "expected": "admitted, so the refusals are about the one thing that was changed",
+      "observed": "admitted",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#attempt"
+      ]
+    },
+    {
+      "name": "an unsigned image",
+      "expected": "refused by verify-image-signatures",
+      "observed": "refused by verify-image-signatures",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#attempt"
+      ]
+    },
+    {
+      "name": "an image signed by another workflow",
+      "expected": "refused by verify-image-signatures",
+      "observed": "refused by verify-image-signatures",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#attempt"
+      ]
+    },
+    {
+      "name": "SBOM attestation",
+      "expected": "cosign verifies a CycloneDX attestation by the platform's own workflow",
+      "observed": "1 verified, CycloneDX",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#sbom"
+      ]
+    },
+    {
+      "name": "registry blocked",
+      "expected": "it answers before the NetworkPolicy and not with it",
+      "observed": "before answered, with it not reachable",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#reach"
+      ]
+    },
+    {
+      "name": "fail closed",
+      "expected": "a signed image is refused by verify-image-signatures while the registry cannot be reached",
+      "observed": "refused by verify-image-signatures, a request without an image was admitted meanwhile",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#attempt"
+      ]
+    },
+    {
+      "name": "admitted again",
+      "expected": "the same claim is admitted once the registry is back",
+      "observed": "admitted",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#attempt"
+      ]
+    },
+    {
+      "name": "clocks",
+      "expected": "this computer is within 30s of GitHub, corrected, and does not drift",
+      "observed": "0.398s apart at the start, 0.532s at the end",
+      "result": "pass",
+      "evidence": [
+        "run.json"
+      ]
+    }
+  ],
+  "timings": [],
+  "cleanup": {
+    "result": "clean",
+    "leftovers": []
+  },
+  "sanitized": true
+}

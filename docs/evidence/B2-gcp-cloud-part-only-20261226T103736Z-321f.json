@@ -1,0 +1,127 @@
+{
+  "apiVersion": "scenario.platform.jordandesigns.io/v1",
+  "kind": "ScenarioReport",
+  "runId": "20261226T103736Z-321f",
+  "commit": "61a81e58c962f1628deecacc75acabb2d562cdf4",
+  "environment": "dev",
+  "cloud": "gcp",
+  "scenario": "B2",
+  "deployment": "b67b359ac8a4",
+  "startedAt": "2026-12-26T10:37:36.064Z",
+  "finishedAt": "2026-12-26T11:02:59.557Z",
+  "result": "inconclusive",
+  "scope": {
+    "name": "cloud",
+    "result": "pass",
+    "leftOut": [
+      "service page"
+    ]
+  },
+  "checks": [
+    {
+      "name": "running digest",
+      "expected": "the cloud serves a ready revision on the approved digest",
+      "observed": "revision 00003-znd ready 21s after the merge",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#cloud"
+      ]
+    },
+    {
+      "name": "claim agrees with the cloud",
+      "expected": "not Ready and not Released until the cloud is ready on the change",
+      "observed": "the claim never read ready or released before the cloud was ready",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#claim",
+        "obs.jsonl#cloud"
+      ]
+    },
+    {
+      "name": "good at the end",
+      "expected": "the last cloud and claim readings both show the release ready",
+      "observed": "cloud latest 00003-znd, ready 00003-znd, claim Ready True, Released",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#cloud",
+        "obs.jsonl#claim"
+      ]
+    },
+    {
+      "name": "size change",
+      "expected": "the runtime has the new size",
+      "observed": "runtime went from 1 cpu 512Mi memory to 1 cpu 1Gi memory at 10:45:10Z",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#size"
+      ]
+    },
+    {
+      "name": "scale to zero",
+      "expected": "no instance while idle, and the next request is served",
+      "observed": "idle at 11:02:48Z, next request HTTP 200",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#scale",
+        "obs.jsonl#wake"
+      ]
+    },
+    {
+      "name": "earlier row",
+      "expected": "row 1 reads back",
+      "observed": "HTTP 200 at 10:45:09Z",
+      "result": "pass",
+      "evidence": [
+        "obs.jsonl#row"
+      ]
+    },
+    {
+      "name": "service during the deploy",
+      "expected": "no request fails while the release rolls out",
+      "observed": "0 of 17 polls failed, longest gap 2s",
+      "result": "pass",
+      "evidence": [
+        "polls.jsonl"
+      ]
+    },
+    {
+      "name": "service page",
+      "expected": "digest, revision, separate signals, scorecard and cost estimate with source and time",
+      "observed": "the service page was not read",
+      "result": "not-observed",
+      "evidence": [
+        "obs.jsonl#service-page"
+      ]
+    },
+    {
+      "name": "clocks",
+      "expected": "this computer is within 30s of GitHub, corrected, and does not drift",
+      "observed": "0.348s apart at the start, 0.391s at the end",
+      "result": "pass",
+      "evidence": [
+        "run.json"
+      ]
+    }
+  ],
+  "timings": [
+    {
+      "name": "deploy",
+      "startEvent": "deploy pull request merged",
+      "endEvent": "revision ready in the cloud",
+      "seconds": 21
+    }
+  ],
+  "availability": {
+    "polls": 17,
+    "failed": 0,
+    "longestGapSeconds": 2,
+    "firstFailure": null,
+    "lastFailure": null
+  },
+  "cleanup": {
+    "result": "not-run",
+    "leftovers": [],
+    "reason": "the scenario leaves the service in place and created nothing else"
+  },
+  "sanitized": true
+}
