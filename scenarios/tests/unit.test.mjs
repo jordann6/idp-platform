@@ -105,16 +105,34 @@ test('checks that GitHub has not registered yet are waited for', () => {
 });
 
 test('the claim edits change only what they should', () => {
-  const claim = 'spec:\n  image: r/x@sha256:old\n  size: small\n  databaseRef:\n    name: orders\n';
-  const entity = 'metadata:\n  annotations:\n    platform.jordandesigns.io/image: "r/x@sha256:old"\n    platform.jordandesigns.io/size: small\n';
+  const claim = 'spec:\n  image: r/idp-platform-apps/t.x@sha256:old\n  size: small\n  databaseRef:\n    name: orders\n';
+  const entity = 'metadata:\n  annotations:\n    platform.jordandesigns.io/repository: idp-platform-apps/t.x\n    platform.jordandesigns.io/image: "r/idp-platform-apps/t.x@sha256:old"\n    platform.jordandesigns.io/size: small\n';
   const d = `sha256:${'a'.repeat(64)}`;
   const out = deploy(claim, entity, d, 'medium');
   assert.equal(digestOf(out.claim), d);
   assert.equal(field(out.claim, 'size'), 'medium');
-  assert.match(out.entity, new RegExp(`image: "r/x@${d}"\n.*size: medium`));
+  assert.match(out.entity, new RegExp(`image: "r/idp-platform-apps/t.x@${d}"\n.*size: medium`));
   assert.throws(() => deploy(claim, entity, 'sha256:short'));
   assert.equal(rotate('spec:\n  size: small\n').claim, 'spec:\n  size: small\n  credentialGeneration: 2\n');
   assert.equal(rotate('spec:\n  credentialGeneration: 2\n').generation, 3);
+});
+
+// The two files of the first deploy on Azure, before and after pull request 102,
+// which the deploy template rendered.
+test('the first deploy moves from the reference app to the repository of the service', () => {
+  const registry = 'public.ecr.aws/l1l7k5g9';
+  const first = `${registry}/idp-platform-apps/platform.reference-app@sha256:f4ec80e0c797bcd2448f9a845744a6754be6c14c553655648433ac2a6b31e59a`;
+  const digest = 'sha256:61226af8f61ab989f8b62fb662bf52144250c7163282e7349c83caefdfe9ade3';
+  const own = `${registry}/idp-platform-apps/team-ops.orders-api@${digest}`;
+  const claim = (image) => `spec:\n  image: ${image}\n  port: 8080\n  size: small\n`;
+  const repository = '    platform.jordandesigns.io/repository: idp-platform-apps/team-ops.orders-api\n';
+  const entity = (image) => `metadata:\n  annotations:\n${repository}    platform.jordandesigns.io/image: "${image}"\n    platform.jordandesigns.io/size: small\n`;
+  assert.deepEqual(deploy(claim(first), entity(first), digest), { claim: claim(own), entity: entity(own) });
+  // No guess when the repository cannot be read for sure.
+  for (const other of ['', repository.repeat(2), repository.replace('idp-platform-apps/', 'someone-else/')]) {
+    assert.throws(() => deploy(claim(first), entity(first).replace(repository, other), digest), /does not name one repository/);
+  }
+  assert.throws(() => deploy(claim('nginx@sha256:old'), entity(first), digest), /not from idp-platform-apps/);
 });
 
 test('ECS is not ready while an old deployment is left', () => {
