@@ -30,7 +30,7 @@ Release 1 is not done. [docs/results.md](docs/results.md) is built by a script f
 | 6. Ready | Waits | The claim reads released only when the cloud confirms the new revision is ready |
 | 7. Look | Opens the **Status** tab of the service | Shows the release, separate GitOps, infrastructure, app health and database signals, a scorecard and a cost estimate |
 | 8. Deploy | Runs **Deploy a built image** with the digest from the CI job summary | One more reviewed pull request that changes only the image |
-| 9. A broken release | Reads the failed state | The claim reads `RolloutFailed` and the earlier release keeps serving. The page says that the release did not become ready, but not why |
+| 9. A broken release | Reads the failed state | The claim reads `RolloutFailed` and the earlier release keeps serving. The page gives a fixed text for the cause where it knows one, and otherwise says that the release did not become ready. The causes have only been tested offline |
 | 10. Rollback | Runs the deploy template with the previous digest | A reviewed pull request. It changes the image, not the data, so a migration that already ran stays |
 | 11. Rotation | Opens a pull request that raises `credentialGeneration` | The database password changes and the service restarts on it. AWS (about 69 seconds, by hand, older code) and Azure (63 seconds in one of two runs) had failed requests. On GCP no poll failed, with up to 9 seconds between polls |
 | 12. Retirement | Opens a pull request that deletes the claim and its catalog entry | Argo CD prunes it. A team's last claim needs one sync with prune by the operator. The repository and its images are removed by hand |
@@ -108,7 +108,7 @@ Every decision, and every place where the abstraction leaks, is in [DECISIONS.md
 ## Known gaps
 
 - The control plane runs only during a session, and Backstage is reachable only through a port-forward over the SSM tunnel.
-- The Status tab gives no cause for a failed release, its Database signal misleads during a rollout and on a failed release, and its scorecard reads the release that still serves.
+- The Status tab's cause for a failed release, its wording during a rollout and after a failure, and its scorecard detail changed after the last live session. They are tested offline and have not been seen on the cluster. After a failed release the Infrastructure and Database signals read unknown, and the scorecard's health check is about the release that still serves.
 - Scenario R4, Backstage in Safari, has not been run. The portal did render in Safari in the sessions of 2026-12-25 and 2026-12-26.
 - Connection Secrets are plaintext Kubernetes Secrets. External Secrets is the deferred production path (ADR-0002).
 - Policies for an `xcluster` type wait for that type.
