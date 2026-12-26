@@ -16,7 +16,7 @@ metadata:
     platform.jordandesigns.io/repository: idp-platform-apps/team-demo.orders-api
     platform.jordandesigns.io/team: team-demo
     platform.jordandesigns.io/cloud: aws
-    platform.jordandesigns.io/image: "public.ecr.aws/l1l7k5g9/idp-platform-apps/platform.reference-app@sha256:f4ec80e0c797bcd2448f9a845744a6754be6c14c553655648433ac2a6b31e59a"
+    platform.jordandesigns.io/image: "public.ecr.aws/l1l7k5g9/idp-platform-apps/team-demo.orders-api@sha256:97b2a036c60ffb4ac7d5c5a1bb1c45c445b1f629896d3a7dcb90d202ff66747d"
     platform.jordandesigns.io/port: "8080"
     platform.jordandesigns.io/health-path: "/healthz/ready"
     platform.jordandesigns.io/size: small
