@@ -94,37 +94,37 @@
     "gcp-db-f1-micro": {
       "usd": 0.0105,
       "unit": "hour",
-      "confidence": "estimate",
+      "confidence": "confirmed",
       "source": "https://cloud.google.com/sql/pricing",
-      "read": "2026-12-24"
+      "read": "2026-12-26"
     },
     "gcp-db-g1-small": {
       "usd": 0.035,
       "unit": "hour",
-      "confidence": "estimate",
+      "confidence": "confirmed",
       "source": "https://cloud.google.com/sql/pricing",
-      "read": "2026-12-24"
+      "read": "2026-12-26"
     },
     "gcp-db-cpu": {
       "usd": 0.0413,
       "unit": "vCPU-hour",
-      "confidence": "estimate",
+      "confidence": "confirmed",
       "source": "https://cloud.google.com/sql/pricing",
-      "read": "2026-12-24"
+      "read": "2026-12-26"
     },
     "gcp-db-memory": {
       "usd": 0.007,
       "unit": "GiB-hour",
-      "confidence": "estimate",
+      "confidence": "confirmed",
       "source": "https://cloud.google.com/sql/pricing",
-      "read": "2026-12-24"
+      "read": "2026-12-26"
     },
     "gcp-db-storage": {
       "usd": 0.000232877,
       "unit": "GiB-hour of SSD",
-      "confidence": "estimate",
+      "confidence": "confirmed",
       "source": "https://cloud.google.com/sql/pricing",
-      "read": "2026-12-24"
+      "read": "2026-12-26"
     },
     "gcp-secret": {
       "usd": 8.2192e-5,

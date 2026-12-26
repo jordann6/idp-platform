@@ -50,7 +50,12 @@ describe('estimate', () => {
   });
 
   it('says when prices are old or not confirmed', () => {
+    // Every price in the table is confirmed, so one is marked otherwise here.
+    const price = prices.prices['gcp-db-f1-micro'];
+    const { confidence } = price;
+    price.confidence = 'estimate';
     const now = estimate('gcp', [db('small')], day).warnings.join();
+    price.confidence = confidence;
     expect(now).toMatch(/not confirmed/);
     expect(now).not.toMatch(/read again/);
     const later = new Date('2027-06-01');
@@ -96,6 +101,20 @@ describe('the price table', () => {
       expect(price.read).toMatch(/^\d{4}-\d\d-\d\d$/);
       expect(['confirmed', 'estimate']).toContain(price.confidence);
     }
+  });
+
+  // Read for us-east1 from the public price page's own regional tables.
+  it.each(SIZES)('confirms the Cloud SQL prices of a %s database', size => {
+    const cost = estimate('gcp', [db(size)], day);
+    expect(cost.lines.filter(l => !l.confirmed)).toEqual([]);
+    expect(cost.warnings).toEqual([]);
+    expect(
+      cost.lines.filter(
+        l => l.source === 'https://cloud.google.com/sql/pricing',
+      ),
+    ).toEqual(
+      expect.arrayContaining([expect.objectContaining({ read: '2026-12-26' })]),
+    );
   });
 
   // What each Composition creates for a size, as written there. A change there

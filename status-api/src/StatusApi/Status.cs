@@ -36,9 +36,9 @@ internal static class Status
             release,
             new Signals(
                 Gitops(seen.Application, name, seen.At),
-                Infrastructure(seen),
+                Infrastructure(seen, release),
                 Health(seen, runtime, release),
-                spec.At("databaseRef", "name").Text() is null ? null : Database(seen)),
+                spec.At("databaseRef", "name").Text() is null ? null : Database(seen, release)),
             Links(seen.Application, team, safe));
     }
 
@@ -89,14 +89,14 @@ internal static class Status
 
         if (verdict == Verdict.Failed)
         {
-            return Say(ReleaseState.Failed, "RolloutFailed");
+            return Say(ReleaseState.Failed, FailureCause.Of(seen.Service));
         }
 
         if (condition["status"].Text() != "True")
         {
             return condition["reason"].Text() switch
             {
-                "RolloutFailed" => Say(ReleaseState.Failed, "RolloutFailed"),
+                "RolloutFailed" => Say(ReleaseState.Failed, FailureCause.Of(seen.Service)),
                 "RollingOut" => Say(ReleaseState.RollingOut, "RollingOut", verdict == Verdict.Accepted ? Confirmation.Accepted : Confirmation.None),
                 _ => Say(ReleaseState.Unknown, "ReadinessUnknown"),
             };
@@ -160,7 +160,7 @@ internal static class Status
 
     // Crossplane records when a condition changed and not when it last looked,
     // so this signal and the database one have no observedAt.
-    private static Signal Infrastructure(Observed seen)
+    private static Signal Infrastructure(Observed seen, Release release)
     {
         const string Source = "crossplane";
         if (Down(seen) is { } down)
@@ -188,6 +188,9 @@ internal static class Status
         return ready?["status"].Text() switch
         {
             "True" => Say(Source, SignalState.Ok, "Available"),
+            // The Compositions hold Ready back until the release is ready, so
+            // after a failed one nothing is known to be progressing.
+            "False" when release.State == ReleaseState.Failed => Say(Source, SignalState.Unknown, "NotReadyAfterFailedRelease"),
             "False" => Say(Source, SignalState.Progressing, Texts.Known(ready["reason"].Text(), "Creating", "Deleting", "Unavailable")),
             _ => Say(Source, SignalState.Unknown, "NoReadyCondition"),
         };
@@ -236,7 +239,7 @@ internal static class Status
         };
     }
 
-    private static Signal Database(Observed seen)
+    private static Signal Database(Observed seen, Release release)
     {
         const string Source = "crossplane";
         if (Down(seen) is { } down)
@@ -265,7 +268,14 @@ internal static class Status
             : binding.At("state").Text() switch
             {
                 "Bound" => Say(Source, SignalState.Ok, "Bound"),
-                "Pending" => Say(Source, SignalState.Progressing, "Pending"),
+                // Pending says only that the current credentials are not
+                // confirmed in use, which every rollout also causes.
+                "Pending" => release.State switch
+                {
+                    ReleaseState.Failed => Say(Source, SignalState.Unknown, "BindingAfterFailedRelease"),
+                    ReleaseState.Unknown => Say(Source, SignalState.Unknown, "BindingUnconfirmed"),
+                    _ => Say(Source, SignalState.Progressing, "Pending"),
+                },
                 _ => Say(Source, SignalState.Unknown, "NoBindingStatus"),
             };
     }

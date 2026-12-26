@@ -10,6 +10,11 @@ internal static class Texts
         // release
         ["Released"] = "The cloud confirmed that this release is ready.",
         ["RolloutFailed"] = "The new release did not become ready. Deploy another digest to recover.",
+        ["HealthCheckFailed"] = "The new release did not pass its startup health check. Check the health path, the port and the logs, then deploy another digest to recover.",
+        ["TasksDidNotStart"] = "The new release's tasks did not start and stay healthy. Check the logs, the health path and the port, then deploy another digest to recover.",
+        ["NotReadyInTime"] = "The new release was not ready within the time limit. Check the health path, the port and the logs, then deploy another digest to recover.",
+        ["SecretUnreadable"] = "The runtime could not read a secret that the new release needs. Ask the platform team to check that access, then deploy another digest to recover.",
+        ["ProvisioningStuck"] = "Azure did not provision this service, and it does not recover by itself. Another digest does not help. Ask the platform team, who can follow docs/runbooks/webservice.md.",
         ["RollingOut"] = "The new release is rolling out.",
         ["Accepted"] = "The cloud accepted this release. Nothing has confirmed that it is ready.",
         ["AwaitingReconcile"] = "The platform has not processed the latest change yet.",
@@ -41,6 +46,7 @@ internal static class Texts
         ["Deleting"] = "This service is being deleted.",
         ["Unavailable"] = "Some of this service's resources are not available.",
         ["NoReadyCondition"] = "The platform has not reported on this service's resources.",
+        ["NotReadyAfterFailedRelease"] = "The platform does not count this service as ready because the release failed. Whether anything else is wrong is not known from this.",
         // health
         ["RevisionReady"] = "",
         ["PreviousRevisionServing"] = "The last revision confirmed ready is not the requested release.",
@@ -49,7 +55,9 @@ internal static class Texts
         ["NoReadyRevision"] = "No revision is confirmed ready.",
         // database
         ["Bound"] = "",
-        ["Pending"] = "The service is not running with its database's current credentials yet.",
+        ["Pending"] = "Not confirmed yet that the running service uses its database's current credentials. A rollout or a credential change may still be in progress. This is not a check of the database itself.",
+        ["BindingAfterFailedRelease"] = "The release failed, so nothing confirms that the running service uses its database's current credentials. This is not a check of the database itself.",
+        ["BindingUnconfirmed"] = "Nothing confirms right now which database credentials the running service uses. This is not a check of the database itself.",
         ["NoBindingStatus"] = "The binding has not been reported.",
     };
 

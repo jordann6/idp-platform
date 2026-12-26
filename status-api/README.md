@@ -2,7 +2,7 @@
 
 Read-only answers to one question, what is the state of my team's services. The contract is contracts/README.md and contracts/status-service.schema.json, and the design is in ADR-0031.md.
 
-It is installed with make from bootstrap/k3s, not by Argo CD, and has not run on the platform cluster yet.
+It is installed with make from bootstrap/k3s, not by Argo CD. It ran on the platform cluster in the live sessions of 2026-12-25 (Azure) and 2026-12-26 (GCP), and docs/acceptance.md records those runs.
 
 ```
 make status-api-build     # on the laptop, tagged with this folder's git tree hash
