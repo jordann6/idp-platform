@@ -259,7 +259,8 @@ jobs:
   # path against stand-ins for every CLI, so it needs no credential and reaches
   # no cloud. Each shard runs every test file and takes its share of the tests
   # (scenarios/tests/shard.mjs). The share follows from the length of the list
-  # below, so changing the list cannot leave tests out.
+  # below, so changing the list cannot leave tests out. Keep it the only
+  # dimension of the matrix, because the share counts every job in it.
   scenario-runner-shard:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -280,8 +281,9 @@ jobs:
           SCENARIO_SHARD: ${{ strategy.job-index }}/${{ strategy.job-total }}
         run: node --test scenarios/tests/*.test.mjs
 
-  # Waited for by name, like compositions below, so it also runs when a shard
-  # fails or is skipped.
+  # One name for all shards. It is not a required check on main, but the
+  # scenario runner merges nothing while any check is red. It also runs when a
+  # shard fails or is skipped, like compositions below.
   scenario-runner:
     needs: scenario-runner-shard
     if: always()

@@ -2,7 +2,9 @@
 // SCENARIO_SHARD=i/n (i from 0) a test file registers every nth test, counted
 // in the order it declares them. Without it, every test runs. Every shard runs
 // every file, so a new test or test file cannot fall between shards. A file
-// that imports test from node:test instead runs whole in each shard.
+// that imports test from node:test instead runs whole in each shard. Declare
+// tests in a fixed order, not inside a running test or after a race, because
+// each shard counts for itself.
 import { test as every } from 'node:test';
 
 const asked = process.env.SCENARIO_SHARD || '0/1';
