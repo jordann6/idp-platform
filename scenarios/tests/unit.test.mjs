@@ -1,5 +1,4 @@
 import { refusedMerge } from '../lib/github.mjs';
-import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -14,6 +13,7 @@ import { Recording } from '../lib/record.mjs';
 import { validate, write } from '../lib/report.mjs';
 import { carriesId, mask, scan } from '../lib/sanitize.mjs';
 import { evidence } from '../lib/steps.mjs';
+import { test } from './shard.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const tmp = () => mkdtempSync(join(tmpdir(), 'scenario-unit-'));

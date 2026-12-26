@@ -257,10 +257,16 @@ jobs:
 
   # The acceptance scenario runner. Replays recorded runs and walks its live
   # path against stand-ins for every CLI, so it needs no credential and reaches
-  # no cloud.
-  scenario-runner:
+  # no cloud. Each shard runs every test file and takes its share of the tests
+  # (scenarios/tests/shard.mjs). The share follows from the length of the list
+  # below, so changing the list cannot leave tests out.
+  scenario-runner-shard:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -269,7 +275,24 @@ jobs:
         with:
           node-version: 22
       - run: npm ci --prefix tests --ignore-scripts --no-audit --no-fund
-      - run: node --test scenarios/tests/*.test.mjs
+      - name: Run this shard of the tests
+        env:
+          SCENARIO_SHARD: ${{ strategy.job-index }}/${{ strategy.job-total }}
+        run: node --test scenarios/tests/*.test.mjs
+
+  # Waited for by name, like compositions below, so it also runs when a shard
+  # fails or is skipped.
+  scenario-runner:
+    needs: scenario-runner-shard
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Every shard passed
+        env:
+          RESULT: ${{ needs.scenario-runner-shard.result }}
+        run: |
+          echo "shards: $RESULT"
+          test "$RESULT" = success
 
   # v2 Phase 1: offline checks for what the cluster would build. compositions
   # renders every case in tests/render/cases through its Composition with the

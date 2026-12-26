@@ -1,4 +1,3 @@
-import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -7,6 +6,7 @@ import { Recording } from '../lib/record.mjs';
 import { judge } from '../lib/judge.mjs';
 import { headline, validate, write } from '../lib/report.mjs';
 import * as runs from './import.mjs';
+import { test } from './shard.mjs';
 
 const dir = () => mkdtempSync(join(tmpdir(), 'scenario-'));
 const report = (path) => {

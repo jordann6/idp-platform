@@ -1,9 +1,10 @@
 // The whole runner against stand-ins, in parallel. Nothing real is reached.
-import { after, before, describe, test } from 'node:test';
+import { after, before, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ONLY_PAGE, open, PARALLEL, run, start, stop, V1, V2 } from './stand-in.mjs';
+import { test } from './shard.mjs';
 
 const args = {
   B1: (c) => ['B1', '--cloud', c, '--live', '--open-pr', '--merge', '--apply', '--pr', '5', '--database', 'orders'],
