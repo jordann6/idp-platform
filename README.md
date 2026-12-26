@@ -14,9 +14,10 @@ A team needs a web service and a database. On three clouds that means three sets
 
 Release 1 is not done. [docs/results.md](docs/results.md) is built by a script from the reports of the scenario runner, failed runs included. [docs/acceptance.md](docs/acceptance.md) says what each scenario requires.
 
-- **Azure and GCP.** B4 to B8 pass. B2 and B3 pass on the claim and the cloud and read inconclusive in full, because the runner cannot read the service page. [docs/acceptance.md](docs/acceptance.md) says what counts as evidence for that page. B1 is inconclusive on Azure and failed on GCP. B10 is inconclusive on both.
+- **Azure and GCP.** B4 to B8 pass. B2 and B3 pass on the claim and the cloud and read inconclusive in full, because the runner cannot read the service page. [docs/acceptance.md](docs/acceptance.md) says what counts as evidence for that page. B1 and B10 pass on GCP and are inconclusive on Azure. On GCP they passed on a second deployment of the day, and that B10 accepted B2, B3, B4 and B8 without evidence, because those reports are about the first deployment.
 - **AWS.** The scenario runner has not run any scenario on AWS. Some scenarios passed by hand in earlier sessions on older code, and they are described in [docs/acceptance.md](docs/acceptance.md).
 - **The copilot abuse test, B9,** has never run live.
+<!-- TODO-AWS live session 1 of 2026-12-26. Update the AWS bullet above, and the Azure and GCP bullet if B9 or anything else changed. -->
 
 ## From a request to a running service
 
@@ -101,7 +102,7 @@ Every decision, and every place where the abstraction leaks, is in [DECISIONS.md
 - **Azure said released and nothing ran.** On 2026-12-24 a broken release read Released on a revision that never became ready, because Azure reports an update as succeeded once it accepts it. A read-only checker now reads the ready revision. On 2026-12-25 the claim never read Released and turned to `RolloutFailed` after 638 seconds.
 - **A password rotation that rotated nothing.** On 2026-12-21 the status on AWS showed the new generation with no new secret version, because the field was write only. Each generation now has its own secret version (ADR-0029).
 - **A provider that fought the rollback.** ECS went back to the last good version and the provider applied the broken one again. A failed release is now applied once (ADR-0022).
-- **A policy that was enforced and left no proof.** On 2026-12-26 GCP B1 failed with no PolicyReport for a secret whose kind arrived after the reports controller had started. The provider targets now restart it. That has not run live.
+- **A policy that was enforced and left no proof.** On 2026-12-26 GCP B1 failed with no PolicyReport for a secret whose kind arrived after the reports controller had started. The provider targets now restart it. That ran live later the same day, and GCP B1 passed with a report for every resource a policy covers.
 - **A first create that stays failed.** On Azure a Container App whose first create fails cannot be read by its provider, so it is neither retried nor deleted. It is a known gap in release 1, with steps in the [runbook](docs/runbooks/webservice.md) (ADR-0032).
 - **Earlier leaks, each with its cause in DECISIONS.md.** A refused update left the old state live while reading Ready, so Compositions now fail closed. A new image never reached AWS because a task definition revision cannot be edited. Cross-resource references broke on AWS and are now ARNs read from the observed resource.
 

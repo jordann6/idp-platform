@@ -281,7 +281,7 @@ What it showed beside the scenarios. For about 3 seconds after Argo CD applied a
 
 GCP live session, 2026-12-26. team-data, with the database orders-c and the service orders-api, by the scenario runner. #115 made the database. Every report is in docs/evidence.
 
-- B1 FAIL, 12 of 13 checks. #116 made the service and #117 moved it to v1. The Secret Manager Secret had no PolicyReport. Kyverno's reports controller had looked up the kinds of its policies at 09:46:05Z, and the provider brought that kind at 09:47:41Z. After the run the controller was restarted by hand, and the report came within a minute with no failure. #118 restarts the controller at the end of every provider target. That has not run live. The Flexible Server report that was missing on Azure may have the same cause, which was not checked.
+- B1 FAIL, 12 of 13 checks. #116 made the service and #117 moved it to v1. The Secret Manager Secret had no PolicyReport. Kyverno's reports controller had looked up the kinds of its policies at 09:46:05Z, and the provider brought that kind at 09:47:41Z. After the run the controller was restarted by hand, and the report came within a minute with no failure. #118 restarts the controller at the end of every provider target. It first ran live later the same day (below). The Flexible Server report that was missing on Azure may have the same cause, which was not checked.
 - B2 PASS on the claim and the cloud. #119 moved the claim to v2 and to size medium. Ready 21s after the merge, none of 17 polls failed, scaled to zero and woke.
 - B3 PASS on the claim and the cloud. #120 moved the claim to v2-broken and merged at 11:10:17Z. RolloutFailed came 304s after the merge. The provider sent one update and none in the 15 minutes after the failure, none of 490 readings carried a cloud identifier, 23502 was in the app log, and none of 584 polls failed.
 - B4 PASS. #121 went back to v2, ready after 17s, and none of 16 polls failed.
@@ -293,6 +293,20 @@ GCP live session, 2026-12-26. team-data, with the database orders-c and the serv
 What it showed about the Status page. On a failed release Infrastructure and Database still read progressing, and the Database text speaks of old credentials. The page leaves out why the release failed. The scorecard says that health checks pass, which is true of the old release that still serves, and the page does not say so. For 2 seconds before RolloutFailed the claim said that the update is retried. The Service template refuses a database that the catalog has not read yet with a message that does not say so.
 
 Still open on 2026-12-26, after the GCP session. Release 1 waits for a clean B1 and B10 on GCP and on Azure, a fix of the failed first create on Azure, and the AWS session with B9. Later the same day Jordan decided to keep the failed first create as a known gap, so it no longer holds release 1 (ADR-0032).
+
+Live session of 2026-12-26, later the same day, GCP part. team-data again, first to close what the GCP session had left open, then on a second deployment with the database stock and the service orders-api.
+
+- The first retirement was closed. `finish` ran with the cluster up and B10 passed, 12 of 12 checks, at 14:29Z. It accepted the inconclusive B2 and B3, and the B1 it relied on is the failed one.
+- The restart from #118 ran live for the first time, inside `make gcp-provider` and `make aws-provider`.
+- B1 INCONCLUSIVE, an operator mistake. The service was named stock-api and the runner only knows orders-api. It stopped at step 1 and merged nothing. The report is kept.
+- B1 PASS, 13 of 13 checks. There were 6 PolicyReports with no failure, each of the 3 covered resources had its report, and the first working release was ready in 24s. It replaces the FAIL above.
+- B10 PASS, 12 of 12 checks, through `finish`. The database removal took 158s. B2, B3, B4 and B8 were accepted without evidence, because their reports are about another deployment of the service.
+- The internal address that Cloud Run had kept reserved after the GCP session was released by Google by itself.
+- Memory. Loading the AWS providers took the node to 84 percent for about two minutes, then it fell to 70 by itself. No pod restarted. The rule stays that nothing new starts above 80 percent.
+
+On GCP, B2 and B3 still read inconclusive in full (ADR-0032). Release 1 still waits for a clean B1 and B10 on Azure and for the AWS scenarios with B9.
+
+<!-- TODO-AWS live session 1 of 2026-12-26. AWS part of this session, B1 to B10, teardown, and what is still open. Also look at the sentence above about what release 1 waits for. -->
 
 Consequences. Phase 3's offline work starts with the network and endpoint gaps above and the XRD fields (databaseRef, deletionPolicy, credentialGeneration), then builds decisions 1 to 3 as taken. The table rows become offline render cases where they can (no valueWo, recoveryWindowInDays 0, SecretVersion deletionPolicy DELETE, triggers present, vpcAccess present), so a regression fails CI before any session.
 
