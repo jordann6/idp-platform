@@ -67,7 +67,7 @@ Check that every policy of `policies/` is there and ready before the first claim
 
         kubectl get validatingpolicies,imagevalidatingpolicies
 
-Partly run live. The steps ran one by one while the platform was built, and steps 2 to 4 on the EC2 instance on 2026-12-09. The whole list was never run in one go in an empty account, and the status API was never installed on the real control plane. The live bring-ups installed Argo CD before Kyverno. Kyverno comes first here on purpose, and that order was not run yet.
+Partly run live. The steps ran one by one while the platform was built, and steps 2 to 4 on the EC2 instance on 2026-12-09. The whole list was never run in one go in an empty account, and the status API was first installed on the real control plane on 2026-12-25. The live bring-ups installed Argo CD before Kyverno. Kyverno comes first here on purpose, and that order was not run yet.
 
 ## Recover
 
@@ -78,6 +78,7 @@ First find out what is lost. The answer decides the procedure.
 | The tunnel is dead, the instance runs | Close every old tunnel, then `make cp-tunnel` |
 | The API server does not answer, the instance runs | Read `make cp-memory` as soon as it answers. On 2026-12-23 k3s restarted by itself at 88 percent memory. Pause an idle cloud, see below |
 | The instance is not online after `make cp-start` | It booted before the NAT gateway forwarded. Reboot it with `aws ec2 reboot-instances` |
+| `make backstage-install` stops on a conflict over a ConfigMap | Something else, such as `kubectl replace`, wrote it last. Compare it with the chart's version first. If nothing in it has to be kept, run the target's helm command once with `--force-conflicts`, then restart Backstage |
 | Backstage or the status API shows ErrImageNeverPull | `make backstage-image` or `make status-api-image`. An etcd snapshot holds no images |
 | The instance or its disk is lost | Restore onto a new instance |
 | The instance and every snapshot are lost | [Bootstrap from nothing](#bootstrap-from-nothing), then adopt the databases again |
@@ -106,7 +107,7 @@ Run live. The restore on 2026-12-09, on a platform with one verify resource per 
 
 | What | How | Effect |
 |---|---|---|
-| A database password | A pull request that raises `credentialGeneration` by one in the Database claim | The services restart on the new password. AWS had a short outage in the live run |
+| A database password | A pull request that raises `credentialGeneration` by one in the Database claim | The services restart on the new password. AWS had about 69 seconds of failed requests in the live run, and Azure 63 seconds in one of two |
 | A GitHub App key, for Backstage or the copilot | Make a second key in the App's settings, replace the file in `~/.config/idp-platform`, mode 600, then load it and delete the old key. For Backstage, `make backstage-github-apps`, then restart it | None if the old key is deleted last |
 | The GitHub sign-in secret | A second client secret in the OAuth app, replace the file, `make backstage-oauth`, then restart Backstage | None if the old secret is deleted last |
 | Status API tokens | Nothing. They live 10 minutes and are asked for each time | |
@@ -124,7 +125,7 @@ After a database rotation, check that `status.credentialGeneration` of the Datab
 
 The signing key of the service accounts is what all three clouds trust. If it leaked, treat it as a breach. First stop trusting the issuer, by removing its published documents or the trust in each `crossplane-auth` root. Then bootstrap a new cluster, publish its keys with `make discovery-docs` and an apply of `bootstrap/aws/oidc-issuer`, and adopt the databases again. The stored snapshots and the identity backup hold the old key, so do not restore from them.
 
-Run live. Database rotation on all three clouds, on 2026-12-23 and 2026-12-24. Never run are a rotation of a GitHub App key or of the sign-in secret, and everything about the signing key.
+Run live. Database rotation on all three clouds, on 2026-12-23 and 2026-12-24, and on Azure again on 2026-12-26. Never run are a rotation of a GitHub App key or of the sign-in secret, and everything about the signing key.
 
 ## Upgrade
 
@@ -198,4 +199,4 @@ What stays costs about $4 a month. It is the stopped instance's disk, its key an
 
 To remove the platform for good, destroy the standing roots in the reverse order of the bootstrap. The snapshots and the identity backup go with `aws/control-plane`, and after that nothing can be restored.
 
-Run live. Steps 1 to 8 on 2026-12-15, 12-21, 12-23 and 12-24, with the clouds each session used. Removing the platform for good was never run.
+Run live. Steps 1 to 8 on 2026-12-15, 12-21, 12-23, 12-24 and 12-26, with the clouds each session used. The Azure environment can take 25 minutes to go. Removing the platform for good was never run.
