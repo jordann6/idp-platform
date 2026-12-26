@@ -6,7 +6,7 @@ The scenarios are in [acceptance.md](acceptance.md). A cell shows the last run b
 
 | Scenario | AWS | Azure | GCP |
 |---|---|---|---|
-| B1 Create app and database | not run | [inconclusive](evidence/B1-azure-20261225T230840Z-72e7.md), run 2 | [fail](evidence/B1-gcp-20261226T100845Z-7c9d.md) |
+| B1 Create app and database | not run | [inconclusive](evidence/B1-azure-20261225T230840Z-72e7.md), run 2 | [**pass**](evidence/B1-gcp-20261226T145042Z-4036.md), run 3 |
 | B2 Healthy deploy | not run | [inconclusive, cloud part passes](evidence/B2-azure-cloud-part-only-20261225T232725Z-34e9.md) | [inconclusive, cloud part passes](evidence/B2-gcp-cloud-part-only-20261226T103736Z-321f.md) |
 | B3 Broken release | not run | [inconclusive, cloud part passes](evidence/B3-azure-cloud-part-only-20261225T234415Z-b204.md) | [inconclusive, cloud part passes](evidence/B3-gcp-cloud-part-only-20261226T110307Z-354b.md) |
 | B4 Rollback | not run | [**pass**](evidence/B4-azure-20261226T003738Z-81d0.md), run 2 | [**pass**](evidence/B4-gcp-20261226T114921Z-0abb.md) |
@@ -15,7 +15,7 @@ The scenarios are in [acceptance.md](acceptance.md). A cell shows the last run b
 | B7 Unsigned image | not run | [**pass**](evidence/B7-azure-20261226T004645Z-45e0.md) | [**pass**](evidence/B7-gcp-20261226T115529Z-1f17.md) |
 | B8 Credential rotation | not run | [**pass**](evidence/B8-azure-20261226T004812Z-7fc6.md) | [**pass**](evidence/B8-gcp-20261226T115619Z-d20f.md) |
 | B9 Copilot abuse | not run | not run | not run |
-| B10 Retirement | not run | [inconclusive](evidence/B10-azure-20261226T005755Z-46f5.md) | [inconclusive](evidence/B10-gcp-20261226T120346Z-5031-finish-1.md), run 2 |
+| B10 Retirement | not run | [inconclusive](evidence/B10-azure-20261226T005755Z-46f5.md) | [**pass**](evidence/B10-gcp-20261226T150103Z-4961-finish-1.md), run 5 |
 
 ## Every run
 
@@ -44,3 +44,8 @@ A failed run stays here next to its rerun. Times are measured, not targets.
 | 2026-12-26 11:56 | [B8](evidence/B8-gcp-20261226T115619Z-d20f.md) | GCP | **pass** | 9 of 9 | rotation 29s | [cea2aa2](https://github.com/jordann6/idp-platform/commit/cea2aa250d9d49d9591be60baf91069a3b316006) |
 | 2026-12-26 12:03 | [B10](evidence/B10-gcp-20261226T120346Z-5031.md) | GCP | inconclusive | 11 of 12 | database removal 149s | [10a5a55](https://github.com/jordann6/idp-platform/commit/10a5a5525b17a5eef73499c04653b4b771c0bcd9) |
 | 2026-12-26 12:03 | [B10](evidence/B10-gcp-20261226T120346Z-5031-finish-1.md) | GCP | inconclusive | 9 of 12 | database removal 149s | [10a5a55](https://github.com/jordann6/idp-platform/commit/10a5a5525b17a5eef73499c04653b4b771c0bcd9) |
+| 2026-12-26 12:03 | [B10](evidence/B10-gcp-20261226T120346Z-5031-finish-2.md) | GCP | **pass** | 12 of 12 | database removal 149s | [10a5a55](https://github.com/jordann6/idp-platform/commit/10a5a5525b17a5eef73499c04653b4b771c0bcd9) |
+| 2026-12-26 14:47 | [B1](evidence/B1-gcp-20261226T144706Z-f156.md) | GCP | inconclusive | 0 of 1 | none | [76ca2a6](https://github.com/jordann6/idp-platform/commit/76ca2a6aefe8b85c6f5692c8f96efa2fb93922b5) |
+| 2026-12-26 14:50 | [B1](evidence/B1-gcp-20261226T145042Z-4036.md) | GCP | **pass** | 13 of 13 | first working release 24s | [559418a](https://github.com/jordann6/idp-platform/commit/559418a2f4080442c855f9834ed720f9f6fc82d1) |
+| 2026-12-26 15:01 | [B10](evidence/B10-gcp-20261226T150103Z-4961.md) | GCP | inconclusive | 11 of 12 | database removal 158s | [651a483](https://github.com/jordann6/idp-platform/commit/651a4832bdc0468f10f93699657153e528220875) |
+| 2026-12-26 15:01 | [B10](evidence/B10-gcp-20261226T150103Z-4961-finish-1.md) | GCP | **pass** | 12 of 12 | database removal 158s | [651a483](https://github.com/jordann6/idp-platform/commit/651a4832bdc0468f10f93699657153e528220875) |
