@@ -264,7 +264,7 @@ Azure live session, 2026-12-25 to 2026-12-26. team-ops again, on main at 450e294
 
 What it showed beside the scenarios. For about 3 seconds after Argo CD applied a new claim it still read Released for the old release. Azure called the broken revision ActivationFailed early, and the platform waits its full 10 minutes. With the broken revision as the latest one, the old revision still scaled to zero and woke with 200.
 
-Still open on 2026-12-26. Release 1 waits for a fix of the failed first create on Azure, a clean B1 and B10 on Azure, a decision on the pipeline sentence in B3 (docs/acceptance.md), and the sessions on GCP and AWS.
+Still open on 2026-12-26. Release 1 waits for a fix of the failed first create on Azure, a clean B1 and B10 on Azure, and the sessions on GCP and AWS. The pipeline sentence in B3 was decided the same day (docs/acceptance.md).
 
 Consequences. Phase 3's offline work starts with the network and endpoint gaps above and the XRD fields (databaseRef, deletionPolicy, credentialGeneration), then builds decisions 1 to 3 as taken. The table rows become offline render cases where they can (no valueWo, recoveryWindowInDays 0, SecretVersion deletionPolicy DELETE, triggers present, vpcAccess present), so a regression fails CI before any session.
 

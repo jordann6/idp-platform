@@ -52,7 +52,7 @@ export const SCENARIOS = {
 };
 // ADR-0016, the same on every cloud.
 const KEYS = ['dbname', 'host', 'password', 'port', 'sslmode', 'username'];
-const LEFT_OUT_OF_CLOUD = ['service page', 'pipeline health gate'];
+const LEFT_OUT_OF_CLOUD = ['service page'];
 
 export function sameDigest(a, b) {
   const x = (a ?? '').replace(/^sha256:/, '');
@@ -352,8 +352,6 @@ const judges = {
       hit ? 'found' : log ? `not in the ${mine.length} line(s) of this run and revision, log ${log.complete ? 'complete' : 'incomplete'}` : 'no app log', 'logs/app.json');
     releasedOnce(b, end, limits);
     b.serving('previous release keeps serving', 'no request fails', from, run.pollsUntil ?? run.finishedAt);
-    const gate = b.good('pipeline', from).at(-1);
-    b.check('pipeline health gate', 'the deploy is not reported successful anywhere', gate ? gate.data.reportedSuccess === false : null, gate ? gate.data.summary : 'the pipeline result was not read', 'obs.jsonl#pipeline');
     b.servicePage('the failure with a sanitized reason');
     b.time('failure visible', 'broken release merged', 'ReleaseReady reads RolloutFailed', from, failed[0]?.at);
     if (run.cloud === 'azure') b.notCovered('a broken release of an app that is at zero replicas');
